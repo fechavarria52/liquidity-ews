@@ -1,0 +1,39 @@
+# Firm configuration for the liquidity early-warning engine.
+# All data are SYNTHETIC. The firm below is fictional.
+#
+# Units: balances in the FR 2052a tables are USD millions; avg_wstwf_bn is USD billions.
+
+firm:
+  name: "Lakeshore Example Bancorp (synthetic)"
+  category: "III"              # I, II, III or IV (12 CFR 252.5 / 238.10)
+  entity_type: "BHC"           # BHC (U.S. top-tier holding company) or IHC (FBO intermediate holding company)
+  avg_wstwf_bn: 60.0           # four-quarter average weighted STWF (FR Y-15); 60 -> Cat III < $75bn -> 85%
+  reserve_balance_requirement_mn: 0.0   # Regulation D 204.5 requirement (currently zero), deducted from Level 1 (249.21(b)(1))
+  as_of_date: 2026-12-10       # last snapshot date; must be a business day
+  reporting_currency: "USD"
+  reporting_entity: "LAKESHORE EXAMPLE BANCORP CONSOLIDATED"
+  reporting_entity_type: "BHC"
+  is_consolidated_sub_of_cat3_ge75: false
+  aggregate_long_buckets: false   # Appendix IV-b aggregation of >= 1 year maturities not elected (granular reporting)
+  legal_entities:
+    - name: "LAKESHORE EXAMPLE BANCORP CONSOLIDATED"
+      entity_type: "BHC"
+    - name: "LAKESHORE EXAMPLE BANCORP PARENT"
+      entity_type: "BHC"
+    - name: "LAKESHORE EXAMPLE BANK NA"
+      entity_type: "DEPOSITORY_INSTITUTION"
+      us_depository_institution: true
+      subject_to_lcr: true
+    - name: "LAKESHORE EXAMPLE SECURITIES LLC"
+      entity_type: "BROKER_DEALER"
+    - name: "LAKESHORE EXAMPLE BANK INTERNATIONAL LTD"
+      entity_type: "FOREIGN_BANK"
+
+synthetic:
+  seed: 20261210
+  history_business_days: 250
+  output_dir: "data"
+  stress:
+    enabled: true
+    severity: 1.0              # 0 = no stress; 1 = calibrated idiosyncratic stress; up to ~2 for severe
+    window_business_days: 25   # stress occupies the last N business days ending at as_of_date

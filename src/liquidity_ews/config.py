@@ -1,0 +1,287 @@
+"""Firm configuration (``config/firm.yaml``) and the category-driven derivations.
+
+Derived quantities and their sources:
+
+* LCR outflow adjustment percentage - 12 CFR 249.30(c) Table 1 (spec 02 §1);
+* NSFR RSF adjustment percentage - 12 CFR 249.105(b) Table 1 (spec 03 §1.2);
+* LCR/NSFR applicability - 12 CFR 249.1(b)(1)(i)(A)-(E);
+* FR 2052a reporting frequency and timing - FR 2052a General Instructions,
+  Submission Summary (spec 01 §1.3);
+* maturity-bucket tailoring group - FR 2052a Appendix IV-b (spec 01 §5.2).
+
+Threshold edges (``docs/decisions.md`` D-11): average wSTWF is compared in USD
+billions; "$75bn" tests are ``>= 75`` and "$50bn" tests are ``>= 50``, following
+the rule text ("$75 billion or more", "$50 billion or more"). Exactly $50bn
+therefore makes a Category IV firm subject to the LCR/NSFR at 70% and places it
+in Appendix IV-b group (2), which IV-b itself leaves unassigned (">" vs "<").
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from . import bizdays, vocab
+
+CATEGORIES = ("I", "II", "III", "IV")
+ENTITY_TYPES = ("BHC", "IHC")
+WSTWF_DAILY_THRESHOLD_BN = 75.0
+WSTWF_CAT4_THRESHOLD_BN = 50.0
+
+
+class ConfigError(ValueError):
+    """Raised for an invalid or inconsistent firm configuration."""
+
+
+@dataclass(frozen=True)
+class LegalEntity:
+    """A legal entity in the firm's legal-entity master.
+
+    Used to resolve the Appendix VI config tokens ``{AFFIL_US_DI_SUBJECT_TO_LCR}``
+    and ``{AFFIL_BANK_NOT_US_OR_NOT_SUBJECT_TO_LCR}`` (spec 02 §14) and the
+    ``reporting_entity_type`` filter of App VI table 21.
+    """
+
+    name: str
+    entity_type: str  # e.g. BHC, IHC, DEPOSITORY_INSTITUTION, BROKER_DEALER, OTHER
+    us_depository_institution: bool = False
+    subject_to_lcr: bool = False
+    in_consolidation_scope: bool = True
+
+
+@dataclass(frozen=True)
+class ReportingFrequency:
+    """FR 2052a submission frequency and timing (spec 01 §1.3)."""
+
+    frequency: str  # "daily" or "monthly"
+    due_days: int  # T+n
+    due_basis: str  # "business" (T+2) or "calendar" (T+10)
+
+    def __str__(self) -> str:
+        return f"{self.frequency} T+{self.due_days}"
+
+
+@dataclass(frozen=True)
+class FirmConfig:
+    """Firm-level configuration. Amounts in the data are USD millions; wSTWF here is USD billions."""
+
+    name: str
+    category: str
+    entity_type: str
+    avg_wstwf_bn: float
+    reserve_balance_requirement_mn: float
+    as_of_date: dt.date
+    reporting_currency: str
+    reporting_entity: str
+    reporting_entity_type: str = "BHC"
+    is_consolidated_sub_of_cat3_ge75: bool = False
+    aggregate_long_buckets: bool = False
+    legal_entities: tuple[LegalEntity, ...] = field(default_factory=tuple)
+
+    def __post_init__(self) -> None:
+        if self.category not in CATEGORIES:
+            raise ConfigError(f"category must be one of {CATEGORIES}, got {self.category!r}")
+        if self.entity_type not in ENTITY_TYPES:
+            raise ConfigError(f"entity_type must be one of {ENTITY_TYPES}, got {self.entity_type!r}")
+        if self.category == "I" and self.entity_type != "BHC":
+            raise ConfigError("Category I (U.S. G-SIB, 12 CFR 252.5(b)) applies only to U.S. BHCs, not IHCs")
+        if self.avg_wstwf_bn < 0:
+            raise ConfigError("avg_wstwf_bn must be >= 0")
+        if self.reserve_balance_requirement_mn < 0:
+            raise ConfigError("reserve_balance_requirement_mn must be >= 0")
+        if self.reporting_currency not in vocab.CURRENCIES:
+            raise ConfigError(f"reporting_currency must be one of {vocab.CURRENCIES}")
+        if not bizdays.is_business_day(self.as_of_date):
+            raise ConfigError(f"as_of_date {self.as_of_date} is not a business day (FR 2052a is not reported for weekends/holidays)")
+        if self.is_consolidated_sub_of_cat3_ge75 and self.category != "III":
+            raise ConfigError("is_consolidated_sub_of_cat3_ge75 only applies to Category III firms")
+        names = [e.name for e in self.legal_entities]
+        if len(set(names)) != len(names):
+            raise ConfigError("legal entity names must be unique")
+
+    # ------------------------------------------------------------ applicability
+    @property
+    def lcr_applicable(self) -> bool:
+        """12 CFR 249.1(b)(1)(i): Cat I-III always; Cat IV only with avg wSTWF >= $50bn."""
+        return self.category != "IV" or self.avg_wstwf_bn >= WSTWF_CAT4_THRESHOLD_BN
+
+    @property
+    def nsfr_applicable(self) -> bool:
+        """12 CFR 249.1(b)(1)(i): same scope as the LCR for Board-regulated institutions."""
+        return self.lcr_applicable
+
+    def _adjustment_pct(self) -> float | None:
+        if self.category in ("I", "II"):
+            return 1.00
+        if self.category == "III":
+            if self.avg_wstwf_bn >= WSTWF_DAILY_THRESHOLD_BN or self.is_consolidated_sub_of_cat3_ge75:
+                return 1.00
+            return 0.85
+        if self.avg_wstwf_bn >= WSTWF_CAT4_THRESHOLD_BN:
+            return 0.70
+        return None
+
+    @property
+    def lcr_outflow_adjustment_pct(self) -> float | None:
+        """Outflow adjustment percentage, 12 CFR 249.30(c) Table 1; None = not subject (249.1(b)(1)(i)(E))."""
+        return self._adjustment_pct()
+
+    @property
+    def nsfr_rsf_adjustment_pct(self) -> float | None:
+        """RSF adjustment percentage, 12 CFR 249.105(b) Table 1; None = not subject."""
+        return self._adjustment_pct()
+
+    @property
+    def lcr_calculation_frequency(self) -> str | None:
+        """12 CFR 249.10(a): Cat I-III each business day; Cat IV last business day of the month."""
+        if not self.lcr_applicable:
+            return None
+        return "month_end" if self.category == "IV" else "daily"
+
+    # ------------------------------------------------------------ FR 2052a
+    @property
+    def reporting_frequency(self) -> ReportingFrequency:
+        """FR 2052a Submission Summary (spec 01 §1.3).
+
+        Daily T+2: U.S. Cat I, Cat II, Cat III with wSTWF >= $75bn (and FBO Cat
+        II / Cat III >= $75bn). Monthly T+2: Cat III with wSTWF < $75bn.
+        Monthly T+10 (calendar days): Cat IV.
+        """
+        if self.category in ("I", "II"):
+            return ReportingFrequency("daily", 2, "business")
+        if self.category == "III":
+            if self.avg_wstwf_bn >= WSTWF_DAILY_THRESHOLD_BN:
+                return ReportingFrequency("daily", 2, "business")
+            return ReportingFrequency("monthly", 2, "business")
+        return ReportingFrequency("monthly", 10, "calendar")
+
+    @property
+    def bucket_tailoring_group(self) -> int:
+        """Appendix IV-b group: 1 = Cat I/II (all buckets); 2 = Cat III and Cat IV >= $50bn; 3 = Cat IV < $50bn."""
+        if self.category in ("I", "II"):
+            return 1
+        if self.category == "III" or self.avg_wstwf_bn >= WSTWF_CAT4_THRESHOLD_BN:
+            return 2
+        return 3
+
+    @property
+    def gsib_business_line_required(self) -> bool:
+        """Business Line and G-SIB fields are stated as required for U.S. Category I firms (spec 01 §1.4)."""
+        return self.category == "I"
+
+    @property
+    def risk_weight_required(self) -> bool:
+        """Risk Weight / Loss Absorbency relief for Cat IV with wSTWF < $50bn (spec 01 §1.4)."""
+        return not (self.category == "IV" and self.avg_wstwf_bn < WSTWF_CAT4_THRESHOLD_BN)
+
+    @property
+    def sfx_required(self) -> bool:
+        """S.FX is not required for Cat III with wSTWF < $75bn and Cat IV (spec 01 §1.4)."""
+        return self.category in ("I", "II") or (self.category == "III" and self.avg_wstwf_bn >= WSTWF_DAILY_THRESHOLD_BN)
+
+    # ------------------------------------------------------------ legal entities
+    def entity(self, name: str) -> LegalEntity:
+        for e in self.legal_entities:
+            if e.name == name:
+                return e
+        raise ConfigError(f"legal entity {name!r} is not in the legal-entity master")
+
+    def affiliates_us_di_subject_to_lcr(self) -> frozenset[str]:
+        """Names resolving ``{AFFIL_US_DI_SUBJECT_TO_LCR}`` (App VI table 21, §249.32(e)(1)(i))."""
+        return frozenset(e.name for e in self.legal_entities if e.us_depository_institution and e.subject_to_lcr)
+
+    def affiliates_bank_not_us_or_not_lcr(self) -> frozenset[str]:
+        """Names resolving ``{AFFIL_BANK_NOT_US_OR_NOT_SUBJECT_TO_LCR}`` (App VI tables 25-26)."""
+        return frozenset(
+            e.name
+            for e in self.legal_entities
+            if e.entity_type in ("DEPOSITORY_INSTITUTION", "FOREIGN_BANK") and not (e.us_depository_institution and e.subject_to_lcr)
+        )
+
+    def summary(self) -> dict[str, Any]:
+        """Configuration plus derived values, for manifests and run logs."""
+        return {
+            "name": self.name,
+            "category": self.category,
+            "entity_type": self.entity_type,
+            "avg_wstwf_bn": self.avg_wstwf_bn,
+            "reserve_balance_requirement_mn": self.reserve_balance_requirement_mn,
+            "as_of_date": self.as_of_date.isoformat(),
+            "reporting_currency": self.reporting_currency,
+            "reporting_entity": self.reporting_entity,
+            "lcr_outflow_adjustment_pct": self.lcr_outflow_adjustment_pct,
+            "nsfr_rsf_adjustment_pct": self.nsfr_rsf_adjustment_pct,
+            "reporting_frequency": str(self.reporting_frequency),
+            "bucket_tailoring_group": self.bucket_tailoring_group,
+            "aggregate_long_buckets": self.aggregate_long_buckets,
+        }
+
+
+def _parse_date(v: Any) -> dt.date:
+    if isinstance(v, dt.datetime):
+        return v.date()
+    if isinstance(v, dt.date):
+        return v
+    if isinstance(v, str):
+        return dt.date.fromisoformat(v)
+    raise ConfigError(f"as_of_date must be an ISO date, got {v!r}")
+
+
+_FIRM_KEYS = {
+    "name", "category", "entity_type", "avg_wstwf_bn", "reserve_balance_requirement_mn", "as_of_date",
+    "reporting_currency", "reporting_entity", "reporting_entity_type", "is_consolidated_sub_of_cat3_ge75",
+    "aggregate_long_buckets", "legal_entities",
+}
+
+
+def firm_from_dict(d: dict[str, Any]) -> FirmConfig:
+    """Build a :class:`FirmConfig` from the ``firm:`` mapping of the YAML file (unknown keys are an error)."""
+    unknown = set(d) - _FIRM_KEYS
+    if unknown:
+        raise ConfigError(f"unknown firm config keys: {sorted(unknown)}")
+    missing = {"name", "category", "entity_type", "avg_wstwf_bn", "as_of_date", "reporting_currency", "reporting_entity"} - set(d)
+    if missing:
+        raise ConfigError(f"missing firm config keys: {sorted(missing)}")
+    entities = []
+    for e in d.get("legal_entities", []) or []:
+        try:
+            entities.append(LegalEntity(**e))
+        except TypeError as exc:
+            raise ConfigError(f"invalid legal entity {e!r}: {exc}") from exc
+    return FirmConfig(
+        name=str(d["name"]),
+        category=str(d["category"]),
+        entity_type=str(d["entity_type"]),
+        avg_wstwf_bn=float(d["avg_wstwf_bn"]),
+        reserve_balance_requirement_mn=float(d.get("reserve_balance_requirement_mn", 0.0)),
+        as_of_date=_parse_date(d["as_of_date"]),
+        reporting_currency=str(d["reporting_currency"]),
+        reporting_entity=str(d["reporting_entity"]),
+        reporting_entity_type=str(d.get("reporting_entity_type", d["entity_type"])),
+        is_consolidated_sub_of_cat3_ge75=bool(d.get("is_consolidated_sub_of_cat3_ge75", False)),
+        aggregate_long_buckets=bool(d.get("aggregate_long_buckets", False)),
+        legal_entities=tuple(entities),
+    )
+
+
+def load_yaml(path: str | Path) -> dict[str, Any]:
+    with open(path, encoding="utf-8") as fh:
+        data = yaml.safe_load(fh)
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path}: top level must be a mapping")
+    return data
+
+
+def load_firm_config(path: str | Path) -> FirmConfig:
+    """Load the ``firm:`` section of a YAML configuration file."""
+    data = load_yaml(path)
+    if "firm" not in data:
+        raise ConfigError(f"{path}: missing 'firm' section")
+    return firm_from_dict(data["firm"])
+
+
+DEFAULT_CONFIG_PATH = Path("config/firm.yaml")

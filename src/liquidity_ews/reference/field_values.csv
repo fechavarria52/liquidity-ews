@@ -1,0 +1,60 @@
+field,value,notes
+Currency,USD,U.S. Dollar
+Currency,EUR,Euro
+Currency,GBP,Pound Sterling
+Currency,CHF,Swiss Franc
+Currency,JPY,Japanese Yen
+Currency,AUD,Australian Dollar
+Currency,CAD,Canadian Dollar; all other currencies converted to USD at 6:30pm EST closing rate on T with Converted=True
+Converted,True,values converted to USD-equivalent
+Converted,False,implied default (not stated)
+Flag,Yes,"text uses ""Yes"" generally; also ""Y"", ""True"" and ""false"" in places"
+Flag,No,implied
+Encumbrance Type,Securities Financing Transaction,"encumbrance to transactions reportable in O.D, O.S, O.W except Covered Federal Reserve Facility Funding"
+Encumbrance Type,Derivative VM,assets delivered for derivative variation margin
+Encumbrance Type,Derivative IM and DFC,initial margin/default fund contributions where activity includes derivatives
+Encumbrance Type,Other IM and DFC,IM/DFC where activity does not include derivatives
+Encumbrance Type,Segregated for Customer Protection,"e.g., 15c3-3, CFTC residual interest"
+Encumbrance Type,Covered Federal Reserve Facility Funding,encumbrance reportable under O.S.6 with that sub-product
+Encumbrance Type,Other,all other; describe in comments table monthly and on material change
+Collateral Level,Uncollateralized,no VM exchange required
+Collateral Level,Undercollateralized,margin exchanged < derivative value (thresholds/MTAs)
+Collateral Level,Fully Collateralized,margin = derivative value (de minimis MTA e.g. $1mm and timing mismatches allowed)
+Collateral Level,Overcollateralized,margin > value; for VM only the excess portion
+Accounting Designation,Available-for-Sale,
+Accounting Designation,Held-to-Maturity,
+Accounting Designation,Trading Asset,
+Accounting Designation,Not Applicable,"e.g., assets received via secured lending reported in I.A.2"
+Loss Absorbency,Capital,12 CFR 217 subpart C
+Loss Absorbency,TLAC,12 CFR 252 subparts G and P
+Maturity Optionality,Evergreen,minimum notice period before contractual maturity
+Maturity Optionality,Extendible,option to extend maturity
+Maturity Optionality,Accelerated-Counterparty,"counterparty option to accelerate, assumed accelerated (incl. mutual-consent cases)"
+Maturity Optionality,Accelerated-Firm,"reporting entity option to accelerate, assumed accelerated"
+Maturity Optionality,Not Accelerated,optionality exists but maturity not assumed accelerated
+Insured,FDIC,fully FDIC insured
+Insured,Other,fully insured by non-US government deposit insurance
+Insured,Uninsured,not fully insured
+Settlement (Secured),FICC,cleared and novated to FICC
+Settlement (Secured),Triparty,"US tri-party platform excluding trades novated to FICC (e.g., GCF)"
+Settlement (Secured),Other,"other (e.g., non-US) third-party platforms incl. bilateral trades subsequently CCP-cleared"
+Settlement (Secured),Bilateral,settled bilaterally (excludes bilateral-then-cleared)
+Settlement (FX),CLS,centrally settled via CLS
+Settlement (FX),Other,other (non-CLS) central clearinghouses
+Settlement (FX),Bilateral,settled bilaterally
+Foreign Exchange Option Direction,Sold,option sold to client (client discretion)
+Foreign Exchange Option Direction,Purchased,entity retains the option
+Sub-Product 2,OTC - Bilateral,
+Sub-Product 2,OTC - Centralized (Principal),
+Sub-Product 2,OTC - Centralized (Agent),
+Sub-Product 2,Exchange-traded (Principal),
+Sub-Product 2,Exchange-traded (Agent),
+Collection Reference,I.A,"as listed for S.B Collection Reference (text writes ""I.A."" and ""O.W."" with trailing period)"
+Collection Reference,I.S,"as listed for S.B Collection Reference (text writes ""I.A."" and ""O.W."" with trailing period)"
+Collection Reference,I.U,"as listed for S.B Collection Reference (text writes ""I.A."" and ""O.W."" with trailing period)"
+Collection Reference,I.O,"as listed for S.B Collection Reference (text writes ""I.A."" and ""O.W."" with trailing period)"
+Collection Reference,O.D,"as listed for S.B Collection Reference (text writes ""I.A."" and ""O.W."" with trailing period)"
+Collection Reference,O.S,"as listed for S.B Collection Reference (text writes ""I.A."" and ""O.W."" with trailing period)"
+Collection Reference,O.W,"as listed for S.B Collection Reference (text writes ""I.A."" and ""O.W."" with trailing period)"
+Collection Reference,O.O,"as listed for S.B Collection Reference (text writes ""I.A."" and ""O.W."" with trailing period)"
+Collection Reference,S.DC,"as listed for S.B Collection Reference (text writes ""I.A."" and ""O.W."" with trailing period)"

@@ -1,0 +1,117 @@
+"""Loaders for the packaged reference CSVs (FR 2052a value lists and mapping tables).
+
+All files live in ``liquidity_ews/reference`` and are read with
+:mod:`importlib.resources`, so they work from an installed wheel as well as from
+a source checkout. Every loader returns a fresh copy of a cached DataFrame with
+all columns as ``str`` and empty cells as ``""`` (never NaN), so that callers can
+compare literal values without NaN surprises.
+
+Sources: FR 2052a instructions dated 2025-02-26 (Appendices I-V for the value
+lists, Appendix VI for ``lcr_mapping.csv``, VII for ``stwf_mapping.csv`` and VIII
+for ``nsfr_mapping.csv``), as parsed into the design spec (``docs/spec``).
+"""
+
+from __future__ import annotations
+
+import io
+from functools import lru_cache
+from importlib import resources
+
+import pandas as pd
+
+REFERENCE_FILES: dict[str, str] = {
+    "products": "products.csv",
+    "fields": "fields.csv",
+    "field_values": "field_values.csv",
+    "asset_categories": "asset_categories.csv",
+    "maturity_buckets": "maturity_buckets.csv",
+    "counterparty_types": "counterparty_types.csv",
+    "lcr_mapping": "lcr_mapping.csv",
+    "nsfr_mapping": "nsfr_mapping.csv",
+    "stwf_mapping": "stwf_mapping.csv",
+    "indicators": "indicators.csv",
+}
+
+#: Expected row counts, asserted on load (the spec states these counts).
+EXPECTED_ROWS: dict[str, int] = {
+    "products": 147,
+    "asset_categories": 91,
+    "maturity_buckets": 76,
+    "counterparty_types": 19,
+    "lcr_mapping": 212,
+    "nsfr_mapping": 121,
+    "stwf_mapping": 125,
+    "indicators": 25,
+}
+
+
+class ReferenceDataError(RuntimeError):
+    """Raised when a packaged reference file is missing or inconsistent."""
+
+
+@lru_cache(maxsize=None)
+def _read_text(name: str) -> str:
+    if name not in REFERENCE_FILES:
+        raise ReferenceDataError(f"unknown reference file {name!r}; known: {sorted(REFERENCE_FILES)}")
+    path = resources.files("liquidity_ews.reference").joinpath(REFERENCE_FILES[name])
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError as exc:  # pragma: no cover - packaging error
+        raise ReferenceDataError(f"reference file {REFERENCE_FILES[name]} is not packaged") from exc
+
+
+@lru_cache(maxsize=None)
+def _load_cached(name: str) -> pd.DataFrame:
+    df = pd.read_csv(io.StringIO(_read_text(name)), dtype=str, keep_default_na=False)
+    expected = EXPECTED_ROWS.get(name)
+    if expected is not None and len(df) != expected:
+        raise ReferenceDataError(f"{REFERENCE_FILES[name]} has {len(df)} rows, expected {expected}")
+    return df
+
+
+def load(name: str) -> pd.DataFrame:
+    """Return the reference table ``name`` (a key of :data:`REFERENCE_FILES`) as a copy."""
+    return _load_cached(name).copy()
+
+
+def products() -> pd.DataFrame:
+    """The 147 FR 2052a products (Appendix II-a to II-d encodings)."""
+    return load("products")
+
+
+def fields() -> pd.DataFrame:
+    """Field list per table with the Appendix I mandatory/dependent colour."""
+    return load("fields")
+
+
+def field_values() -> pd.DataFrame:
+    """Enumerated field values (currency, flags, encumbrance type, ...)."""
+    return load("field_values")
+
+
+def asset_categories() -> pd.DataFrame:
+    """The 91 Appendix III collateral classes with their HQLA level."""
+    return load("asset_categories")
+
+
+def maturity_buckets() -> pd.DataFrame:
+    """The 76 Appendix IV-a maturity buckets with day bounds."""
+    return load("maturity_buckets")
+
+
+def counterparty_types() -> pd.DataFrame:
+    """The 19 counterparty types (18 plus Municipalities for VRDN Structures)."""
+    return load("counterparty_types")
+
+
+def mapping(framework: str) -> pd.DataFrame:
+    """The mapping table for ``framework`` in {"LCR", "NSFR", "STWF"}."""
+    key = {"LCR": "lcr_mapping", "NSFR": "nsfr_mapping", "STWF": "stwf_mapping"}.get(framework.upper())
+    if key is None:
+        raise ReferenceDataError(f"unknown framework {framework!r}")
+    return load(key)
+
+
+def indicators() -> pd.DataFrame:
+    """The 25 early-warning indicators (design catalogue, spec 04 Part B)."""
+    return load("indicators")
