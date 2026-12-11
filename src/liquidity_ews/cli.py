@@ -220,7 +220,7 @@ def cmd_forecast(args: argparse.Namespace) -> int:
     snap = storage.read_snapshot(data, d)
     f_d = history.firm_for_date(firm, d)
     out = _results_dir(args, data, "forecast", d) if not args.out_dir else _results_dir(args, data)
-    lad = ladder.build_ladder(snap, f_d, hqla=r.lcr.hqla["hqla"])
+    lad = ladder.build_ladder(snap, f_d, hqla=r.lcr.hqla["hqla"], horizon=args.ladder_horizon)
     _write(lad, out)
     table.to_csv(out / "assumptions_used.csv", index=False)
     print(f"forecast from {d} (assumptions {settings.raw['assumptions_version']}, internal LCR target {settings.lcr_target:.0%}, NSFR target {settings.nsfr_target:.0%})")
@@ -228,12 +228,20 @@ def cmd_forecast(args: argparse.Namespace) -> int:
         print(lad["ladder_summary"].round(1).to_string(index=False))
     scen = args.scenario or fa.scenarios(table)
     summaries = []
+    lsum = [lad["ladder_summary"].assign(scenario="contractual")]
     for sc in scen:
+        params = ladder.behavioural_parameters(snap, f_d, sc, settings, table, r.lcr)
+        bl = ladder.build_ladder(snap, f_d, hqla=r.lcr.hqla["hqla"], horizon=args.ladder_horizon, params=params, scenario=sc)
+        _write({f"{k}_{sc}": v for k, v in bl.items() if k in ("ladder_detail", "ladder", "ladder_summary")}, out)
+        lsum.append(bl["ladder_summary"])
         pr = projection.run_projection(snap, f_d, sc, settings, table, horizon=args.horizon, base_lcr=r.lcr, workers=args.workers)
         _write({f"{k}_{sc}": v for k, v in pr.frames().items()}, out)
         summaries.append(pr.summary)
         for f in pr.findings:
             print(f"  [{sc}] [{f.severity}] {f.code}: {f.message}")
+    with pd.option_context("display.width", 250, "display.max_columns", 30):
+        cols = ["scenario", "horizon", "cumulative_gap", "behavioural_cumulative_gap", "hqla", "gap_plus_hqla", "behavioural_gap_plus_hqla"]
+        print(pd.concat(lsum[1:], ignore_index=True)[cols].round(1).to_string(index=False))
     summ = pd.concat(summaries, ignore_index=True)
     summ.to_csv(out / "projection_summary.csv", index=False)
     with pd.option_context("display.width", 250, "display.max_columns", 30):
@@ -333,7 +341,8 @@ def build_parser() -> argparse.ArgumentParser:
     _common(f)
     f.add_argument("--date", help="YYYY-MM-DD origin (default: latest)")
     f.add_argument("--scenario", action="append", help="scenario(s) of the assumptions table (default: all)")
-    f.add_argument("--horizon", type=int, default=None, help="calendar days (default: forecast.yaml, 90)")
+    f.add_argument("--horizon", type=int, default=None, help="projection horizon in calendar days (default: forecast.yaml, 90)")
+    f.add_argument("--ladder-horizon", type=int, default=90, help="cash-flow ladder horizon in calendar days (1..365, default 90)")
     f.add_argument("--settings", type=Path, default=None, help="forecast settings YAML (default: config/forecast.yaml)")
     f.add_argument("--workers", type=int, default=None, help="processes (default: CPU count)")
     f.add_argument("--out-dir", type=Path, help="default: <data>/results/forecast/<date>")

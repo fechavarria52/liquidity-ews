@@ -22,6 +22,16 @@ Branch `step-3-ratios-forecast`. Base: `main` @ c07256d (step 2). Run everything
   average proxy, supplementary rules documented, zero unexplained records / no unresolved overlaps / no INFO-vs-scored
   conflicts on a BAU and a stress date of the generated test history).
 
+- Ladder rewritten (`forecast/ladder.py`): horizon 1..365 days (default 90), `contractual` and `behavioural_adjustment`
+  components kept separate and labelled in `ladder_detail` (adjustment types demand_reversal / open_runoff / rollover /
+  commitment_draw), per-day columns for both, summary points O/N, 7d, 30d, 90d, 180d, 365d, currency view,
+  reconciliation to table totals. `behavioural_parameters()` derives per-record v30/v90 exactly as the projection does;
+  the behavioural cumulative cash equals the projection's booked cash (tested). CLI `forecast --ladder-horizon`.
+- Forecast tests `tests/test_forecast.py` (13): ladder placement/spreading/forward start/totals, 365-day horizon,
+  behavioural conservation, assumptions validation (252.35(a)(5)(iii) hard rule, version), matching, projection day 0 =
+  actual, BAU flat, stress deteriorates, weekly NSFR, projection cash = behavioural ladder, summary logic, baseline
+  (constant, trend formula, fallback, 2-day flag), Kupiec, metrics, vintage store.
+
 ## In progress
 - Review of every draft against the rule text, hand-built tests per engine.
 
