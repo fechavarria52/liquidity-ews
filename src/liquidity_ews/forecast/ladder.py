@@ -285,7 +285,8 @@ def build_ladder(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig | None =
         cg, bg = float(w["contractual_net"].sum()), float(w["behavioural_net"].sum())
         summ.append({"horizon": name, "through_day": h, "cum_inflows": float(w["contractual_inflows"].sum()),
                      "cum_outflows": float(w["contractual_outflows"].sum()), "cumulative_gap": cg,
-                     "behavioural_cum_inflows": float(w["behavioural_inflows"].sum()), "behavioural_cum_outflows": float(w["behavioural_outflows"].sum()),
+                     "behavioural_cum_inflows": float(w["behavioural_inflows"].sum()) if params is not None else np.nan,
+                     "behavioural_cum_outflows": float(w["behavioural_outflows"].sum()) if params is not None else np.nan,
                      "behavioural_cumulative_gap": bg if params is not None else np.nan,
                      "hqla": hqla, "gap_plus_hqla": (cg + hqla) if hqla is not None else np.nan,
                      "behavioural_gap_plus_hqla": (bg + hqla) if (hqla is not None and params is not None) else np.nan,

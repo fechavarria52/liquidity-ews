@@ -35,8 +35,15 @@ Branch `step-3-ratios-forecast`. Base: `main` @ c07256d (step 2). Run everything
 - History/CLI tests `tests/test_history_cli.py` (run_history = single-date compute, worker-independent order, tidy long
   series, `ratios --date/--all`, `forecast` incl. 120-day ladders, `backtest` outputs).
 
+- Full-history re-run after the LCR fixes (2026-12-11): 250 dates in 56 s on 4 cores; BAU LCR min/mean/max
+  106.7/115.5/122.8%, BAU NSFR 110.2/111.8/113.6%, stress LCR min 99.0% (2026-12-07), stress NSFR min 102.2%;
+  0 unexplained records; caps and inflow cap never bind on generated data (hand-built tests cover them). Calibration
+  inside target (LCR mean at the low end) -> no generator retune. Forecast (90 d) 45 s; backtest 7 s. Suite 151 tests, 71 s.
+
 ## In progress
-- Full-history re-run after LCR fixes (calibration check), then docs: README, decisions.md, methodology.md.
+- Docs: README, decisions.md, methodology.md.
 
 ## Known issues / to check
-- (none recorded yet)
+- REG_STRESS projection past the survival day (day 36 on 2026-12-10) leaves reserves negative (`shortfall_usd`), so the
+  projected LCR goes negative (-77% at day 90). By design (spec 04 B.2.3); read `first_day_shortfall`, not the ratio.
+- Caps / inflow cap never bind on the generated history; only the hand-built tests exercise them.
