@@ -32,8 +32,11 @@ Branch `step-3-ratios-forecast`. Base: `main` @ c07256d (step 2). Run everything
   actual, BAU flat, stress deteriorates, weekly NSFR, projection cash = behavioural ladder, summary logic, baseline
   (constant, trend formula, fallback, 2-day flag), Kupiec, metrics, vintage store.
 
+- History/CLI tests `tests/test_history_cli.py` (run_history = single-date compute, worker-independent order, tidy long
+  series, `ratios --date/--all`, `forecast` incl. 120-day ladders, `backtest` outputs).
+
 ## In progress
-- Review of every draft against the rule text, hand-built tests per engine.
+- Full-history re-run after LCR fixes (calibration check), then docs: README, decisions.md, methodology.md.
 
 ## Known issues / to check
 - (none recorded yet)
