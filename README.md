@@ -2,7 +2,7 @@
 
 A liquidity early-warning engine that runs on **synthetic** FR 2052a data. The firm ("Lakeshore Example Bancorp", a fictional Category III U.S. BHC with about $300bn of assets), its counterparties and every balance are invented.
 
-This repository is **step 2**, the data foundation. It contains:
+This repository contains **step 2** (the data foundation) and **step 3** (the regulatory ratios and the liquidity forecast). Step 2 modules:
 
 | Module | Purpose |
 |---|---|
@@ -15,9 +15,22 @@ This repository is **step 2**, the data foundation. It contains:
 | `rules` | Parser and evaluator for the LCR (App VI dialect) and NSFR/STWF (App VIII/VII dialect) mapping rules. It returns per-rule matched record ids, amounts and weighted amounts, and provides `coverage_report` and `overlap_report`. |
 | `diagnostics` | Rough uncapped LCR/NSFR, for calibration only. Step 3 builds the regulatory ratios. |
 
-Out of scope here:
-- **Step 3:** LCR/NSFR assembly (caps, add-on, unwind, derivatives netting) and forecasts.
-- **Step 4:** indicator scoring and the Excel workbook.
+Step 3 modules (method: `docs/methodology.md`; judgment calls D-41..D-78 in `docs/decisions.md`):
+
+| Module | Purpose |
+|---|---|
+| `lcr` | 12 CFR 249 subparts B–D: Level 1/2A/2B (reserve requirement deducted), unadjusted and adjusted excess HQLA (40% / 15% caps, §249.21(f) unwind), outflows and inflows by rule and category, 75% inflow cap, maturity mismatch add-on (§249.30(b)), OAP (§249.30(c)), "not subject" firms, routing of under-collateralised secured transactions. Every line carries rule id and CFR cite. |
+| `nsfr` | Subpart K: ASF/RSF by factor, encumbrance, off-balance-sheet, §249.107 derivatives, RSF adjustment (§249.105), with switches (`NsfrOptions`) where Appendix VIII departs from the rule text (rule text is the default). |
+| `stwf` | Daily wSTWF (FR Y-15 Schedule G / §217.406 weights). |
+| `common` | Findings, FX conversion, intragroup exclusion, counterparty groups. |
+| `reference/supplementary_rules.csv` | An explicit, cited treatment for every record that matches no Fed mapping rule (mostly "informational, not an LCR/NSFR item"). Zero unexplained records on all generated dates. |
+| `history` | All dates (parallel) -> tidy time series. |
+| `forecast.ladder` | Contractual maturity ladder, day 0..90 (up to 365), discrete and cumulative, O/N / 7d / 30d / 90d, flagged spreading of range buckets; behavioural adjustment kept as a separate, labelled component. |
+| `forecast.assumptions` | Versioned behavioural assumptions table (`config/assumptions/`, BAU and REG_STRESS) and settings (`config/forecast.yaml`). |
+| `forecast.projection` | Roll-forward projection re-using the LCR/NSFR engines: daily LCR (30 / 90 days), weekly NSFR, min, day of min, first day below target / 100%, survival day. |
+| `forecast.baseline`, `forecast.backtest` | Deposit baseline per segment (same-weekday median + EWMA drift, empirical 5–95% bands, 2-day flag) and its backtest (vintages, t+1/5/20/30, MAPE, bias, coverage, Kupiec). |
+
+Out of scope here: **step 4** (indicator scoring and the Excel workbook) and the internal liquidity stress-testing engine, which will build on `forecast.ladder` and `forecast.assumptions`.
 
 ## Quick start
 
@@ -26,13 +39,21 @@ pip install -e '.[dev]'            # or run with PYTHONPATH=src, see the note be
 python -m liquidity_ews generate --overwrite      # 250 business days -> data/ (about 35 s, 76 MB)
 python -m liquidity_ews validate --all           # schema checks on every snapshot + manifest hash check
 python -m liquidity_ews coverage                 # latest date: LCR/NSFR/STWF coverage, overlaps, rough ratios
-python -m pytest                                 # about 70 tests, about 35 s (uses a 40-day history)
+python -m liquidity_ews ratios                   # latest date: itemised LCR / NSFR / wSTWF (about 1 s)
+python -m liquidity_ews ratios --all             # all 250 dates -> data/results/ratios_timeseries.csv (about 1 min, 4 cores)
+python -m liquidity_ews forecast                 # ladder, BAU + REG_STRESS projection (90 days), deposit baseline (about 45 s)
+python -m liquidity_ews backtest                 # baseline backtest over the history (about 7 s)
+python -m pytest                                 # 151 tests, about 70 s
 ```
 
 Options:
 - `generate`: `--seed`, `--days`, `--severity` (0 to 3), `--no-stress`, `--stress-days`, `--out`, `--overwrite`.
 - `validate`: `--date`, `--all`, `--out findings.csv`.
 - `coverage`: `--date`, `--all-dates`, `--framework LCR|NSFR|STWF|all`, `--detail` (one row per unmatched record), `--out-dir` (writes `coverage.csv`, `overlaps.csv`, `rough_ratios.csv`).
+- `ratios`: `--date` or `--all`, `--workers`, `--out-dir` (default `data/results/`). One date writes `<date>/lcr_*.csv`, `nsfr_*.csv`, `stwf_*.csv` (summary, HQLA, lines with rule id and cite, categories, add-on table, findings, coverage); `--all` writes `ratios_timeseries.csv`, `ratios_long.csv`, `lcr_categories.csv` (outflow/inflow categories per date) and `findings.csv`.
+- `forecast`: `--date`, `--scenario`, `--horizon` (projection days), `--ladder-horizon` (1..365), `--workers`, `--settings`, `--out-dir`. Writes `forecast/<date>/` (ladders contractual and per scenario, projection paths and summary, baseline, assumptions used).
+- `backtest`: `--settings`, `--out-dir`. Writes `backtest/` (`forecast_vintages.csv`, `backtest_metrics.csv`, `baseline_monitor.csv`, `baseline_params.csv`).
+- all: `--config` (firm YAML), `--data` (data directory).
 
 Exit codes:
 - `0`: success.
@@ -81,3 +102,5 @@ Products not generated, with the reasons, are in `synth.NOT_GENERATED` and in th
 
 - `docs/spec/`: the design spec (FR 2052a schema, LCR rules, NSFR/STWF rules, Reg YY EWS design).
 - `docs/decisions.md`: every choice made where the spec leaves a point open.
+- `docs/methodology.md`: plain-language, cited description of the LCR, NSFR, wSTWF and forecast methods, with the as-of figures.
+- `docs/step3_status.md`: step-3 progress log and known issues.

@@ -40,9 +40,10 @@ Branch `step-3-ratios-forecast`. Base: `main` @ c07256d (step 2). Run everything
   0 unexplained records; caps and inflow cap never bind on generated data (hand-built tests cover them). Calibration
   inside target (LCR mean at the low end) -> no generator retune. Forecast (90 d) 45 s; backtest 7 s. Suite 151 tests, 71 s.
 
-## In progress
+## In progress (none)
 - decisions.md: step-3 entries D-41..D-78 written.
-- Next: methodology.md, README.
+- methodology.md (plain-language, cited, as-of figures) and README (step-3 modules, commands, outputs) written.
+- Final check 2026-12-11: 151 tests pass in 71 s. Step 3 core complete; see Known issues.
 
 ## Known issues / to check
 - REG_STRESS projection past the survival day (day 36 on 2026-12-10) leaves reserves negative (`shortfall_usd`), so the
