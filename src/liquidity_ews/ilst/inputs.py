@@ -97,6 +97,9 @@ def _attrs(snapshot: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
         f = pd.DataFrame(cols)
         f["table"] = t
         rows.append(f)
+    if not rows:
+        return pd.DataFrame(columns=["record_id", "product", "counterparty", "insured", "collateral_class", "trigger", "maturity_bucket",
+                                     "forward_start_bucket", "internal", "internal_counterparty", "maturity_amount", "currency", "table"])
     return pd.concat(rows, ignore_index=True)
 
 

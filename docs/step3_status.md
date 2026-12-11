@@ -55,4 +55,5 @@ Branch `step-3-ratios-forecast`. Base: `main` @ c07256d (step 2). Run everything
   365 days), pluggable shock modules, monetisation with haircuts + daily caps, PRE/POST actions, buffer, reverse stress, run.
   Smoke run 2026-12-10: survival PRE idio 98 / market >365 / combined 42; buffer binding COMBINED surplus 4.5bn.
 - [x] `controls/audit.py`: hash-chained append-only log, verify_chain, overrides, assumption registration/diff.
-- [ ] tests ILST / audit; reconciliation; lineage/trace; CLI; validation; control matrix; docs.
+- [x] tests: test_ilst.py (27), test_audit.py (8).
+- [ ] reconciliation; lineage/trace; CLI; validation; control matrix; docs.
