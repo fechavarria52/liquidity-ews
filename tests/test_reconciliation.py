@@ -1,0 +1,143 @@
+"""Reconciliation control: passes on generated data, detects > $0.01, ignores < $0.01, blocks publication."""
+
+from __future__ import annotations
+
+import copy
+import datetime as dt
+import json
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from liquidity_ews import cli, history, storage
+from liquidity_ews.controls import reconciliation as R
+from liquidity_ews.controls.audit import AuditLog
+from liquidity_ews.forecast import ladder as L
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = ROOT / "config" / "firm.yaml"
+TWO_CENTS = 2e-8  # USD millions
+HALF_CENT = 5e-9
+
+
+@pytest.fixture(scope="module")
+def parts(generated, firm):
+    data, man = generated
+    d = man["snapshots"][-1]["date"]
+    raw = R.read_raw(data, d)
+    snap = storage.read_snapshot(data, d)
+    dr = history.compute_date(data, firm, d)
+    lad = L.build_ladder(snap, history.firm_for_date(firm, d), horizon=365)
+    loaded = {t: len(snap[t]) for t in R.SNAPSHOT_TABLES}
+    mc = man["snapshots"][-1]["records"]
+    return d, raw, dr, lad, loaded, mc
+
+
+def _run(parts, lcr=None, nsfr=None, raw=None, detail=False):
+    d, raw0, dr, lad, loaded, mc = parts
+    return R.reconcile(d, raw if raw is not None else raw0, lcr or dr.lcr, nsfr or dr.nsfr, lad, loaded, mc, detail)
+
+
+def test_passes_on_generated_sample_dates(generated, firm):
+    data, man = generated
+    dates = [man["snapshots"][0]["date"], man["snapshots"][len(man["snapshots"]) // 2]["date"], man["snapshots"][-1]["date"]]
+    for d in dates:
+        rc = R.reconcile_date(data, firm, d)
+        assert rc.passed, rc.checks[rc.checks["status"] == "FAIL"].head().to_dict("records")
+        s = rc.summary()
+        for lvl in ("LCR:record", "LCR:rule", "LCR:category", "LCR:total", "NSFR:record", "NSFR:rule", "NSFR:total", "LCR:completeness",
+                    "NSFR:completeness", "DATA:count", "LADDER:ladder"):
+            assert lvl in s["by_level"] and not s["by_level"][lvl].startswith("0 failed / 0")
+        assert rc.max_abs_variance_usd < 0.01
+        assert rc.n_checks > 5000
+
+
+def test_decimal_units():
+    # one cent in data units (USD millions) is 1e-8: the comparison is done on exact Decimals of both sides
+    assert R.D("1234.56") == Decimal("1234.56")
+    assert (R.D(0.1) - Decimal("0.1")) * R.UNITS_PER_USD < Decimal("1e-10")  # float representation error far below a cent
+    assert R.independent_amount({"maturity_amount": "100.00", "collateral_value": "80.00"}, "MIN(Maturity Amount,Collateral Value)") == Decimal("80.00")
+
+
+def test_detects_two_cent_line_discrepancy_and_ignores_half_cent(parts):
+    d, raw, dr, *_ = parts
+    for delta, should_fail in ((TWO_CENTS, True), (-TWO_CENTS, True), (HALF_CENT, False)):
+        lcr = copy.copy(dr.lcr)
+        lcr.lines = dr.lcr.lines.copy()
+        i = lcr.lines.index[lcr.lines["component"] == "OUTFLOW"][0]
+        lcr.lines.loc[i, "weighted_usd"] += delta
+        rc = _run(parts, lcr=lcr)
+        assert rc.passed is (not should_fail), delta
+        if should_fail:
+            f = rc.checks[rc.checks["status"] == "FAIL"]
+            # the engine's category table is aggregated from its lines, so the seeded error shows at rule and category level
+            assert set(f["level"]) == {"rule", "category"} and len(f) == 2
+            assert all(abs(abs(v) - 0.02) < 1e-6 for v in f["variance_usd"])
+
+
+def test_detects_record_and_total_discrepancies(parts):
+    d, raw, dr, *_ = parts
+    lcr = copy.copy(dr.lcr)
+    lcr.records = dr.lcr.records.copy()
+    lcr.records.loc[lcr.records.index[0], "amount_usd"] += TWO_CENTS
+    rc = _run(parts, lcr=lcr)
+    assert not rc.passed and set(rc.checks.loc[rc.checks["status"] == "FAIL", "level"]) == {"record"}
+    nsfr = copy.copy(dr.nsfr)
+    nsfr.asf = dr.nsfr.asf + TWO_CENTS
+    rc = _run(parts, nsfr=nsfr)
+    assert not rc.passed and list(rc.checks.loc[rc.checks["status"] == "FAIL", "key"]) == ["asf"]
+    nsfr.asf = dr.nsfr.asf + HALF_CENT
+    assert _run(parts, nsfr=nsfr).passed
+    lcr2 = copy.copy(dr.lcr)
+    lcr2.tnco = dr.lcr.tnco - TWO_CENTS
+    assert not _run(parts, lcr=lcr2).passed
+
+
+def test_detects_missing_record_and_raw_change(parts):
+    d, raw, dr, *_ = parts
+    raw2 = {t: list(rows) for t, rows in raw.items()}
+    raw2["O.D"] = raw2["O.D"][1:]  # a record dropped between source and engine
+    rc = _run(parts, raw=raw2)
+    lv = set(rc.checks.loc[rc.checks["status"] == "FAIL", "level"])
+    assert {"count", "completeness"} <= lv
+    raw3 = copy.deepcopy(raw)
+    r0 = raw3["O.D"][0]
+    r0["maturity_amount"] = str(Decimal(r0["maturity_amount"]) + Decimal("0.00000002"))  # source changed by 2 cents after the run
+    assert not _run(parts, raw=raw3).passed
+
+
+def test_ratios_cli_publication_gate(generated, tmp_path, monkeypatch, capsys):
+    data, man = generated
+    d = man["snapshots"][-1]["date"]
+    audit_dir = tmp_path / "audit"
+    common = ["--config", str(CONFIG), "--data", str(data), "--audit-dir", str(audit_dir), "--date", d]
+    out = tmp_path / "res"
+    # seed a discrepancy on the independent side: one LCR factor off by 1e-6 (far above a cent on any material line)
+    bad = dict(R.FACTORS)
+    rid = "LCR001"
+    bad[rid] = str(Decimal(bad[rid]) - Decimal("0.000001"))
+    monkeypatch.setattr(R, "FACTORS", bad)
+    assert cli.main(["ratios", *common, "--out-dir", str(out), "--actor", "alice"]) == 3
+    assert not (out / d / "lcr_summary.csv").exists()  # nothing published
+    st = json.loads((out / d / "publication_status.json").read_text())
+    assert st["status"] == "BLOCKED"
+    a = AuditLog(audit_dir)
+    ev = [r["event_type"] for r in a.records()]
+    assert "PUBLICATION" in ev and "THRESHOLD_BREACH" in ev and "RECONCILIATION" in ev
+    assert a.last("PUBLICATION")["computed_status"] == "BLOCKED"
+    assert any(r["indicator_id"] == "RECONCILIATION" for r in a.records() if r["event_type"] == "THRESHOLD_BREACH")
+    # approved override (maker-checker) -> published under override, computed status kept
+    exp = (dt.date.today() + dt.timedelta(days=3)).isoformat()
+    assert cli.main(["override", "--config", str(CONFIG), "--data", str(data), "--audit-dir", str(audit_dir), "--actor", "alice", "add",
+                     "--target", f"RECONCILIATION:{d}", "--computed-value", "FAIL", "--governed-value", "PASS", "--reason-code", "DATA_ERROR",
+                     "--justification", "seeded test discrepancy", "--expiry", exp, "--approver", "bob"]) == 0
+    assert cli.main(["ratios", *common, "--out-dir", str(out), "--actor", "alice"]) == 0
+    assert (out / d / "lcr_summary.csv").exists()
+    assert json.loads((out / d / "publication_status.json").read_text())["status"] == "PUBLISHED_UNDER_OVERRIDE"
+    assert AuditLog(audit_dir).verify_chain().ok
+    # reconcile command: exit 3 while the seeded discrepancy exists
+    assert cli.main(["reconcile", *common, "--out-dir", str(tmp_path / "rc")]) == 3
+    monkeypatch.undo()
+    assert cli.main(["reconcile", *common, "--out-dir", str(tmp_path / "rc2")]) == 0
+    assert cli.main(["audit", "--config", str(CONFIG), "--data", str(data), "--audit-dir", str(audit_dir), "verify"]) == 0

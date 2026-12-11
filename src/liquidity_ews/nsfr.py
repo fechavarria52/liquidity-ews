@@ -72,6 +72,8 @@ class NsfrResult:
     findings: list[Finding]
     coverage: pd.DataFrame
     options: NsfrOptions
+    #: S.DC (and other) match rows feeding the §249.107 derivatives formula (rule id, record, amount) - for reconciliation / lineage.
+    derivative_records: pd.DataFrame | None = None
 
     def by_factor(self) -> pd.DataFrame:
         ln = self.lines[self.lines["component"].isin(["ASF", "RSF"])]
@@ -386,4 +388,5 @@ def compute_nsfr(
         findings.append(Finding("warning", "UNEXPLAINED_RECORDS", f"{int(unexpl['n_records'].sum())} records match no NSFR rule: {sorted(set(unexpl['product']))}", float(unexpl["amount"].sum()), "spec 03 §14.B"))
     return NsfrResult(as_of=as_of_s, firm=firm.name, regulatory=regulatory, rsf_adjustment=float(adj), asf=asf, rsf_lines_total=rsf_lines,
                       derivatives=deriv, rsf_before_adjustment=before, rsf=rsf, ratio=ratio, lines=lines, records=records, findings=findings,
-                      coverage=cov, options=options)
+                      coverage=cov, options=options,
+                      derivative_records=m.loc[m["component"] == "DERIVATIVES", ["rule_id", "table", "record_id", "product", "collateral_class", "currency", "amount_field", "amount", "amount_usd"]].reset_index(drop=True))

@@ -51,7 +51,7 @@ def compute_date(data_dir: Path, firm: FirmConfig, date: str, lcr_options: lcr.L
     return DateResult(date, lcr.compute_lcr(snap, f, ev, lcr_options, as_of=date), nsfr.compute_nsfr(snap, f, ev, nsfr_options, as_of=date), stwf.compute_stwf(snap, f, ev, as_of=date))
 
 
-def _summarise(data_dir: str, firm: FirmConfig, date: str) -> tuple[dict, pd.DataFrame, pd.DataFrame]:
+def _summarise(data_dir: str, firm: FirmConfig, date: str, reconcile: bool = False) -> tuple:
     r = compute_date(Path(data_dir), firm, date)
     row: dict[str, object] = {"date": date}
     row.update({f"lcr_{k}" if not k.startswith("lcr") else k: v for k, v in r.lcr.summary().items() if k != "as_of"})
@@ -63,20 +63,31 @@ def _summarise(data_dir: str, firm: FirmConfig, date: str) -> tuple[dict, pd.Dat
         pd.DataFrame([f.to_dict() for f in r.nsfr.findings]).assign(framework="NSFR"),
         pd.DataFrame([f.to_dict() for f in r.stwf.findings]).assign(framework="STWF"),
     ], ignore_index=True).assign(date=date)
-    return row, cat, fnd
+    if not reconcile:
+        return row, cat, fnd
+    from .controls import reconciliation
+
+    rc = reconciliation.reconcile_date(Path(data_dir), firm, date, r)
+    fails = rc.checks[rc.checks["status"] == "FAIL"] if not rc.checks.empty else rc.checks
+    return row, cat, fnd, rc.summary(), fails
 
 
-def run_history(data_dir: Path, firm: FirmConfig, dates: Sequence[str] | None = None, workers: int | None = None) -> dict[str, pd.DataFrame]:
-    """Compute all ``dates`` (default: every snapshot). Returns the output frames (not yet written)."""
+def run_history(data_dir: Path, firm: FirmConfig, dates: Sequence[str] | None = None, workers: int | None = None,
+                reconcile: bool = False) -> dict[str, pd.DataFrame]:
+    """Compute all ``dates`` (default: every snapshot). Returns the output frames (not yet written).
+
+    With ``reconcile=True`` every date is also reconciled (:mod:`liquidity_ews.controls.reconciliation`) in the
+    same worker: extra frames ``reconciliation_summary`` (one row per date) and ``reconciliation_failures``."""
     dates = list(dates) if dates is not None else storage.list_dates(Path(data_dir))
     if not dates:
         raise ValueError(f"no snapshots under {data_dir}")
     workers = workers if workers is not None else min(len(dates), os.cpu_count() or 1)
     if workers <= 1 or len(dates) == 1:
-        out = [_summarise(str(data_dir), firm, d) for d in dates]
+        out = [_summarise(str(data_dir), firm, d, reconcile) for d in dates]
     else:
         with ProcessPoolExecutor(max_workers=workers) as ex:
-            out = list(ex.map(_summarise, [str(data_dir)] * len(dates), [firm] * len(dates), dates, chunksize=max(1, len(dates) // (workers * 4))))
+            out = list(ex.map(_summarise, [str(data_dir)] * len(dates), [firm] * len(dates), dates, [reconcile] * len(dates),
+                              chunksize=max(1, len(dates) // (workers * 4))))
     ts = pd.DataFrame([o[0] for o in out]).sort_values("date").reset_index(drop=True)
     avg = stwf.rolling_average(ts.set_index("date")["wstwf"])
     ts["avg_wstwf_estimate"] = avg["avg_wstwf_estimate"].to_numpy()
@@ -86,7 +97,13 @@ def run_history(data_dir: Path, firm: FirmConfig, dates: Sequence[str] | None = 
     long["framework"] = long["measure"].map(lambda m: "LCR" if m.startswith("lcr") else "NSFR" if m.startswith("nsfr") else "STWF" if "stwf" in m else "")
     cats = pd.concat([o[1] for o in out], ignore_index=True)
     fnd = pd.concat([o[2] for o in out], ignore_index=True)
-    return {"ratios_timeseries": ts, "ratios_long": long[["date", "framework", "measure", "value"]], "lcr_categories": cats, "findings": fnd}
+    res = {"ratios_timeseries": ts, "ratios_long": long[["date", "framework", "measure", "value"]], "lcr_categories": cats, "findings": fnd}
+    if reconcile:
+        summ = pd.DataFrame([{k: v for k, v in o[3].items() if k != "by_level"} | {"by_level": "; ".join(f"{k}: {v}" for k, v in o[3]["by_level"].items())} for o in out])
+        res["reconciliation_summary"] = summ.sort_values("date").reset_index(drop=True)
+        fl = [o[4] for o in out if not o[4].empty]
+        res["reconciliation_failures"] = pd.concat(fl, ignore_index=True) if fl else pd.DataFrame(columns=["date", "framework", "level", "key", "measure", "unit", "engine_value", "independent_value", "variance_usd", "status"])
+    return res
 
 
 def write_history(frames: dict[str, pd.DataFrame], out_dir: Path) -> list[Path]:

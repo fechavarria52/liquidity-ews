@@ -284,7 +284,7 @@ class AuditLog:
 
     def record_breach(self, indicator_id: str, value: float | None, threshold: float | str, rule: str, as_of: str | None, run_id: str | None = None,
                       severity: str = "BREACH", details: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        return self.append("THRESHOLD_BREACH", f"{indicator_id} {rule}", indicator_id=indicator_id, value=value, computed_status=severity, rule_fired=rule,
+        return self.append("THRESHOLD_BREACH", rule if rule.startswith(indicator_id.split(".")[0]) else f"{indicator_id}: {rule}", indicator_id=indicator_id, value=value, computed_status=severity, rule_fired=rule,
                            thresholds_applied={"threshold": threshold}, as_of_date=as_of, run_id=run_id, details=dict(details) if details else None)
 
     def register_file(self, path: str | Path, kind: str, version: str | None = None, actor: str | None = None, reason: str | None = None) -> dict[str, Any] | None:

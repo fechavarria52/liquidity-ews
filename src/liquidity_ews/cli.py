@@ -1,7 +1,10 @@
 """Command line interface: ``python -m liquidity_ews generate | validate | coverage | ratios | forecast | backtest``.
 
-Exit codes: 0 success; 1 validation errors / integrity problems found; 2 usage or
-configuration error.
+Further commands: ``ilst | reconcile | validate-model | audit verify|show | override | trace``.
+
+Exit codes: 0 success; 1 validation errors / integrity problems found (incl. a broken
+audit chain); 2 usage or configuration error; 3 control failure - publication blocked
+(failed reconciliation without an approved override).
 """
 
 from __future__ import annotations
@@ -22,6 +25,9 @@ from .config import DEFAULT_CONFIG_PATH, ConfigError, load_firm_config
 def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH, help="firm/synthetic YAML (default: %(default)s)")
     p.add_argument("--data", type=Path, default=None, help="data directory (default: synthetic.output_dir of the config)")
+    p.add_argument("--audit-dir", type=Path, default=None, help="audit log directory (default: <data>/audit)")
+    p.add_argument("--actor", default=None, help="who runs / changes (recorded in the audit log; default $LIQUIDITY_EWS_ACTOR or $USER)")
+    p.add_argument("--reason", default=None, help="why (recorded with any assumption / configuration change)")
 
 
 def _data_dir(args: argparse.Namespace) -> Path:
@@ -170,17 +176,78 @@ def _git_sha() -> str:
         return "unknown"
 
 
+def _audit(args: argparse.Namespace, data: Path):
+    from .controls.audit import AuditLog
+
+    return AuditLog(args.audit_dir) if getattr(args, "audit_dir", None) else AuditLog.for_data(data)
+
+
+def _snapshot_hash(data: Path, d: str) -> str | None:
+    return next((s["snapshot_sha256"] for s in storage.load_manifest(data)["snapshots"] if s["date"] == d), None)
+
+
+def _targets() -> tuple[float, float]:
+    from .forecast import assumptions as fa
+
+    st = fa.load_settings()
+    return st.lcr_target, st.nsfr_target
+
+
 def cmd_ratios(args: argparse.Namespace) -> int:
+    """Ratios are PUBLISHED only when the reconciliation control passes (or an approved override is active).
+
+    Exit 3 = publication blocked by a failed reconciliation."""
+    import json
+
+    from .controls import governance, reconciliation
+    from .controls.audit import hash_frames
+
     firm = load_firm_config(args.config)
     data = _data_dir(args)
     t0 = time.time()
+    audit = _audit(args, data)
+    cfg_hashes = governance.register_governed_files(audit, governance.ratio_files(args.config), args.actor, args.reason)
+    lcr_t, nsfr_t = _targets()
     if args.all:
-        fr = history.run_history(data, firm, workers=args.workers)
+        fr = history.run_history(data, firm, workers=args.workers, reconcile=True)
         out = _results_dir(args, data)
-        history.write_history(fr, out)
+        rs = fr["reconciliation_summary"]
+        decisions = []
+        for row in rs.itertuples(index=False):
+            rr = reconciliation.ReconResult(row.date, pd.DataFrame(), int(row.n_checks), int(row.n_failed), float(row.max_abs_variance_usd), False)
+            decisions.append(reconciliation.publication_decision(rr, audit))
+        dec = pd.DataFrame(decisions)
+        rs = rs.merge(dec[["date", "status", "override_log_id"]].rename(columns={"status": "publication"}), on="date")
+        rs.to_csv(out / "reconciliation_summary.csv", index=False)
+        fr["reconciliation_failures"].to_csv(out / "reconciliation_failures.csv", index=False)
         ts = fr["ratios_timeseries"]
+        blocked = rs[rs["publication"] == "BLOCKED"]
+        print(f"reconciliation over {len(rs)} dates: {int((rs['status'] == 'PASS').sum())} pass, {int((rs['status'] != 'PASS').sum())} fail; "
+              f"max |variance| ${rs['max_abs_variance_usd'].max():.6f} (tolerance $0.01); checks {int(rs['n_checks'].sum()):,}")
+        published = {k: v for k, v in fr.items() if not k.startswith("reconciliation")}
+        oh = None if len(blocked) else hash_frames(published)
+        status = "BLOCKED" if len(blocked) else ("PUBLISHED_UNDER_OVERRIDE" if (rs["publication"] == "PUBLISHED_UNDER_OVERRIDE").any() else "PUBLISHED")
+        run = audit.record_engine_run("ratios --all", f"{ts['date'].iloc[0]}..{ts['date'].iloc[-1]}", None, cfg_hashes, oh, actor=args.actor,
+                                      firm_category_config=firm.summary(), details={"dates": len(ts), "publication": status, "blocked_dates": list(blocked["date"])})
+        audit.append("RECONCILIATION", f"reconciliation of {len(rs)} dates: {int((rs['status'] != 'PASS').sum())} failed", run_id=run["run_id"],
+                     computed_status="PASS" if (rs["status"] == "PASS").all() else "FAIL", value=float(rs["max_abs_variance_usd"].max()),
+                     thresholds_applied={"tolerance_usd": 0.01}, details={"failed_dates": list(rs.loc[rs["status"] != "PASS", "date"])})
+        for row in rs[rs["status"] != "PASS"].itertuples(index=False):
+            audit.record_breach("RECONCILIATION", float(row.max_abs_variance_usd), 0.01, f"reconciliation failed on {row.date}: {row.n_failed} checks", row.date, run["run_id"])
+        audit.append("PUBLICATION", f"ratio time series {status}", run_id=run["run_id"], computed_status=status, governed_status=status,
+                     details={"blocked_dates": list(blocked["date"])})
+        for r_ in ts.itertuples(index=False):
+            for b in governance.ratio_breaches(r_.date, r_.lcr, r_.nsfr, lcr_t, nsfr_t):
+                audit.record_breach(b["indicator_id"], b["value"], b["threshold"], b["rule"], r_.date, run["run_id"], b["severity"])
+        if len(blocked):
+            (out / "publication_status.json").write_text(json.dumps({"status": "BLOCKED", "blocked_dates": list(blocked["date"])}, indent=1))
+            print(f"PUBLICATION BLOCKED: reconciliation failed on {len(blocked)} date(s) without an approved override: {list(blocked['date'])[:10]}; "
+                  f"see {out / 'reconciliation_failures.csv'}", file=sys.stderr)
+            return 3
+        history.write_history(published, out)
+        (out / "publication_status.json").write_text(json.dumps({"status": status, "outputs_hash": oh}, indent=1))
         stress = storage.load_manifest(data).get("stress", {})
-        print(f"ratios for {len(ts)} dates {ts['date'].iloc[0]} .. {ts['date'].iloc[-1]} in {time.time() - t0:.1f}s -> {out}")
+        print(f"ratios for {len(ts)} dates {ts['date'].iloc[0]} .. {ts['date'].iloc[-1]} in {time.time() - t0:.1f}s -> {out} ({status})")
         with pd.option_context("display.width", 200):
             print(history.series_summary(ts, stress.get("start") if stress.get("enabled") else None).round(4).to_string(index=False))
         errs = fr["findings"][fr["findings"]["severity"] == "error"]
@@ -191,8 +258,23 @@ def cmd_ratios(args: argparse.Namespace) -> int:
     (d,) = _dates(args, data)
     r = history.compute_date(data, firm, d)
     out = _results_dir(args, data, d)
-    _write({**r.lcr.frames(), **r.nsfr.frames(), **r.stwf.frames()}, out)
+    rc = reconciliation.reconcile_date(data, firm, d, r)
+    dec = reconciliation.publication_decision(rc, audit)
+    rc.checks.to_csv(out / "reconciliation_checks.csv", index=False)
+    (out / "reconciliation_summary.json").write_text(json.dumps(rc.summary(), indent=1))
+    (out / "publication_status.json").write_text(json.dumps(dec, indent=1))
     ls, ns, ss = r.lcr.summary(), r.nsfr.summary(), r.stwf.summary()
+    frames = {**r.lcr.frames(), **r.nsfr.frames(), **r.stwf.frames()}
+    published = dec["status"] != "BLOCKED"
+    breaches = governance.ratio_breaches(d, ls["lcr"], ns["nsfr"], lcr_t, nsfr_t)
+    governance.log_ratio_run(audit, d, _snapshot_hash(data, d), cfg_hashes, hash_frames(frames) if published else None, rc.summary(), dec, breaches,
+                             history.firm_for_date(firm, d).summary(), {"lcr": ls["lcr"], "nsfr": ns["nsfr"], "wstwf": ss["wstwf"]}, args.actor)
+    print(f"reconciliation {rc.status}: {rc.n_checks:,} checks, {rc.n_failed} failed, max |variance| ${rc.max_abs_variance_usd:.6f} (tolerance $0.01) -> {dec['status']}")
+    if not published:
+        print(f"PUBLICATION BLOCKED for {d}: reconciliation failed and no approved override (target {reconciliation.override_target(d)}); "
+              f"ratios not written; see {out / 'reconciliation_checks.csv'}", file=sys.stderr)
+        return 3
+    _write(frames, out)
     print(f"{d} ({time.time() - t0:.1f}s) -> {out}")
     print(f"LCR {ls['lcr']:.4f}: HQLA {ls['hqla']:,.1f} (L1 {ls['l1']:,.1f}, L2A {ls['l2a']:,.1f}, L2B {ls['l2b']:,.1f}; caps binding {ls['caps_binding']}, "
           f"unadjusted excess {ls['unadjusted_excess']:,.1f}, adjusted excess {ls['adjusted_excess']:,.1f}); outflows {ls['outflows']:,.1f}; "
@@ -200,11 +282,49 @@ def cmd_ratios(args: argparse.Namespace) -> int:
           f"OAP {ls['oap']:.2f}; TNCO {ls['tnco']:,.1f}")
     print(f"NSFR {ns['nsfr']:.4f}: ASF {ns['asf']:,.1f}; RSF {ns['rsf']:,.1f} = {ns['rsf_adjustment']:.2f} x ({ns['rsf_lines']:,.1f} + derivatives {ns['derivatives_rsf']:,.1f})")
     print(f"wSTWF {ss['wstwf']:,.1f} (unweighted {ss['stwf_unweighted']:,.1f})")
+    for b in breaches:
+        print(f"  BREACH logged: {b['rule']}")
     with pd.option_context("display.width", 200, "display.max_colwidth", 120):
         print(r.lcr.by_category().round(1).to_string(index=False))
         for f in r.lcr.findings + r.nsfr.findings + r.stwf.findings:
             print(f"  [{f.severity}] {f.code}: {f.message}")
     return 1 if any(f.severity == "error" for f in r.lcr.findings + r.nsfr.findings + r.stwf.findings) else 0
+
+
+def cmd_reconcile(args: argparse.Namespace) -> int:
+    """Reconcile 2052a schedules vs LCR / NSFR / ladder for one or all dates (exit 3 when any date fails)."""
+    import json
+
+    from .controls import reconciliation
+
+    firm = load_firm_config(args.config)
+    data = _data_dir(args)
+    t0 = time.time()
+    audit = _audit(args, data)
+    out = _results_dir(args, data, "reconciliation")
+    dates = _dates(args, data)
+    if len(dates) == 1 and not args.all:
+        rc = reconciliation.reconcile_date(data, firm, dates[0], detail=args.detail)
+        rc.checks.to_csv(out / f"reconciliation_checks_{dates[0]}.csv", index=False)
+        summ = pd.DataFrame([{k: v for k, v in rc.summary().items() if k != "by_level"} | {"by_level": json.dumps(rc.summary()["by_level"])}])
+        fails = rc.checks[rc.checks["status"] == "FAIL"]
+        print(json.dumps(rc.summary(), indent=1))
+    else:
+        fr = history.run_history(data, firm, dates, workers=args.workers, reconcile=True)
+        summ, fails = fr["reconciliation_summary"], fr["reconciliation_failures"]
+    summ.to_csv(out / "reconciliation_summary.csv", index=False)
+    fails.to_csv(out / "reconciliation_failures.csv", index=False)
+    n_fail = int((summ["status"] != "PASS").sum())
+    run = audit.record_engine_run("reconcile", f"{dates[0]}..{dates[-1]}", _snapshot_hash(data, dates[0]) if len(dates) == 1 else None, {}, None, actor=args.actor,
+                                  details={"dates": len(dates)})
+    audit.append("RECONCILIATION", f"reconciliation of {len(dates)} date(s): {n_fail} failed", run_id=run["run_id"], computed_status="PASS" if n_fail == 0 else "FAIL",
+                 value=float(summ["max_abs_variance_usd"].max()), thresholds_applied={"tolerance_usd": 0.01},
+                 details={"failed_dates": list(summ.loc[summ["status"] != "PASS", "date"]), "n_checks": int(summ["n_checks"].sum())})
+    for row in summ[summ["status"] != "PASS"].itertuples(index=False):
+        audit.record_breach("RECONCILIATION", float(row.max_abs_variance_usd), 0.01, f"reconciliation failed on {row.date}: {row.n_failed} checks", row.date, run["run_id"])
+    print(f"reconciliation of {len(dates)} date(s) in {time.time() - t0:.1f}s: {len(dates) - n_fail} pass, {n_fail} fail; checks {int(summ['n_checks'].sum()):,}; "
+          f"max |variance| ${summ['max_abs_variance_usd'].max():.6f} (tolerance $0.01) -> {out}")
+    return 3 if n_fail else 0
 
 
 def cmd_forecast(args: argparse.Namespace) -> int:
@@ -216,6 +336,12 @@ def cmd_forecast(args: argparse.Namespace) -> int:
     settings = fa.load_settings(args.settings)
     table = fa.load_assumptions(settings)
     t0 = time.time()
+    audit = _audit(args, data)
+    from .controls import governance
+
+    gov = governance.register_governed_files(audit, [(settings.assumptions_path, "behavioural_assumptions", settings.raw["assumptions_version"]),
+                                                     (Path(args.settings) if args.settings else fa.DEFAULT_SETTINGS, "forecast_settings", settings.raw["assumptions_version"])],
+                                             args.actor, args.reason)
     r = history.compute_date(data, firm, d)
     snap = storage.read_snapshot(data, d)
     f_d = history.firm_for_date(firm, d)
@@ -253,6 +379,11 @@ def cmd_forecast(args: argparse.Namespace) -> int:
     b["baseline_monitor"].to_csv(out / "baseline_monitor.csv", index=False)
     flags = b["baseline_monitor"][(b["baseline_monitor"]["date"] == d) & b["baseline_monitor"]["flag"]]
     print(f"deposit baseline: {last['segment'].nunique()} segments; segments flagged on {d} (below 5% band 2 days running): {sorted(flags['segment'])}")
+    from .controls.audit import hash_frames
+
+    audit.record_engine_run("forecast", d, _snapshot_hash(data, d), gov, hash_frames({"projection_summary": summ, "ladder_summary": lad["ladder_summary"]}),
+                            assumptions_version=settings.raw["assumptions_version"], firm_category_config=f_d.summary(), actor=args.actor,
+                            details={"scenarios": list(scen), "horizon": args.horizon})
     print(f"outputs in {out} ({time.time() - t0:.1f}s)")
     return 0
 
@@ -293,6 +424,96 @@ def cmd_backtest(args: argparse.Namespace) -> int:
         print(m[m["segment"] == "ALL"][cols].round(4).to_string(index=False))
     mon = b["baseline_monitor"]
     print(f"2-day band flags: {int(mon['flag'].sum())} segment-days; first flag date {mon.loc[mon['flag'], 'date'].min() if mon['flag'].any() else None}")
+    from .controls.audit import hash_frames
+
+    _audit(args, data).record_engine_run("backtest", storage.list_dates(data)[-1], None, {}, hash_frames({"backtest_metrics": m}),
+                                         assumptions_version=settings.raw["assumptions_version"], actor=args.actor)
+    return 0
+
+
+def cmd_ilst(args: argparse.Namespace) -> int:
+    """Internal liquidity stress test (Reg YY 252.35 / 252.157): scenarios x PRE / POST actions, buffer, reverse stress."""
+    from .ilst import schema as ischema
+    from .ilst.engine import POST, PRE
+    from .ilst.run import ILLUSTRATIVE_NOTE, log_run, run_ilst
+
+    firm = load_firm_config(args.config)
+    data = _data_dir(args)
+    (d,) = _dates(args, data)
+    cfg = ischema.load_config(args.ilst_settings)
+    layers = {"pre": (PRE,), "post": (POST,), "both": (PRE, POST)}[args.actions]
+    t0 = time.time()
+    snap = storage.read_snapshot(data, d)
+    res = run_ilst(snap, history.firm_for_date(firm, d), cfg, args.scenario, layers, reverse=args.reverse_stress, detail=True, as_of=d,
+                   snapshot_hash=_snapshot_hash(data, d), target_days=args.target_days)
+    out = _results_dir(args, data, "ilst", d) if not args.out_dir else _results_dir(args, data)
+    frames = res.frames()
+    if args.horizon:
+        hz = {k: v for k, v in cfg.settings.data["horizons"].items() if k in args.horizon}
+        frames["ilst_waterfall"] = frames["ilst_waterfall"][frames["ilst_waterfall"]["horizon"].isin(list(hz))]
+    _write(frames, out)
+    audit = _audit(args, data)
+    log_run(res, audit, args.actor, args.reason)
+    print(f"ILST {d} ({res.regime}; config {cfg.settings.version}, hash {cfg.config_hash()[:12]}) in {time.time() - t0:.1f}s -> {out}")
+    print(f"NOTE: {ILLUSTRATIVE_NOTE}")
+    with pd.option_context("display.width", 250, "display.max_columns", 30):
+        print(res.headline().round(1).to_string(index=False))
+        b = res.buffer
+        print(f"Reg YY buffer: binding scenario {b['binding_scenario']}: need {b['need']:,.1f}, buffer {b['buffer']:,.1f}, {b['status'].lower()} {b['surplus']:,.1f}")
+        wf = frames["ilst_waterfall"]
+        w30 = wf[wf["through_day"] == 30].pivot_table(index=["order", "line"], columns=["scenario", "layer"], values="amount_usd", sort=False)
+        print("30-day waterfall (USD mn):")
+        print(w30.droplevel(0).round(0).to_string())
+        if res.reverse is not None:
+            print("Reverse stress (multiplier on behavioural shocks):")
+            print(res.reverse[["scenario", "layer", "target", "multiplier_label", "status", "driver", "detail"]].to_string(index=False))
+    for f in res.findings:
+        if f.severity != "info":
+            print(f"  [{f.severity}] {f.code}: {f.message}")
+    for b_ in res.breaches:
+        print(f"  BREACH logged: {b_['indicator_id']}: {b_['rule']}")
+    return 0
+
+
+def cmd_audit(args: argparse.Namespace) -> int:
+    import json
+
+    data = _data_dir(args)
+    audit = _audit(args, data)
+    if args.audit_cmd == "verify":
+        v = audit.verify_chain()
+        print(f"audit log {audit.path}: {v}")
+        for p_ in v.problems:
+            print(f"  {p_}")
+        return 0 if v.ok else 1
+    recs = audit.records()
+    if args.event_type:
+        recs = [r for r in recs if r["event_type"] == args.event_type]
+    recs = recs[-args.last:] if args.last else recs
+    for r in recs:
+        if args.json:
+            print(json.dumps(r, sort_keys=True))
+        else:
+            extra = r.get("indicator_id") or r.get("override_target") or (r.get("details") or {}).get("engine") or ""
+            print(f"#{r['seq']:>5} {r['timestamp_utc'][:19]} {r['event_type']:<22} {r['actor'] or '':<12} {extra:<32} {r['summary']}  [{r['record_hash'][:12]}]")
+    return 0
+
+
+def cmd_override(args: argparse.Namespace) -> int:
+    data = _data_dir(args)
+    audit = _audit(args, data)
+    if args.override_cmd == "add":
+        r = audit.record_override(args.target, args.computed_value, args.governed_value, args.reason_code, args.justification, args.expiry,
+                                  args.actor or "unknown", args.approver, args.as_of)
+        print(f"override recorded #{r['seq']} {r['log_id']} on {args.target} (expires {args.expiry}, approver {args.approver})")
+    elif args.override_cmd == "revoke":
+        r = audit.revoke_override(args.target, args.actor or "unknown", args.comment)
+        print(f"override on {args.target} revoked (#{r['seq']})")
+    else:
+        for r in audit.records():
+            if r["event_type"] in ("OVERRIDE", "OVERRIDE_REVOKED"):
+                print(f"#{r['seq']} {r['event_type']} {r['override_target']} computed={r['value']} governed={r['governed_value']} "
+                      f"reason={r['reason_code']} expiry={r['override_expiry']} by={r['actor']} approver={r['approver_id']}")
     return 0
 
 
@@ -353,6 +574,54 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--settings", type=Path, default=None, help="forecast settings YAML (default: config/forecast.yaml)")
     b.add_argument("--out-dir", type=Path, help="default: <data>/results/backtest")
     b.set_defaults(func=cmd_backtest)
+    i = sub.add_parser("ilst", help="internal liquidity stress test (Reg YY): survival horizon, waterfall, buffer, reverse stress, PRE/POST actions")
+    _common(i)
+    i.add_argument("--date", help="YYYY-MM-DD (default: latest)")
+    i.add_argument("--scenario", action="append", help="scenario id(s) (default: all configured)")
+    i.add_argument("--horizon", action="append", choices=["overnight", "30-day", "90-day", "1-year"], help="restrict the waterfall output to these horizons")
+    i.add_argument("--actions", choices=["pre", "post", "both"], default="both", help="PRE and/or POST management actions (default both)")
+    i.add_argument("--reverse-stress", action="store_true", help="solve the breaking-point multipliers")
+    i.add_argument("--target-days", type=int, default=None, help="survival target for reverse stress (default: settings, 30)")
+    i.add_argument("--ilst-settings", type=Path, default=None, help="ILST settings YAML (default config/ilst/settings.yaml)")
+    i.add_argument("--out-dir", type=Path, help="default: <data>/results/ilst/<date>")
+    i.set_defaults(func=cmd_ilst)
+
+    rc = sub.add_parser("reconcile", help="reconcile FR 2052a schedules vs LCR / NSFR / ladder (independent Decimal path, $0.01 tolerance)")
+    _common(rc)
+    rc.add_argument("--date", help="YYYY-MM-DD (default: latest)")
+    rc.add_argument("--all", action="store_true", help="every snapshot")
+    rc.add_argument("--detail", action="store_true", help="keep passing record-level checks in the output (single date)")
+    rc.add_argument("--workers", type=int, default=None)
+    rc.add_argument("--out-dir", type=Path, help="default: <data>/results/reconciliation")
+    rc.set_defaults(func=cmd_reconcile)
+
+    a = sub.add_parser("audit", help="audit log: verify the hash chain or show records")
+    _common(a)
+    asub = a.add_subparsers(dest="audit_cmd", required=True)
+    asub.add_parser("verify", help="recompute every hash; detect edits, deletions, reordering")
+    sh = asub.add_parser("show", help="list records")
+    sh.add_argument("--last", type=int, default=20)
+    sh.add_argument("--event-type", default=None)
+    sh.add_argument("--json", action="store_true")
+    a.set_defaults(func=cmd_audit)
+
+    o = sub.add_parser("override", help="manual overrides (maker-checker; computed values are never changed)")
+    _common(o)
+    osub = o.add_subparsers(dest="override_cmd", required=True)
+    oa = osub.add_parser("add")
+    oa.add_argument("--target", required=True, help="e.g. RECONCILIATION:2026-12-10")
+    oa.add_argument("--computed-value", required=True)
+    oa.add_argument("--governed-value", required=True)
+    oa.add_argument("--reason-code", required=True, choices=["DATA_ERROR", "TIMING_ONE_OFF", "KNOWN_EVENT", "THRESHOLD_CALIBRATION", "OTHER"])
+    oa.add_argument("--justification", required=True)
+    oa.add_argument("--expiry", required=True, help="YYYY-MM-DD")
+    oa.add_argument("--approver", required=True, help="2nd-line approver (must differ from --actor)")
+    oa.add_argument("--as-of", default=None)
+    orv = osub.add_parser("revoke")
+    orv.add_argument("--target", required=True)
+    orv.add_argument("--comment", required=True)
+    osub.add_parser("list")
+    o.set_defaults(func=cmd_override)
     return p
 
 
@@ -360,6 +629,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return int(args.func(args))
-    except (ConfigError, storage.StorageError, ValueError) as exc:
+    except (ConfigError, storage.StorageError, ValueError, RuntimeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
