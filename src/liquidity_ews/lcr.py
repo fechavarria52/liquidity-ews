@@ -235,31 +235,56 @@ class LcrResult:
 
 
 # ===================================================================== helpers
+#: Operational deposit products (O.D.4 operational account balances, O.D.7 operational escrow).
+OPERATIONAL_DEPOSIT_PIDS = ("O.D.4", "O.D.7")
+
+
 def _bucket_day(mb: pd.Series) -> np.ndarray:
-    """Day number for Day 1..Day 60 buckets, 0 for Open, NaN otherwise."""
-    s = mb.astype(object)
+    """Day number for Day 1..Day 60 buckets, 0 for Open, NaN otherwise (incl. NULL)."""
+    s = pd.Series(mb).astype(object)
     out = np.full(len(s), np.nan)
-    for i, v in enumerate(s.to_numpy()):
-        if v == buckets.OPEN:
-            out[i] = 0
-        elif isinstance(v, str) and v.startswith("Day "):
-            out[i] = int(v[4:])
+    v = s.to_numpy()
+    isstr = np.array([isinstance(x, str) for x in v], dtype=bool)
+    out[isstr & (v == buckets.OPEN)] = 0
+    day = isstr & np.array([x.startswith("Day ") if isinstance(x, str) else False for x in v], dtype=bool)
+    out[day] = [int(x[4:]) for x in v[day]]
     return out
 
 
+def _beyond_30(mb: pd.Series) -> np.ndarray:
+    """True for a populated bucket that lies beyond day 30 (Day 31+, ranges, years, Perpetual)."""
+    s = pd.Series(mb).astype(object)
+    return s.isin(list(buckets.GT30)).to_numpy()
+
+
 def maturity_days(rec: pd.DataFrame) -> np.ndarray:
-    """Add-on maturity day (1..30) of each record row, NaN when outside the add-on (spec 02 §10)."""
+    """Add-on maturity day (1..30) of each record row, NaN when outside the add-on (spec 02 §10).
+
+    * tag ``N`` (category outside §249.30(b)(1)) -> NaN;
+    * Day k -> k; Open -> day 1 for ``Y_OPEN_DAY1`` (§249.30(b)(3), §249.31(a)(4)), NaN for
+      ``Y_OPEN_EXCLUDED``; buckets beyond day 30 -> NaN;
+    * §249.31(a)(3): secured lending §249.33(f)(1)(iii)-(vii) and asset exchanges (f)(2)(ii)-(x)
+      whose collateral is re-used (Effective Maturity Bucket populated) mature on the later of the
+      two buckets; an open onward transaction counts as day 1, one beyond day 30 takes the record
+      out of the add-on. Only the row's own cite counts (the bracketed origin of an
+      unsecured-excess line does not).
+    """
     day = _bucket_day(rec["maturity_bucket"])
     tag = rec["mma"].to_numpy()
-    out = np.where(day == 0, np.where(tag == "Y_OPEN_DAY1", 1.0, np.nan), day)
+    # §249.31(a)(4) gives day 1 only to open transactions that are *not operational deposits*; the App VI
+    # (j)(1) rows that include O.D.4 / O.D.7 carry the generic open->day-1 tag, so the engine overrides it (D-46).
+    operational = rec["product"].isin(OPERATIONAL_DEPOSIT_PIDS).to_numpy() if "product" in rec.columns else np.zeros(len(rec), bool)
+    open_day1 = (tag == "Y_OPEN_DAY1") & ~operational
+    out = np.where(day == 0, np.where(open_day1, 1.0, np.nan), day)
     out = np.where(np.isin(tag, ["Y_OPEN_DAY1", "Y_OPEN_EXCLUDED"]), out, np.nan)
-    # §249.31(a)(3): later of the lending maturity and the onward secured funding / asset exchange maturity
-    reused = rec["cfr_cite"].astype(str).str.contains(_REUSED_COLLATERAL).to_numpy() & (rec["component"] == "INFLOW").to_numpy()
+    own_cite = rec["cfr_cite"].astype(str).str.split(" [", regex=False).str[0]
+    reused = own_cite.str.contains(_REUSED_COLLATERAL).to_numpy() & (rec["component"] == "INFLOW").to_numpy()
     if "effective_maturity_bucket" in rec.columns and reused.any():
-        eff = _bucket_day(rec["effective_maturity_bucket"])
+        emb = rec["effective_maturity_bucket"]
+        eff = _bucket_day(emb)
         eff = np.where(eff == 0, 1.0, eff)  # an open onward pledge matures on day 1 (§249.31(a)(4))
-        later = np.where(reused & ~np.isnan(eff) & ~np.isnan(out), np.maximum(out, eff), out)
-        out = later
+        out = np.where(reused & ~np.isnan(eff) & ~np.isnan(out), np.maximum(out, eff), out)
+        out = np.where(reused & _beyond_30(emb), np.nan, out)
     out = np.where(out > 30, np.nan, out)
     return out
 
