@@ -499,6 +499,29 @@ def cmd_audit(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_trace(args: argparse.Namespace) -> int:
+    """Lineage: reported number -> rule ids -> snapshot record ids (+ file hashes)."""
+    import json
+
+    from .controls import lineage
+
+    firm = load_firm_config(args.config)
+    data = _data_dir(args)
+    d = _dates(args, data)[0]
+    t = lineage.trace(data, firm, d, args.metric, raw_rows=args.raw)
+    s = t.summary()
+    print(json.dumps(s, indent=1, default=str))
+    show = t.by_rule.sort_values(t.by_rule.columns[-1], key=lambda x: x.abs(), ascending=False)
+    print(show.head(args.top).to_string(index=False))
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        t.records.to_csv(args.out, index=False)
+        print(f"{len(t.records)} records -> {args.out}")
+    else:
+        print(t.records.head(args.top).to_string(index=False))
+    return 0
+
+
 def cmd_override(args: argparse.Namespace) -> int:
     data = _data_dir(args)
     audit = _audit(args, data)
@@ -594,6 +617,16 @@ def build_parser() -> argparse.ArgumentParser:
     rc.add_argument("--workers", type=int, default=None)
     rc.add_argument("--out-dir", type=Path, help="default: <data>/results/reconciliation")
     rc.set_defaults(func=cmd_reconcile)
+
+    tr = sub.add_parser("trace", help="lineage: from a reported number to rule ids and snapshot record ids")
+    _common(tr)
+    tr.add_argument("--date", help="YYYY-MM-DD (default: latest)")
+    tr.add_argument("--metric", required=True, help="lcr.hqla | lcr.outflows | lcr.inflows | lcr.line:<id> | lcr.paragraph:<cite> | nsfr.asf | nsfr.rsf | "
+                    "nsfr.rule:<id> | nsfr.derivatives | ilst:<SCENARIO>[:<module>[:<days>]]")
+    tr.add_argument("--raw", action="store_true", help="attach the raw CSV fields of each record")
+    tr.add_argument("--top", type=int, default=20)
+    tr.add_argument("--out", type=Path, default=None, help="write all records to this CSV")
+    tr.set_defaults(func=cmd_trace)
 
     a = sub.add_parser("audit", help="audit log: verify the hash chain or show records")
     _common(a)

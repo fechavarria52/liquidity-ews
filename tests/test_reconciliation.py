@@ -141,3 +141,34 @@ def test_ratios_cli_publication_gate(generated, tmp_path, monkeypatch, capsys):
     monkeypatch.undo()
     assert cli.main(["reconcile", *common, "--out-dir", str(tmp_path / "rc2")]) == 0
     assert cli.main(["audit", "--config", str(CONFIG), "--data", str(data), "--audit-dir", str(audit_dir), "verify"]) == 0
+
+
+# ----------------------------------------------------------------------------- lineage
+@pytest.mark.parametrize("metric", ["lcr.outflows", "lcr.inflows", "nsfr.asf", "nsfr.rsf", "lcr.line:LCR001"])
+def test_trace_records_sum_to_reported_number(generated, firm, metric):
+    from liquidity_ews.controls import lineage
+
+    data, man = generated
+    d = man["snapshots"][-1]["date"]
+    t = lineage.trace(data, firm, d, metric, raw_rows=True)
+    assert t.value is not None and len(t.records) > 0
+    assert abs(t.records_total - t.value) < 1e-6
+    assert abs(t.by_rule["weighted_usd"].sum() - t.value) < 1e-6
+    assert t.snapshot_sha256 == man["snapshots"][-1]["snapshot_sha256"]
+    assert set(t.summary()["file_hashes"]) == set(t.records["table"])
+    assert (t.records["raw_currency"] != "").all()  # every record found in the raw files
+
+
+def test_trace_ilst_ties_to_stressed_need_and_cli(generated, firm, tmp_path):
+    from liquidity_ews.controls import lineage
+
+    data, man = generated
+    d = man["snapshots"][-1]["date"]
+    t = lineage.trace(data, firm, d, "ilst:COMBINED")
+    assert abs(t.records_total - t.value) < 1e-4  # all cumulative day-30 flow is attributed to records
+    dd = lineage.trace(data, firm, d, "ilst:COMBINED:deposit_decay:30")
+    assert set(dd.records["module"]) == {"deposit_decay"} and abs(dd.records_total - dd.value) < 1e-4
+    out = tmp_path / "t.csv"
+    assert cli.main(["trace", "--config", str(CONFIG), "--data", str(data), "--date", d, "--metric", "lcr.hqla", "--out", str(out)]) == 0
+    assert out.exists()
+    assert cli.main(["trace", "--config", str(CONFIG), "--data", str(data), "--metric", "bogus"]) == 2
