@@ -1,0 +1,69 @@
+# Management actions (contingency funding plan levers) - applied as a SEPARATE layer.
+# Every ILST result is reported PRE-action and POST-action, never blended.
+# Capacities, haircuts, caps and timing are ILLUSTRATIVE and need firm calibration and approval;
+# availability of every lever under stress must be tested (SR 10-6 ¶39-40; 2023 CFP addendum).
+kind: actions
+schema_version: 1
+version: "2026.12-ilst-v1"
+owner: "Treasury (synthetic owner)"
+approval_status: "DRAFT - illustrative, pending CFP owner / ALCO approval"
+illustrative: true
+actions:
+  - id: REPO_L1
+    type: repo_hqla
+    description: "Bilateral / triparty repo of level 1 securities (faster than outright sale; same securities pool)"
+    enabled: true
+    scenarios: [ALL]
+    classes: [L1_UST, L1_OTHER]
+    haircut: 0.02
+    daily_cap: 20000          # market value repo-able per day
+    start_day: 1
+    priority: 10
+  - id: REPO_L2A
+    type: repo_hqla
+    description: "Repo of level 2A agency securities"
+    enabled: true
+    scenarios: [IDIOSYNCRATIC]   # assumed unavailable when funding markets are frozen
+    classes: [L2A]
+    haircut: 0.08
+    daily_cap: 3000
+    start_day: 2
+    priority: 15
+  - id: FHLB_DRAW
+    type: secured_borrowing
+    description: "FHLB advance within pledged-collateral capacity (FR 2052a I.A.2, sub-product Federal Home Loan Bank)"
+    enabled: true
+    scenarios: [ALL]
+    source: "Federal Home Loan Bank"
+    availability_share: 0.75
+    daily_cap: 4000
+    start_day: 1
+    priority: 20
+  - id: DISCOUNT_WINDOW
+    type: secured_borrowing
+    description: "Discount window within pledged-collateral capacity (I.A.2, sub-product Federal Reserve Bank), non-HQLA collateral only"
+    enabled: true
+    scenarios: [ALL]
+    source: "Federal Reserve Bank"
+    availability_share: 1.0
+    daily_cap: 6000
+    start_day: 1
+    priority: 30
+  - id: CURTAIL_WHOLESALE_LENDING
+    type: curtail_relending
+    description: "Wholesale lending / issuance curtailment: stop re-lending maturing non-financial wholesale loans from day 5"
+    enabled: true
+    scenarios: [ALL]
+    counterparty_groups: [NFWE]
+    tables: [I.U, I.S]
+    start_day: 5
+  - id: SELL_NON_HQLA
+    type: asset_sale
+    description: "Sale of unencumbered non-HQLA securities (I.A.1 non-HQLA collateral classes)"
+    enabled: true
+    scenarios: [ALL]
+    haircut: 0.25
+    daily_cap: 300
+    settlement_lag_days: 3
+    start_day: 5
+    priority: 60

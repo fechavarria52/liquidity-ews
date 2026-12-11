@@ -1,0 +1,350 @@
+"""Immutable (append-only, hash-chained) audit log and data-lineage support - 2nd line of defence evidence.
+
+Storage: one JSON object per line in ``<data>/audit/audit_log.jsonl`` (default),
+plus a head anchor ``audit_head.json`` (sequence number and hash of the last
+record) and a content-addressed blob store ``blobs/<sha256>`` for documents a
+record refers to (assumption files, diffs, outputs). There is no update or
+delete API: records are only appended, under an exclusive file lock.
+
+Each record carries ``seq`` (1, 2, ...), ``prev_hash`` (the previous record's
+``record_hash``; 64 zeros for the first) and ``record_hash`` = SHA-256 of the
+canonical JSON of the record without ``record_hash`` (sorted keys, no
+whitespace, UTF-8). :func:`verify_chain` recomputes every hash and checks the
+links, the sequence and the head anchor, so it detects an **edit** (hash
+mismatch), a **deletion** (broken link / sequence gap, or a head anchor ahead of
+the file for a deleted tail) and a **reordering** (broken links). Limitation
+(documented, D-90): someone able to rewrite the whole file *and* the anchor can
+forge a consistent chain; production storage must be WORM / a database without
+UPDATE / DELETE grants, with the head hash also published outside the system
+(e.g. in the daily report).
+
+Record schema (:data:`FIELDS`) - designed for the step-4 reviewer sign-off of
+spec 04 B.3.5: the reviewer / approver / decision / governed-status / escalation
+/ SLA fields exist on every record (``None`` until used) so that step 4 adds
+sign-off events without changing the schema version.
+
+Event types (:data:`EVENT_TYPES`) and when they are written automatically:
+
+* ``ENGINE_RUN`` - every ``ratios`` / ``ilst`` / ``reconcile`` / ``validate-model``
+  run: input snapshot hash, code version (git SHA, dirty flag), config and
+  assumption hashes, outputs hash;
+* ``ASSUMPTION_CHANGE`` - a governed assumption / configuration file
+  (behavioural assumptions, forecast settings, ILST configs) has a hash
+  different from the last registered one: diff of old vs new, who, why,
+  version (``ASSUMPTION_REGISTERED`` the first time a file is seen);
+* ``OVERRIDE`` - a manual override: reason code, justification, expiry,
+  requester and approver (maker-checker); the computed value is recorded and
+  never altered, the governed value is recorded beside it;
+* ``THRESHOLD_BREACH`` - LCR / NSFR below 100% or the internal target, survival
+  horizon below target, buffer shortfall, reconciliation failure;
+* ``RECONCILIATION`` / ``PUBLICATION`` - reconciliation result and whether the
+  ratios were published, blocked or published under an override;
+* ``VALIDATION_RUN`` - an independent validation report was produced;
+* ``REVIEW_DECISION`` - reserved for step 4 (reviewer sign-off).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import difflib
+import fcntl
+import hashlib
+import json
+import os
+import subprocess
+import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Iterator, Mapping
+
+SCHEMA_VERSION = 1
+GENESIS = "0" * 64
+LOG_NAME = "audit_log.jsonl"
+HEAD_NAME = "audit_head.json"
+
+EVENT_TYPES = ("ENGINE_RUN", "ASSUMPTION_REGISTERED", "ASSUMPTION_CHANGE", "OVERRIDE", "OVERRIDE_REVOKED", "THRESHOLD_BREACH",
+               "RECONCILIATION", "PUBLICATION", "VALIDATION_RUN", "REVIEW_DECISION")
+REASON_CODES = ("DATA_ERROR", "TIMING_ONE_OFF", "KNOWN_EVENT", "THRESHOLD_CALIBRATION", "OTHER")  # spec 04 B.3.4
+
+#: Every record has all of these keys (``None`` when not applicable). Spec 04 B.3.5 fields included for step 4.
+FIELDS = (
+    "schema_version", "seq", "log_id", "timestamp_utc", "event_type", "actor", "actor_role", "summary",
+    # run identity / lineage (B.3.5: run_id ... firm_category_config)
+    "run_id", "as_of_date", "snapshot_hash", "code_version", "assumptions_version", "threshold_set_version", "firm_category_config",
+    "config_hashes", "inputs_hash", "outputs_hash",
+    # indicator / metric (B.3.5: indicator_id ... thresholds_applied, attribution_ref)
+    "indicator_id", "entity_scope", "value", "prior_value", "computed_status", "rule_fired", "thresholds_applied", "attribution_ref",
+    # AI draft (B.3.5, step 4)
+    "ai_draft_ref", "final_explanation_text", "explanation_version", "edited_by_human",
+    # reviewer decision (B.3.4 / B.3.5, step 4)
+    "reviewer_id", "reviewer_role", "decision", "reason_code", "comment", "decision_timestamp_utc",
+    # override / approval (B.3.4 / B.3.5)
+    "governed_status", "governed_value", "override_target", "override_expiry", "justification", "approver_id", "approval_timestamp_utc",
+    # escalation and SLA (B.3.5, step 4)
+    "escalation_tier", "escalated_to", "cfp_stage_recommended", "cfp_stage_declared", "notification_refs", "sla_due", "sla_met",
+    # free payload (event-specific structured details) and chain
+    "details", "prev_hash", "record_hash",
+)
+
+
+class AuditError(RuntimeError):
+    pass
+
+
+def canonical(obj: Any) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str).encode("utf-8")
+
+
+def record_hash(rec: Mapping[str, Any]) -> str:
+    return hashlib.sha256(canonical({k: v for k, v in rec.items() if k != "record_hash"})).hexdigest()
+
+
+def sha256_text(s: str | bytes) -> str:
+    return hashlib.sha256(s.encode() if isinstance(s, str) else s).hexdigest()
+
+
+def hash_frames(frames: Mapping[str, Any]) -> str:
+    """Hash of a set of output DataFrames (CSV text in name order) - the ``outputs_hash`` of a run."""
+    h = hashlib.sha256()
+    for k in sorted(frames):
+        v = frames[k]
+        h.update(k.encode())
+        h.update(v.to_csv(index=False).encode() if hasattr(v, "to_csv") else canonical(v))
+    return h.hexdigest()
+
+
+def code_version() -> str:
+    """git SHA of the working tree (``+dirty`` when there are uncommitted changes); ``unknown`` outside git."""
+    here = Path(__file__).resolve().parent
+    try:
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True, cwd=here).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], capture_output=True, text=True, check=True, cwd=here).stdout.strip()
+        return sha + ("+dirty" if dirty else "")
+    except Exception:  # noqa: BLE001
+        return "unknown"
+
+
+def default_actor() -> str:
+    return os.environ.get("LIQUIDITY_EWS_ACTOR") or os.environ.get("USER") or "unknown"
+
+
+@dataclass
+class VerifyResult:
+    ok: bool
+    n_records: int
+    problems: list[str]
+    head_hash: str
+
+    def __str__(self) -> str:
+        return f"{'OK' if self.ok else 'FAILED'}: {self.n_records} records, head {self.head_hash[:16]}" + ("" if self.ok else "; " + "; ".join(self.problems[:10]))
+
+
+class AuditLog:
+    """Append-only, hash-chained audit log in a directory."""
+
+    def __init__(self, directory: str | Path) -> None:
+        self.dir = Path(directory)
+        self.path = self.dir / LOG_NAME
+        self.head_path = self.dir / HEAD_NAME
+        self.blob_dir = self.dir / "blobs"
+
+    @classmethod
+    def for_data(cls, data_dir: str | Path) -> "AuditLog":
+        return cls(Path(data_dir) / "audit")
+
+    # ------------------------------------------------------------------ write
+    @contextmanager
+    def _locked(self) -> Iterator[None]:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        with open(self.dir / ".lock", "a") as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lk, fcntl.LOCK_UN)
+
+    def _tail(self) -> tuple[int, str]:
+        if not self.path.exists():
+            return 0, GENESIS
+        last = None
+        with open(self.path, "rb") as fh:
+            for line in fh:
+                if line.strip():
+                    last = line
+        if last is None:
+            return 0, GENESIS
+        r = json.loads(last)
+        return int(r["seq"]), str(r["record_hash"])
+
+    def append(self, event_type: str, summary: str, **fields: Any) -> dict[str, Any]:
+        """Append one record (unknown field names are an error; event-specific data go in ``details``)."""
+        if event_type not in EVENT_TYPES:
+            raise AuditError(f"unknown event type {event_type!r}")
+        bad = set(fields) - set(FIELDS)
+        if bad:
+            raise AuditError(f"unknown audit fields {sorted(bad)} (put event-specific data in details=...)")
+        with self._locked():
+            seq, prev = self._tail()
+            if self.head_path.exists():
+                head = json.loads(self.head_path.read_text())
+                if int(head["seq"]) != seq or head["record_hash"] != prev:
+                    raise AuditError(f"audit log tail (seq {seq}) does not match the head anchor (seq {head['seq']}): log truncated or edited; run `audit verify`")
+            rec: dict[str, Any] = {k: None for k in FIELDS}
+            rec.update(fields)
+            rec.update(schema_version=SCHEMA_VERSION, seq=seq + 1, log_id=str(uuid.uuid4()),
+                       timestamp_utc=dt.datetime.now(dt.timezone.utc).isoformat(timespec="microseconds"), event_type=event_type,
+                       summary=summary, prev_hash=prev)
+            if rec["actor"] is None:
+                rec["actor"] = default_actor()
+            rec = json.loads(canonical(rec))  # normalise types (dates, numpy) exactly as hashed
+            rec["record_hash"] = record_hash(rec)
+            with open(self.path, "ab") as fh:
+                fh.write(canonical(rec) + b"\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            tmp = self.head_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"seq": rec["seq"], "record_hash": rec["record_hash"]}))
+            os.replace(tmp, self.head_path)
+            return rec
+
+    def put_blob(self, content: str | bytes) -> str:
+        b = content.encode() if isinstance(content, str) else content
+        h = sha256_text(b)
+        self.blob_dir.mkdir(parents=True, exist_ok=True)
+        p = self.blob_dir / h
+        if not p.exists():
+            p.write_bytes(b)
+        return h
+
+    def get_blob(self, h: str) -> bytes:
+        p = self.blob_dir / h
+        if not p.exists():
+            raise AuditError(f"blob {h} not found")
+        b = p.read_bytes()
+        if sha256_text(b) != h:
+            raise AuditError(f"blob {h} content does not match its hash")
+        return b
+
+    # ------------------------------------------------------------------ read / verify
+    def records(self) -> list[dict[str, Any]]:
+        if not self.path.exists():
+            return []
+        with open(self.path, encoding="utf-8") as fh:
+            return [json.loads(x) for x in fh if x.strip()]
+
+    def verify_chain(self) -> VerifyResult:
+        probs: list[str] = []
+        recs: list[dict[str, Any]] = []
+        if self.path.exists():
+            with open(self.path, encoding="utf-8") as fh:
+                for i, line in enumerate(fh, 1):
+                    if not line.strip():
+                        continue
+                    try:
+                        recs.append(json.loads(line))
+                    except json.JSONDecodeError:
+                        probs.append(f"line {i}: not valid JSON")
+        prev = GENESIS
+        for i, r in enumerate(recs, 1):
+            if r.get("seq") != i:
+                probs.append(f"record {i}: seq {r.get('seq')} (expected {i}) - deletion or reordering")
+            if r.get("prev_hash") != prev:
+                probs.append(f"record {i} (seq {r.get('seq')}): prev_hash does not link to the previous record - deletion or reordering")
+            if record_hash(r) != r.get("record_hash"):
+                probs.append(f"record {i} (seq {r.get('seq')}): record_hash mismatch - record edited")
+            if set(r) != set(FIELDS):
+                probs.append(f"record {i}: fields differ from the schema")
+            prev = r.get("record_hash", "")
+        head = prev if recs else GENESIS
+        if self.head_path.exists():
+            a = json.loads(self.head_path.read_text())
+            if int(a["seq"]) != len(recs) or a["record_hash"] != head:
+                probs.append(f"head anchor (seq {a['seq']}, {str(a['record_hash'])[:16]}) does not match the log tail (seq {len(recs)}, {head[:16]}) - truncation or edit")
+        elif recs:
+            probs.append("head anchor missing")
+        return VerifyResult(not probs, len(recs), probs, head)
+
+    def last(self, event_type: str, **match: Any) -> dict[str, Any] | None:
+        for r in reversed(self.records()):
+            if r["event_type"] == event_type and all((r.get("details") or {}).get(k, r.get(k)) == v for k, v in match.items()):
+                return r
+        return None
+
+    # ------------------------------------------------------------------ typed events
+    def record_engine_run(self, engine: str, as_of: str | None, snapshot_hash: str | None, config_hashes: Mapping[str, str],
+                          outputs_hash: str | None, run_id: str | None = None, assumptions_version: str | None = None,
+                          firm_category_config: Mapping[str, Any] | None = None, details: Mapping[str, Any] | None = None,
+                          actor: str | None = None) -> dict[str, Any]:
+        return self.append("ENGINE_RUN", f"{engine} run for {as_of}", run_id=run_id or str(uuid.uuid4()), as_of_date=as_of, snapshot_hash=snapshot_hash,
+                           code_version=code_version(), config_hashes=dict(config_hashes), outputs_hash=outputs_hash, assumptions_version=assumptions_version,
+                           firm_category_config=dict(firm_category_config) if firm_category_config else None, actor=actor,
+                           inputs_hash=sha256_text(canonical({"snapshot": snapshot_hash, "configs": dict(config_hashes)})),
+                           details={"engine": engine, **(dict(details) if details else {})})
+
+    def record_breach(self, indicator_id: str, value: float | None, threshold: float | str, rule: str, as_of: str | None, run_id: str | None = None,
+                      severity: str = "BREACH", details: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        return self.append("THRESHOLD_BREACH", f"{indicator_id} {rule}", indicator_id=indicator_id, value=value, computed_status=severity, rule_fired=rule,
+                           thresholds_applied={"threshold": threshold}, as_of_date=as_of, run_id=run_id, details=dict(details) if details else None)
+
+    def register_file(self, path: str | Path, kind: str, version: str | None = None, actor: str | None = None, reason: str | None = None) -> dict[str, Any] | None:
+        """Register a governed assumption / config file; logs ASSUMPTION_CHANGE (with diff) when its content changed.
+
+        Returns the new record, or None when the file is unchanged since its last registration."""
+        p = Path(path)
+        content = p.read_bytes()
+        h = sha256_text(content)
+        key = str(p.resolve())
+        prev = None
+        for r in reversed(self.records()):
+            if r["event_type"] in ("ASSUMPTION_REGISTERED", "ASSUMPTION_CHANGE") and (r.get("details") or {}).get("path") == key:
+                prev = r
+                break
+        if prev is not None and prev["details"]["sha256"] == h:
+            return None
+        blob = self.put_blob(content)
+        if prev is None:
+            return self.append("ASSUMPTION_REGISTERED", f"{kind} registered: {p.name} {version or ''}".strip(), assumptions_version=version, actor=actor,
+                               details={"path": key, "kind": kind, "sha256": h, "blob": blob, "version": version, "reason": reason})
+        old = self.get_blob(prev["details"]["blob"]).decode("utf-8", "replace").splitlines()
+        new = content.decode("utf-8", "replace").splitlines()
+        diff = "\n".join(difflib.unified_diff(old, new, fromfile=f"{p.name}@{prev['details']['sha256'][:12]}", tofile=f"{p.name}@{h[:12]}", lineterm=""))
+        unattributed = actor is None and reason is None
+        return self.append("ASSUMPTION_CHANGE", f"{kind} changed: {p.name} {prev['details'].get('version')} -> {version}", assumptions_version=version,
+                           actor=actor, justification=reason,
+                           details={"path": key, "kind": kind, "sha256": h, "previous_sha256": prev["details"]["sha256"], "blob": blob,
+                                    "previous_blob": prev["details"]["blob"], "version": version, "previous_version": prev["details"].get("version"),
+                                    "diff": diff, "diff_blob": self.put_blob(diff), "reason": reason,
+                                    "unattributed": unattributed, "version_unchanged": version is not None and version == prev["details"].get("version")})
+
+    # ------------------------------------------------------------------ overrides
+    def record_override(self, target: str, computed_value: Any, governed_value: Any, reason_code: str, justification: str,
+                        expiry: str, requested_by: str, approver_id: str, as_of: str | None = None) -> dict[str, Any]:
+        """Manual override (spec 04 B.3.4): the computed value is recorded and never changed; the governed value sits beside it."""
+        if reason_code not in REASON_CODES:
+            raise AuditError(f"reason_code must be one of {REASON_CODES}")
+        if not justification or not justification.strip():
+            raise AuditError("an override needs a written justification")
+        if not approver_id or approver_id == requested_by:
+            raise AuditError("an override needs an approver different from the requester (maker-checker, spec 04 B.3.4 / C4)")
+        exp = dt.date.fromisoformat(expiry)
+        if exp < dt.date.today():
+            raise AuditError(f"override expiry {expiry} is in the past")
+        return self.append("OVERRIDE", f"override of {target}: {reason_code}", override_target=target, value=computed_value, governed_value=governed_value,
+                           governed_status=str(governed_value), reason_code=reason_code, justification=justification, override_expiry=expiry,
+                           actor=requested_by, approver_id=approver_id, approval_timestamp_utc=dt.datetime.now(dt.timezone.utc).isoformat(), as_of_date=as_of)
+
+    def revoke_override(self, target: str, actor: str, comment: str) -> dict[str, Any]:
+        return self.append("OVERRIDE_REVOKED", f"override of {target} revoked", override_target=target, actor=actor, comment=comment)
+
+    def active_override(self, target: str, on: dt.date | None = None) -> dict[str, Any] | None:
+        """The latest unexpired, unrevoked override of ``target`` (None if there is none)."""
+        on = on or dt.date.today()
+        for r in reversed(self.records()):
+            if r.get("override_target") != target:
+                continue
+            if r["event_type"] == "OVERRIDE_REVOKED":
+                return None
+            if r["event_type"] == "OVERRIDE":
+                return r if dt.date.fromisoformat(r["override_expiry"]) >= on else None
+        return None

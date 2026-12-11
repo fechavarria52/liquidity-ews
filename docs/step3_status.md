@@ -49,3 +49,10 @@ Branch `step-3-ratios-forecast`. Base: `main` @ c07256d (step 2). Run everything
 - REG_STRESS projection past the survival day (day 36 on 2026-12-10) leaves reserves negative (`shortfall_usd`), so the
   projected LCR goes negative (-77% at day 90). By design (spec 04 B.2.3); read `first_day_shortfall`, not the ratio.
 - Caps / inflow cap never bind on the generated history; only the hand-built tests exercise them.
+
+## Step 3 extension: ILST, controls, validation (2026-12-11, in progress)
+- [x] `ilst/` package: schema (YAML configs `config/ilst/*.yaml`, validation, versions, SHA-256), inputs (baseline ladder,
+  365 days), pluggable shock modules, monetisation with haircuts + daily caps, PRE/POST actions, buffer, reverse stress, run.
+  Smoke run 2026-12-10: survival PRE idio 98 / market >365 / combined 42; buffer binding COMBINED surplus 4.5bn.
+- [x] `controls/audit.py`: hash-chained append-only log, verify_chain, overrides, assumption registration/diff.
+- [ ] tests ILST / audit; reconciliation; lineage/trace; CLI; validation; control matrix; docs.

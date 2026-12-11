@@ -1,0 +1,71 @@
+# Market-wide stress (adverse market conditions), 12 CFR 252.35(a)(3)(i)(A).
+# ILLUSTRATIVE parameters - not calibrated, need firm calibration and approval.
+kind: scenario
+schema_version: 1
+version: "2026.12-ilst-v1"
+owner: "Liquidity Risk Management (synthetic owner)"
+approval_status: "DRAFT - illustrative, pending calibration and CRO / ALCO approval"
+illustrative: true
+scenario_id: MARKET_WIDE
+scenario_type: MARKET_WIDE
+name: "Market-wide: funding-market freeze, collateral value shock, facility draws, wider haircuts"
+regulation_ref: "12 CFR 252.35(a)(3)(i)(A); 252.157(a)(3)(i)(A)"
+modules:
+  deposit_decay:
+    enabled: true
+    segments:
+      - {label: retail insured,          counterparty_group: RETAIL, insured: FDIC,      curve: {30: 0.01, 90: 0.02, 365: 0.03}}
+      - {label: retail uninsured,        counterparty_group: RETAIL, insured: Uninsured, curve: {1: 0.005, 7: 0.02, 30: 0.05, 90: 0.08, 365: 0.10}}
+      - {label: operational,             products: [O.D.4, O.D.7],                       curve: {7: 0.03, 30: 0.08, 90: 0.12, 365: 0.15}}
+      - {label: brokered and reciprocal, products: [O.D.8, O.D.13, O.D.14],              curve: {7: 0.05, 30: 0.15, 90: 0.30, 365: 0.40}}
+      - {label: sweeps,                  products: [O.D.9, O.D.10, O.D.11],              curve: {7: 0.05, 30: 0.15, 90: 0.25, 365: 0.35}}
+      - {label: non-financial insured,   counterparty_group: NFWE, insured: FDIC,        curve: {7: 0.02, 30: 0.05, 90: 0.08, 365: 0.10}}
+      - {label: non-financial uninsured, counterparty_group: NFWE,                       curve: {1: 0.02, 7: 0.06, 30: 0.15, 90: 0.22, 365: 0.30}}
+      - {label: financial,               counterparty_group: FSE,                        curve: {1: 0.05, 7: 0.20, 30: 0.40, 90: 0.55, 365: 0.65}}
+      - {label: other (catch-all),                                                       curve: {7: 0.05, 30: 0.15, 90: 0.22, 365: 0.30}}
+  wholesale_rollover:
+    enabled: true
+    segments:
+      - {label: FHLB advances,           products: [O.S.5],                              curve: {30: 0.0, 90: 0.05, 365: 0.10}}
+      - {label: central bank,            counterparty_group: CENTRAL_BANK,               curve: {30: 0.0, 365: 0.0}}
+      - {label: secured L1,              tables: [O.S], collateral: L1,                  curve: {30: 0.0, 365: 0.05}}
+      - {label: secured L2A,             tables: [O.S], collateral: L2A,                 curve: {30: 0.30, 90: 0.40, 365: 0.50}}
+      - {label: secured L2B,             tables: [O.S], collateral: L2B,                 curve: {30: 0.60, 90: 0.75, 365: 0.85}}
+      - {label: secured non-HQLA,        tables: [O.S],                                  curve: {7: 0.60, 30: 0.90, 90: 1.0}}
+      - {label: unsecured retail,        counterparty_group: RETAIL,                     curve: {30: 0.10, 90: 0.15, 365: 0.25}}
+      - {label: unsecured non-financial, counterparty_group: NFWE,                       curve: {7: 0.25, 30: 0.60, 90: 0.75, 365: 0.85}}
+      - {label: unsecured other (catch-all; incl. FSE and issued debt),                  curve: {1: 0.40, 7: 0.75, 30: 1.0}}
+  collateral_triggers:
+    enabled: true
+    downgrade_notches: 0
+    downgrade_day: 1
+    posting_days: 1
+    loss_of_rehypothecation: false
+    trigger_deposit_runoff: 0.0
+    mtm_collateral_share: 1.0
+    required_deliverables_share: 1.0
+  facility_drawdown:
+    enabled: true
+    purchased_lines_draw_after_30d: 0.0
+    segments:
+      - {label: liquidity facilities,    products: [O.O.5],                              curve: {7: 0.30, 30: 0.60, 90: 0.70, 365: 0.80}}
+      - {label: "credit financial",       products: [O.O.4], counterparty_group: FSE,     curve: {7: 0.15, 30: 0.35, 90: 0.45, 365: 0.50}}
+      - {label: "credit non-financial",   products: [O.O.4], counterparty_group: NFWE,    curve: {7: 0.05, 30: 0.12, 90: 0.18, 365: 0.22}}
+      - {label: "credit retail",          products: [O.O.4], counterparty_group: RETAIL,  curve: {30: 0.04, 90: 0.07, 365: 0.10}}
+      - {label: mortgage commitments,    products: [O.O.6],                              curve: {30: 0.10, 90: 0.30, 365: 0.50}}
+      - {label: margin,                  products: [O.O.17, O.O.18],                     curve: {7: 0.40, 30: 0.70, 365: 0.70}}
+      - {label: other (catch-all),                                                       curve: {30: 0.08, 90: 0.15, 365: 0.20}}
+  inflow_rollover:
+    enabled: true
+    open_assets_inflow: 0.0
+    segments:
+      - {label: retail and small business, counterparty_group: RETAIL,                   relend_share: 0.50}
+      - {label: non-financial,             counterparty_group: NFWE,                     relend_share: 0.60}
+      - {label: secured L1 / L2A lending,  tables: [I.S], collateral: L1,                relend_share: 0.0}
+      - {label: other (catch-all; incl. FSE), relend_share: 0.10}
+hqla_monetisation:
+  classes:
+    L1_UST:   {haircut: 0.03, daily_cap_mv: 10000, settlement_lag_days: 1}
+    L1_OTHER: {haircut: 0.06, daily_cap_mv: 1000,  settlement_lag_days: 1}
+    L2A:      {haircut: 0.20, daily_cap_mv: 1000,  settlement_lag_days: 2}
+    L2B:      {haircut: 0.50, daily_cap_mv: 150,   settlement_lag_days: 3}
