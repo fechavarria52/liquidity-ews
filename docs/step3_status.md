@@ -15,6 +15,13 @@ Branch `step-3-ratios-forecast`. Base: `main` @ c07256d (step 2). Run everything
   open collateralised operational deposits (O.D.4/O.D.7 under App VI (j)(1) rows) no longer get day 1 in the add-on
   (§249.31(a)(4) carve-out, D-46).
 
+- NSFR: `tests/test_nsfr.py` (23 tests: ASF/RSF factor buckets, encumbered securities and loans by encumbrance term,
+  segregation switch, §249.107 derivatives incl. excess VM, DFC/IM top-up, liability position, agent-cleared switch,
+  RSF adjustment by category, S.B.5/S.B.6 routing, interest switch, §249.109 deduction). No engine bug found.
+- wSTWF + coverage: `tests/test_stwf_coverage.py` (weights = §217.406 Table 1, bucket columns, hand-built items, rolling
+  average proxy, supplementary rules documented, zero unexplained records / no unresolved overlaps / no INFO-vs-scored
+  conflicts on a BAU and a stress date of the generated test history).
+
 ## In progress
 - Review of every draft against the rule text, hand-built tests per engine.
 

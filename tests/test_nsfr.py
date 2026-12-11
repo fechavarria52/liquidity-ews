@@ -1,0 +1,234 @@
+"""NSFR engine (12 CFR 249 subpart K) on small hand-built snapshots.
+
+Expected values are computed in the test from the factors of §249.104 (ASF)
+and §249.106 (RSF), the encumbrance rule §249.106(c), the derivatives
+algorithm §249.107 and the RSF adjustment §249.105(b). Amounts in USD mn.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+
+import pytest
+
+from liquidity_ews import nsfr, schema
+from helpers import frame
+
+CP_FSE, CP_NFC = "Bank", "Non-Financial Corporate"
+
+
+def snap(**tables: list[dict]) -> dict:
+    out = {t.replace("_", "."): frame(t.replace("_", "."), [{"currency": "USD", **r} for r in rows]) for t, rows in tables.items()}
+    for t, df in out.items():
+        errs = [f for f in schema.validate(t, df) if f.severity == "error"]
+        assert not errs, [(f.code, f.message) for f in errs[:5]]
+    return out
+
+
+def ia(product: str, mv: float, cc: str, bucket: str = ">5 Yr", **kw) -> dict:
+    d = {"product": product, "market_value": mv, "lendable_value": mv, "maturity_bucket": bucket, "collateral_class": cc,
+         "treasury_control": "Y", "accounting_designation": "Available-for-Sale"}
+    if product == "I.A.3":
+        d.update(sub_product="Federal Reserve Bank", accounting_designation="Not Applicable", maturity_bucket="Open")
+    d.update(kw)
+    return d
+
+
+def dep(product: str, cp: str, amt: float, bucket: str = "Open", insured: str = "Uninsured") -> dict:
+    return {"product": product, "counterparty": cp, "maturity_amount": amt, "maturity_bucket": bucket, "insured": insured, "trigger": "N", "internal": "N"}
+
+
+def loan(product: str, cp: str, amt: float, bucket: str, rw: float = 1.0, **kw) -> dict:
+    return {"product": product, "counterparty": cp, "maturity_amount": amt, "maturity_bucket": bucket, "internal": "N", "risk_weight": rw, **kw}
+
+
+def sdc(product: str, mv: float, cc: str = "A-1-Q", sub: str | None = None, level: str | None = None, sp2: str = "OTC - Bilateral", **kw) -> dict:
+    d = {"product": product, "market_value": mv, "collateral_class": cc, "counterparty": CP_FSE, "netting_eligible": "Y", "internal": "N",
+         "sub_product2": sp2, "sub_product": sub, "collateral_level": level}
+    d.update(kw)
+    return d
+
+
+CAPITAL = {"product": "S.B.1", "maturity_amount": 1000.0, "market_value": None, "maturity_bucket": "Perpetual", "internal": "N"}
+
+
+def run(firm, s, **kw) -> nsfr.NsfrResult:
+    return nsfr.compute_nsfr(s, firm, **kw)
+
+
+# ------------------------------------------------------------------ factor buckets
+def test_asf_and_rsf_factor_buckets(firm) -> None:
+    s = snap(
+        S_B=[CAPITAL],
+        O_D=[dep("O.D.1", "Retail", 500.0, insured="FDIC"), dep("O.D.1", "Retail", 200.0), dep("O.D.6", CP_NFC, 300.0), dep("O.D.6", CP_FSE, 400.0)],
+        O_W=[{"product": "O.W.11", "counterparty": CP_NFC, "maturity_amount": 250.0, "maturity_bucket": ">2 Yr <= 3 Yr", "internal": "N"}],
+        I_A=[ia("I.A.3", 300.0, "A-0-Q"), ia("I.A.1", 400.0, "A-1-Q"), ia("I.A.1", 200.0, "G-2-Q"), ia("I.A.1", 100.0, "IG-1-Q")],
+        I_U=[loan("I.U.6", CP_NFC, 1000.0, ">2 Yr <= 3 Yr", 1.0), loan("I.U.6", CP_NFC, 500.0, ">2 Yr <= 3 Yr", 0.2),
+             loan("I.U.1", CP_FSE, 200.0, "Day 5"), loan("I.U.6", CP_NFC, 100.0, "83 - 90 Days")],
+        O_O=[{"product": "O.O.4", "counterparty": CP_NFC, "maturity_amount": 1000.0, "maturity_bucket": "Open", "internal": "N"}],
+    )
+    s["S.B"] = frame("S.B", [{**CAPITAL, "currency": "USD"},
+                             {"product": "S.B.3", "maturity_amount": 40.0, "maturity_bucket": ">2 Yr <= 3 Yr", "internal": "N",
+                              "collection_reference": "I.U", "product_reference": "I.U.6", "counterparty": CP_NFC, "currency": "USD"}])
+    r = run(firm, s)
+    asf = 1.00 * 1000 + 0.95 * 500 + 0.90 * 200 + 0.50 * 300 + 0.0 * 400 + 1.00 * 250
+    rsf_lines = (0 * 300 + 0 * 400 + 0.15 * 200 + 0.50 * 100 + 0.85 * 1000 + 0.65 * 500 + 0.15 * 200 + 0.50 * 100 + 0.05 * 1000 + 1.00 * 40)
+    assert r.asf == pytest.approx(asf)
+    assert r.rsf_lines_total == pytest.approx(rsf_lines)
+    assert r.derivatives["derivatives_rsf"] == 0
+    assert r.rsf == pytest.approx(0.85 * rsf_lines)
+    assert r.ratio == pytest.approx(asf / (0.85 * rsf_lines))
+    bf = r.by_factor().set_index(["component", "factor"])["weighted_usd"]
+    assert bf[("ASF", 0.95)] == pytest.approx(475.0) and bf[("RSF", 0.85)] == pytest.approx(850.0) and bf[("RSF", 0.05)] == pytest.approx(50.0)
+    assert r.summary()["unexplained_records"] == 0
+
+
+# ------------------------------------------------------------------ encumbrance
+@pytest.mark.parametrize("cc,emb,expected", [
+    ("A-1-Q", "Day 30", 0.0),             # < 6 months: unencumbered factor (§249.106(c)(1)(i))
+    ("A-1-Q", "180 - 270 Days", 0.50),    # 6-12 months, unencumbered factor <= 50% -> 50% ((c)(1)(ii)(A))
+    ("IG-1-Q", "180 - 270 Days", 0.50),   # level 2B (50%) encumbered 6-12 months -> 50%
+    ("A-1-Q", ">= 1 Yr <= 2 Yr", 1.00),   # >= 1 year -> 100% ((c)(1)(iii))
+    ("G-2-Q", "Day 10", 0.15),
+])
+def test_encumbered_securities_by_term(firm, cc, emb, expected) -> None:
+    s = snap(I_A=[ia("I.A.7", 100.0, cc, effective_maturity_bucket=emb, encumbrance_type="Securities Financing Transaction", treasury_control="N")], S_B=[CAPITAL])
+    r = run(firm, s)
+    assert r.rsf_lines_total == pytest.approx(expected * 100.0)
+
+
+@pytest.mark.parametrize("emb,expected", [
+    (None, 0.85), ("Day 60", 0.85),
+    ("180 - 270 Days", 0.85),  # unencumbered factor > 50%: keeps its factor ((c)(1)(ii)(B))
+    (">2 Yr <= 3 Yr", 1.00),   # encumbered >= 1 year
+])
+def test_encumbered_loan_by_term(firm, emb, expected) -> None:
+    kw = {"effective_maturity_bucket": emb, "encumbrance_type": "Securities Financing Transaction"} if emb else {}
+    s = snap(I_U=[loan("I.U.6", CP_NFC, 100.0, ">2 Yr <= 3 Yr", 1.0, **kw)], S_B=[CAPITAL])
+    r = run(firm, s)
+    assert r.rsf_lines_total == pytest.approx(expected * 100.0)
+    enc = r.rsf_by_encumbrance().set_index("encumbrance_class")
+    assert enc["weighted_usd"].sum() == pytest.approx(expected * 100.0)
+
+
+def test_segregation_is_not_encumbrance_switch(firm) -> None:
+    s = snap(I_A=[ia("I.A.7", 100.0, "A-1-Q", effective_maturity_bucket=">= 1 Yr <= 2 Yr", encumbrance_type="Segregated for Customer Protection", treasury_control="N")], S_B=[CAPITAL])
+    assert run(firm, s).rsf_lines_total == pytest.approx(0.0)  # §249.106(c)(3): L1, unencumbered -> 0%
+    r_app = run(firm, s, options=nsfr.NsfrOptions(segregated_is_unencumbered=False))
+    assert r_app.rsf_lines_total == pytest.approx(100.0)  # App VIII literal: encumbered >= 1 year
+
+
+# ------------------------------------------------------------------ derivatives (§249.107)
+def deriv_snapshot(agent: bool = False) -> dict:
+    rows = [
+        sdc("S.DC.1", 500.0, cc=None),                                      # gross derivative asset (T110)
+        sdc("S.DC.10", 100.0, "A-1-Q", "Rehypothecateable Collateral Unencumbered", "Fully Collateralized"),  # eligible VM received (T111)
+        sdc("S.DC.10", 40.0, "IG-1-Q", "Non-Rehypothecateable Collateral", "Fully Collateralized"),           # not eligible (not L1)
+        sdc("S.DC.2", 300.0, cc=None),                                      # gross derivative liability (T112)
+        sdc("S.DC.8", 120.0, "A-1-Q", "Rehypothecateable Collateral Encumbered", "Fully Collateralized"),     # VM provided (T113)
+        sdc("S.DC.8", 30.0, "IG-1-Q", "Rehypothecateable Collateral Encumbered", "Overcollateralized"),       # excess VM provided
+        sdc("S.DC.3", 20.0, "A-0-Q", "Non-Segregated Cash"),               # settlement payments delivered (T103)
+        sdc("S.DC.11", 40.0, "A-1-Q"),                                      # CCP default fund (T104)
+        sdc("S.DC.5", 60.0, "A-1-Q", "Rehypothecateable Collateral Encumbered", "Fully Collateralized"),      # IM provided (T105)
+    ]
+    if agent:
+        rows.append(sdc("S.DC.6", 50.0, "IG-1-Q", "Rehypothecateable Collateral Encumbered", "Fully Collateralized", sp2="OTC - Centralized (Agent)"))
+    for r in rows:
+        if r["product"] in ("S.DC.1", "S.DC.2", "S.DC.11"):
+            r.pop("sub_product"); r.pop("collateral_level")  # noqa: E702
+        if r["product"] == "S.DC.11":
+            r.pop("sub_product2")
+    return snap(S_DC=rows, S_B=[CAPITAL],
+                I_A=[ia("I.A.7", 10.0, "Z-1", effective_maturity_bucket=">= 1 Yr <= 2 Yr", encumbrance_type="Derivative IM and DFC", treasury_control="N",
+                        accounting_designation="Not Applicable", maturity_bucket="Open")])
+
+
+def test_derivatives_algorithm(firm) -> None:
+    r = run(firm, deriv_snapshot())
+    d = r.derivatives
+    tda = 500.0 - 100.0          # §249.107(f)(1): net of eligible (L1, rehypothecatable) VM received
+    tdl = 300.0 - 120.0          # §249.107(f)(2): net of VM provided (excess excluded, App VIII fn 4-5)
+    current = max(0.0, tda - tdl)
+    pvc = 0.05 * (300.0 + 20.0)  # §249.107(b)(5): gross liabilities incl. settlement payments delivered
+    dfc_im = 0.85 * (40.0 + 60.0)  # §249.107(b)(6)-(7)
+    topup_rule = 0.15 * 10.0 * (60.0 / 100.0)  # (b)(7) 100%-RSF asset pledged as IM: IM share only (rule text)
+    excess_vm = 0.50 * 30.0      # §249.107(b)(3): level 2B asset provided in excess -> its §249.106 factor
+    assert d["total_derivative_asset"] == pytest.approx(tda) and d["total_derivative_liability"] == pytest.approx(tdl)
+    assert d["nsfr_derivatives_asset_amount"] == pytest.approx(current) and d["nsfr_derivatives_liability_amount"] == 0
+    assert d["potential_valuation_rsf"] == pytest.approx(pvc)
+    assert d["dfc_im_rsf"] == pytest.approx(dfc_im)
+    assert d["topup_rsf"] == pytest.approx(topup_rule)
+    assert d["excess_vm_rsf"] == pytest.approx(excess_vm)
+    total = current + pvc + dfc_im + topup_rule + excess_vm
+    assert d["derivatives_rsf"] == pytest.approx(total)
+    assert r.rsf_lines_total == pytest.approx(0.0)  # pledged Z-1 asset is only in §249.107 (Encumbrance Type filter)
+    assert r.rsf == pytest.approx(0.85 * total)  # adjustment applies to the derivatives RSF too (§249.105(a))
+    assert r.asf == pytest.approx(1000.0)
+
+
+def test_derivatives_liability_position_and_appendix_switches(firm) -> None:
+    s = deriv_snapshot()
+    s["S.DC"].loc[s["S.DC"]["product"] == "S.DC.2", "market_value"] = 900.0
+    r = run(firm, s)
+    tda, tdl = 400.0, 900.0 - 120.0
+    assert r.derivatives["nsfr_derivatives_asset_amount"] == 0  # §249.107(d)
+    assert r.derivatives["nsfr_derivatives_liability_amount"] == pytest.approx(tdl - tda)  # 0% ASF (§249.107(c))
+    assert r.derivatives["potential_valuation_rsf"] == pytest.approx(0.05 * 920.0)
+    app = run(firm, deriv_snapshot(), options=nsfr.NsfrOptions(dfc_topup="appendix", excess_vm_provided=False))
+    assert app.derivatives["topup_rsf"] == pytest.approx(0.15 * 10.0)  # App VIII: IM and DFC
+    assert app.derivatives["excess_vm_rsf"] == 0  # App VIII has no (b)(3) term
+    assert any(f.code == "APPENDIX_VIII_SWITCHES" for f in app.findings)
+
+
+def test_agent_cleared_margin_switch(firm) -> None:
+    base = run(firm, deriv_snapshot(agent=False))
+    off = run(firm, deriv_snapshot(agent=True))
+    assert off.derivatives["derivatives_rsf"] == pytest.approx(base.derivatives["derivatives_rsf"])  # off balance sheet: excluded
+    on = run(firm, deriv_snapshot(agent=True), options=nsfr.NsfrOptions(agent_cleared_on_balance_sheet=True))
+    # on balance sheet: IM posted for unguaranteed agent trades gets its §249.106 factor (level 2B: 50%) (§249.107(b)(7))
+    assert on.derivatives["agent_im_rsf"] == pytest.approx(0.50 * 50.0)
+    assert on.derivatives["dfc_im_rsf"] == pytest.approx(base.derivatives["dfc_im_rsf"])  # not at 85%
+    assert any(f.code == "AGENT_CLEARED_INCLUDED" for f in on.findings)
+
+
+# ------------------------------------------------------------------ RSF adjustment
+@pytest.mark.parametrize("category,wstwf,expected", [("I", 10.0, 1.0), ("II", 10.0, 1.0), ("III", 75.0, 1.0), ("III", 74.9, 0.85),
+                                                      ("IV", 50.0, 0.70), ("IV", 10.0, None)])
+def test_rsf_adjustment_by_category(firm, category, wstwf, expected) -> None:
+    f = dataclasses.replace(firm, category=category, avg_wstwf_bn=wstwf)
+    s = snap(S_B=[CAPITAL], I_U=[loan("I.U.6", CP_NFC, 1000.0, ">2 Yr <= 3 Yr", 1.0)])
+    r = run(f, s)
+    if expected is None:
+        assert not r.regulatory and r.rsf_adjustment == 1.0 and r.rsf == pytest.approx(850.0)
+    else:
+        assert r.regulatory and r.rsf == pytest.approx(expected * 850.0)
+        assert r.ratio == pytest.approx(1000.0 / (expected * 850.0))
+        assert r.asf == pytest.approx(1000.0)  # the adjustment never touches ASF
+
+
+# ------------------------------------------------------------------ rules of construction and judgment switches
+def test_counterparty_netting_and_carrying_value_adjustments(firm) -> None:
+    sb = [CAPITAL,
+          {"product": "S.B.6", "maturity_amount": 50.0, "maturity_bucket": ">2 Yr <= 3 Yr", "internal": "N", "collection_reference": "I.U",
+           "product_reference": "I.U.6", "counterparty": CP_NFC, "risk_weight": 1.0},
+          {"product": "S.B.5", "maturity_amount": -80.0, "maturity_bucket": "Day 7", "internal": "N", "collection_reference": "O.S",
+           "product_reference": "O.S.1", "counterparty": "Broker-Dealer", "collateral_class": "A-1-Q"}]
+    s = snap(S_B=sb, I_U=[loan("I.U.6", CP_NFC, 1000.0, ">2 Yr <= 3 Yr", 1.0)],
+             O_S=[{"product": "O.S.1", "maturity_amount": 500.0, "maturity_bucket": "Day 7", "collateral_class": "A-1-Q", "collateral_value": 510.0,
+                   "treasury_control": "Y", "internal": "N", "settlement": "Bilateral", "rehypothecated": "N", "counterparty": "Broker-Dealer"}])
+    r = run(firm, s)
+    assert r.rsf_lines_total == pytest.approx(0.85 * (1000.0 + 50.0))  # S.B.6 takes the I.U.6 >= 1y RW>20% factor
+    assert r.asf == pytest.approx(1000.0 + 0.0 * (500.0 - 80.0))  # FSE repo < 6 months: 0% ASF
+    adj = r.records[r.records["rule_id"].str.contains(r"\+S\.B\.")]
+    assert set(adj["product"]) == {"S.B.5", "S.B.6"}
+
+
+def test_interest_payable_switch(firm) -> None:
+    s = snap(S_B=[CAPITAL], O_O=[{"product": "O.O.19", "counterparty": CP_NFC, "maturity_amount": 100.0, "maturity_bucket": "Day 20", "internal": "N"}])
+    assert run(firm, s).asf == pytest.approx(1000.0 + 50.0)  # §249.104(d)(1) (rule text default)
+    assert run(firm, s, options=nsfr.NsfrOptions(interest_follows_rule_text=False)).asf == pytest.approx(1000.0)  # App VIII T43 0%
+
+
+def test_subsidiary_funding_deduction(firm) -> None:
+    s = snap(S_B=[CAPITAL], S_L=[{"product": "S.L.7", "market_value": 70.0, "internal": "N"}])
+    assert run(firm, s).asf == pytest.approx(1000.0 - 70.0)  # §249.109 / App VIII T114
