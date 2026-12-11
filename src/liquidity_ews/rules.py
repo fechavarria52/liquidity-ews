@@ -36,6 +36,7 @@ NSFR derivative role, STWF item/column, unsecured excess of secured rows).
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -134,6 +135,8 @@ class Rule:
     stwf_item: str | None = None
     stwf_column: str | None = None
     factor_note: str | None = None  # why factor is None
+    source: str = "APPENDIX"  # APPENDIX (Fed-derived mapping CSV) | SUPPLEMENTARY (supplementary_rules.csv)
+    rationale: str = ""  # supplementary rules: why this treatment (rule text cite)
 
 
 # ===================================================================== parsing
@@ -356,7 +359,7 @@ def _field_column(rule_id: str, key: str) -> str:
 
 def _parse_row(framework: str, row: Mapping[str, str]) -> Rule:
     rid = row["rule_id"].strip()
-    component = (row.get("lcr_component") or row.get("nsfr_component") or "").strip()
+    component = (row.get("lcr_component") or row.get("nsfr_component") or row.get("component") or "").strip()
     if not component:
         raise RuleParseError(f"{rid}: missing component")
     table = _table_code(rid, row["fr2052a_table"])
@@ -401,7 +404,7 @@ def _parse_row(framework: str, row: Mapping[str, str]) -> Rule:
     for c in amount.columns:
         if c not in table_cols:
             raise RuleParseError(f"{rid}: amount column {c} not in table {table}")
-    factor_raw = row.get("rate_or_haircut", row.get("factor", ""))
+    factor_raw = row["rate_or_haircut"] if "rate_or_haircut" in row else row.get("factor", "")
     factor, factor_note = _parse_factor(rid, framework, component, factor_raw or "")
     notes = row.get("notes", "")
     mma = _parse_mma(rid, notes) if framework == "LCR" else None
@@ -413,7 +416,7 @@ def _parse_row(framework: str, row: Mapping[str, str]) -> Rule:
             raise RuleParseError(f"{rid}: DERIVATIVES row lacks role= in notes")
         role, sign = m.group(1), (int(s.group(1)) if s else None)
     item = column_letter = None
-    if framework == "STWF":
+    if framework == "STWF" and component != "INFO":
         m = re.search(r"\[Item ([0-9a-z.]+), Column ([A-D])\]", row["appendix_table_no_or_title"])
         m2 = re.search(r"\[Item ([0-9a-z.]+)\]", row["appendix_table_no_or_title"])
         if m:
@@ -446,6 +449,48 @@ def load_rules(framework: str) -> tuple[Rule, ...]:
 
 def load_all_rules() -> dict[str, tuple[Rule, ...]]:
     return {fw: load_rules(fw) for fw in FRAMEWORKS}
+
+
+#: Components a supplementary rule may carry, per framework. ``INFO`` marks a record
+#: class that is deliberately *not* an item of the framework (factor 0, no
+#: contribution); the rule's ``rationale`` cites why (docs/decisions.md D-50).
+SUPPLEMENTARY_COMPONENTS: dict[str, frozenset[str]] = {
+    "LCR": frozenset({"OUTFLOW", "INFLOW", "INFO"}),
+    "NSFR": frozenset({"ASF", "RSF", "INFO"}),
+    "STWF": frozenset({"STWF", "INFO"}),
+}
+
+
+@lru_cache(maxsize=None)
+def load_supplementary_rules(framework: str) -> tuple[Rule, ...]:
+    """Parse the ``supplementary_rules.csv`` rows of ``framework`` (engine-added rules, not Fed-derived).
+
+    Same grammar and checks as :func:`load_rules`; every row must carry a
+    ``SUPP-`` rule id, a cite and a rationale, and its id must not collide with
+    an Appendix rule.
+    """
+    framework = framework.upper()
+    if framework not in FRAMEWORKS:
+        raise RuleParseError(f"unknown framework {framework!r}")
+    df = ref.supplementary_rules()
+    out: list[Rule] = []
+    for row in df[df["framework"] == framework].to_dict(orient="records"):
+        rid = row["rule_id"].strip()
+        if not rid.startswith("SUPP-"):
+            raise RuleParseError(f"{rid}: supplementary rule ids must start with 'SUPP-'")
+        if not row.get("cfr_cite", "").strip() or not row.get("rationale", "").strip():
+            raise RuleParseError(f"{rid}: supplementary rules need a cfr_cite and a rationale")
+        comp = row["component"].strip()
+        if comp not in SUPPLEMENTARY_COMPONENTS[framework]:
+            raise RuleParseError(f"{rid}: component {comp!r} not allowed for {framework} supplementary rules")
+        r = _parse_row(framework, row)
+        if comp == "INFO" and r.factor != 0.0:
+            raise RuleParseError(f"{rid}: INFO rules must have factor 0")
+        out.append(dataclasses.replace(r, source="SUPPLEMENTARY", rationale=row["rationale"].strip()))
+    ids = [r.rule_id for r in out] + [r.rule_id for r in load_rules(framework)]
+    if len(set(ids)) != len(ids):
+        raise RuleParseError(f"{framework}: duplicate rule ids between the mapping table and supplementary_rules.csv")
+    return tuple(out)
 
 
 # ===================================================================== context
@@ -575,12 +620,13 @@ def _amount(rule: Rule, fr: _Frame, idx: np.ndarray) -> tuple[np.ndarray, np.nda
 #: Record attributes carried on every match row (inputs for step 3).
 MATCH_ATTRS = (
     "reporting_entity", "product", "sub_product", "counterparty", "collateral_class", "maturity_bucket",
-    "effective_maturity_bucket", "forward_start_bucket", "currency", "insured", "internal", "counterparty_id",
+    "effective_maturity_bucket", "forward_start_bucket", "currency", "insured", "internal", "internal_counterparty",
+    "counterparty_id",
 )
 MATCH_COLUMNS = (
     "framework", "rule_id", "component", "table", "record_id", *MATCH_ATTRS, "amount_field", "amount", "factor",
     "weighted_amount", "amount_missing", "unsecured_excess", "mma", "role", "sign", "stwf_item", "stwf_column",
-    "active", "superseded_by",
+    "active", "superseded_by", "source",
 )
 
 #: Same-component precedence (winner rules listed per loser rule).
@@ -652,15 +698,30 @@ def evaluate(
     snapshot: Mapping[str, pd.DataFrame],
     context: RuleContext,
     frameworks: Iterable[str] = FRAMEWORKS,
+    supplementary: bool = False,
 ) -> EvaluationResult:
     """Apply all rules of ``frameworks`` to a snapshot (dict table -> DataFrame).
 
     Data must already be canonical (run :func:`liquidity_ews.schema.validate`
     first). Precedence (:data:`PRECEDENCE`) marks superseded matches
     ``active=False`` with ``superseded_by`` set; they are kept, not dropped.
+    With ``supplementary=True`` the rules of ``supplementary_rules.csv`` are
+    applied as well (step 3 ratio engines always do this); their match rows
+    carry ``source = SUPPLEMENTARY``.
     """
     fws = tuple(f.upper() for f in frameworks)
-    rules = {fw: load_rules(fw) for fw in fws}
+    rules = {fw: load_rules(fw) + (load_supplementary_rules(fw) if supplementary else ()) for fw in fws}
+    return evaluate_rules(snapshot, context, rules)
+
+
+def evaluate_rules(
+    snapshot: Mapping[str, pd.DataFrame],
+    context: RuleContext,
+    rules: Mapping[str, tuple[Rule, ...]],
+) -> EvaluationResult:
+    """Apply an explicit rule set ``{framework: rules}`` (used by :func:`evaluate` and by engines that
+    evaluate derived rules, e.g. NSFR S.B.5/S.B.6 routing and the agent-cleared derivatives switch)."""
+    fws = tuple(rules)
     frames = {t: _Frame(t, df) for t, df in snapshot.items() if t in vocab.tables()}
     chunks: list[pd.DataFrame] = []
     for fw in fws:
@@ -698,11 +759,12 @@ def evaluate(
             data["stwf_column"] = r.stwf_column
             data["active"] = True
             data["superseded_by"] = None
+            data["source"] = r.source
             chunks.append(pd.DataFrame(data))
     matches = pd.concat(chunks, ignore_index=True) if chunks else pd.DataFrame(columns=list(MATCH_COLUMNS))
     matches = matches.reindex(columns=list(MATCH_COLUMNS))
+    matches["active"] = matches["active"].astype(bool)  # also for an empty frame (boolean indexing must keep the columns)
     if not matches.empty:
-        matches["active"] = matches["active"].astype(bool)
         _apply_precedence(matches)
     rec_chunks = []
     for t, fr in frames.items():
@@ -720,7 +782,7 @@ def evaluate(
             )
         )
     records = pd.concat(rec_chunks, ignore_index=True) if rec_chunks else pd.DataFrame(columns=["table", "record_id", "product", "maturity_bucket", "counterparty", "collateral_class", "amount"])
-    return EvaluationResult(matches=matches, records=records, rules=rules)
+    return EvaluationResult(matches=matches, records=records, rules=dict(rules))
 
 
 def _apply_precedence(matches: pd.DataFrame) -> None:
@@ -749,57 +811,75 @@ COVERAGE_REASONS: dict[str, str] = {
     "not_hqla": "LCR: owned non-HQLA security; it is not in the HQLA amount and has no outflow (its contractual payments are inflows only via I.O, §249.33(c))",
     "open_maturity_no_inflow": "LCR: open-maturity asset - no contractual payment within 30 days, so no inflow (§249.31(a)(4), App VI MMA=Y(open excluded))",
     "derivative_collateral_via_sdc": "NSFR: securities encumbered as derivative VM/IM are captured through the S.DC derivatives rules (§249.107), not as I.A assets",
+    "informational": "matched only by a supplementary INFO rule: deliberately not an item of this framework (cite and rationale in supplementary_rules.csv)",
     "unmatched": "in-scope record matched by no rule - mapping gap to review (spec 02 §15.16, spec 03 §14.B)",
 }
 
 
-def _reason(fw: str, rec: pd.Series, mapped_tables: set[str], mapped_pids: set[str]) -> str:
-    if rec["table"] not in mapped_tables:
-        return "table_not_mapped"
-    if rec["product"] not in mapped_pids:
-        return "product_not_mapped"
-    mb = rec.get("maturity_bucket")
-    if fw == "LCR" and rec["table"] in FLOW_TABLES and isinstance(mb, str) and mb in buckets.GT30:
-        return "outside_horizon"
-    if fw == "STWF" and isinstance(mb, str) and mb in buckets.NSFR_TOKENS["GE_1Y"]:
-        return "outside_horizon"
-    if fw == "STWF" and rec.get("counterparty") in ("Retail", "Small Business"):
-        return "not_wholesale_funding"
-    cc = rec.get("collateral_class")
-    if rec["table"] == "I.A" and isinstance(cc, str) and cc in COLLATERAL_SETS["NON_HQLA_LOANS"]:
-        return "appendix_v_double_count"
-    if fw == "LCR" and rec["table"] == "I.A" and rec["product"] == "I.A.1" and isinstance(cc, str) and cc not in COLLATERAL_SETS["HQLA"]:
-        return "not_hqla"
-    if fw == "LCR" and rec["table"] in ("I.U", "I.S", "I.O") and mb == buckets.OPEN:
-        return "open_maturity_no_inflow"
-    if fw == "NSFR" and rec["table"] == "I.A" and rec.get("encumbrance_type") in ("Derivative VM", "Derivative IM and DFC"):
-        return "derivative_collateral_via_sdc"
-    return "unmatched"
+def _reasons(fw: str, rec: pd.DataFrame, mapped_tables: set[str], mapped_pids: set[str]) -> np.ndarray:
+    """Vectorised coverage reason for unmatched records (first applicable reason wins, D-35)."""
+    t = rec["table"].astype(object).to_numpy()
+    p = rec["product"].astype(object).to_numpy()
+    mb = rec["maturity_bucket"].astype(object).to_numpy()
+    cp = rec["counterparty"].astype(object).to_numpy()
+    cc = rec["collateral_class"].astype(object).to_numpy()
+    et = rec["encumbrance_type"].astype(object).to_numpy() if "encumbrance_type" in rec.columns else np.full(len(rec), None)
+    isin = lambda a, s: np.isin(a, list(s)) if s else np.zeros(len(a), bool)  # noqa: E731
+    conds = [
+        ~isin(t, mapped_tables),
+        ~isin(p, mapped_pids),
+        (fw == "LCR") & isin(t, FLOW_TABLES) & isin(mb, buckets.GT30),
+        (fw == "STWF") & isin(mb, buckets.NSFR_TOKENS["GE_1Y"]),
+        (fw == "STWF") & isin(cp, ("Retail", "Small Business")),
+        (t == "I.A") & isin(cc, COLLATERAL_SETS["NON_HQLA_LOANS"]),
+        (fw == "LCR") & (t == "I.A") & (p == "I.A.1") & np.array([isinstance(x, str) for x in cc]) & ~isin(cc, COLLATERAL_SETS["HQLA"]),
+        (fw == "LCR") & isin(t, ("I.U", "I.S", "I.O")) & (mb == buckets.OPEN),
+        (fw == "NSFR") & (t == "I.A") & isin(et, ("Derivative VM", "Derivative IM and DFC")),
+    ]
+    names = ["table_not_mapped", "product_not_mapped", "outside_horizon", "outside_horizon", "not_wholesale_funding",
+             "appendix_v_double_count", "not_hqla", "open_maturity_no_inflow", "derivative_collateral_via_sdc"]
+    return np.select(conds, names, default="unmatched")
+
+
+#: Coverage reasons that mean "explained": everything except ``unmatched``.
+UNEXPLAINED_REASONS = frozenset({"unmatched"})
 
 
 def coverage_report(result: EvaluationResult, framework: str, detail: bool = False) -> pd.DataFrame:
     """Records matching no (active) rule of ``framework``, grouped by table, product and reason.
 
     Nothing is dropped: every unmatched record is counted under one reason of
-    :data:`COVERAGE_REASONS`. With ``detail=True`` one row per record is returned.
+    :data:`COVERAGE_REASONS`. A record matched only by supplementary ``INFO``
+    rules (deliberately not an item of the framework) gets reason
+    ``informational`` and the INFO rule id(s) in ``rule_ids``. With
+    ``detail=True`` one row per record is returned.
     """
     fw = framework.upper()
     rules = result.rules.get(fw) or load_rules(fw)
-    mapped_tables = {r.table for r in rules}
-    mapped_pids = {p for r in rules for p in r.pids}
+    scored = [r for r in rules if r.component != "INFO"]
+    mapped_tables = {r.table for r in scored}
+    mapped_pids = {p for r in scored for p in r.pids}
     m = result.matches[(result.matches["framework"] == fw) & result.matches["active"]]
-    matched = set(zip(m["table"], m["record_id"]))
+    info = m[m["component"] == "INFO"]
+    m = m[m["component"] != "INFO"]
     rec = result.records
-    keys = list(zip(rec["table"], rec["record_id"]))
-    um = rec[[k not in matched for k in keys]].copy()
-    cols = ["framework", "table", "product", "reason", "n_records", "amount", "explanation"]
+    key = rec["table"].astype(str) + "|" + rec["record_id"].astype(str)
+    matched = set(m["table"].astype(str) + "|" + m["record_id"].astype(str))
+    um = rec[~key.isin(matched).to_numpy()].copy()
+    cols = ["framework", "table", "product", "reason", "n_records", "amount", "explanation", "rule_ids"]
+    dcols = ["framework", "table", "product", "record_id", "maturity_bucket", "counterparty", "collateral_class", "reason", "rule_ids", "amount"]
     if um.empty:
-        return pd.DataFrame(columns=cols if not detail else ["framework", "table", "product", "record_id", "reason", "amount"])
-    um["reason"] = [_reason(fw, r, mapped_tables, mapped_pids) for _, r in um.iterrows()]
+        return pd.DataFrame(columns=dcols if detail else cols)
+    info_ids = (info.assign(k=info["table"].astype(str) + "|" + info["record_id"].astype(str)).groupby("k")["rule_id"]
+                .agg(lambda s: "|".join(sorted(set(s)))) if not info.empty else pd.Series(dtype=object))
+    ukey = um["table"].astype(str) + "|" + um["record_id"].astype(str)
+    um["rule_ids"] = ukey.map(info_ids).to_numpy()
+    um["reason"] = np.where(um["rule_ids"].notna(), "informational", _reasons(fw, um, mapped_tables, mapped_pids))
+    um["rule_ids"] = um["rule_ids"].fillna("")
     um["framework"] = fw
     if detail:
-        return um[["framework", "table", "product", "record_id", "maturity_bucket", "counterparty", "collateral_class", "reason", "amount"]].reset_index(drop=True)
-    g = um.groupby(["framework", "table", "product", "reason"], dropna=False).agg(n_records=("record_id", "size"), amount=("amount", "sum")).reset_index()
+        return um[dcols].reset_index(drop=True)
+    g = um.groupby(["framework", "table", "product", "reason", "rule_ids"], dropna=False).agg(n_records=("record_id", "size"), amount=("amount", "sum")).reset_index()
     g["explanation"] = g["reason"].map(COVERAGE_REASONS)
     g["_t"] = g["product"].map(lambda p: (p.split(".")[0], p.split(".")[1], int(p.split(".")[2])) if isinstance(p, str) and p.count(".") == 2 else ("", "", 0))
     return g.sort_values(["_t", "reason"]).drop(columns="_t")[cols].reset_index(drop=True)
@@ -812,7 +892,12 @@ def coverage_summary(result: EvaluationResult, framework: str) -> dict[str, obje
     m = result.matches[(result.matches["framework"] == fw) & result.matches["active"]]
     matched = len(set(zip(m["table"], m["record_id"])))
     by_reason = rep.groupby("reason")["n_records"].sum().to_dict() if not rep.empty else {}
-    return {"framework": fw, "records": int(len(result.records)), "matched": int(matched), "unmatched": int(rep["n_records"].sum()) if not rep.empty else 0, "unmatched_by_reason": {k: int(v) for k, v in by_reason.items()}}
+    m = m[m["component"] != "INFO"]
+    matched = len(set(zip(m["table"], m["record_id"])))
+    unexplained = int(rep.loc[rep["reason"].isin(UNEXPLAINED_REASONS), "n_records"].sum()) if not rep.empty else 0
+    unexplained_amt = float(rep.loc[rep["reason"].isin(UNEXPLAINED_REASONS), "amount"].sum()) if not rep.empty else 0.0
+    return {"framework": fw, "records": int(len(result.records)), "matched": int(matched), "unmatched": int(rep["n_records"].sum()) if not rep.empty else 0,
+            "unmatched_by_reason": {k: int(v) for k, v in by_reason.items()}, "unexplained": unexplained, "unexplained_amount": unexplained_amt}
 
 
 def overlap_report(result: EvaluationResult, framework: str) -> pd.DataFrame:

@@ -30,6 +30,7 @@ REFERENCE_FILES: dict[str, str] = {
     "nsfr_mapping": "nsfr_mapping.csv",
     "stwf_mapping": "stwf_mapping.csv",
     "indicators": "indicators.csv",
+    "supplementary_rules": "supplementary_rules.csv",
 }
 
 #: Expected row counts, asserted on load (the spec states these counts).
@@ -110,6 +111,16 @@ def mapping(framework: str) -> pd.DataFrame:
     if key is None:
         raise ReferenceDataError(f"unknown framework {framework!r}")
     return load(key)
+
+
+def supplementary_rules() -> pd.DataFrame:
+    """Engine-added mapping rules (step 3): coverage gaps of Appendices VI/VIII resolved from the rule text.
+
+    Not Fed-derived. Same 16 columns as the mapping tables (``component`` /
+    ``factor`` instead of the framework-specific names) plus ``framework`` and
+    ``rationale``. See ``docs/decisions.md`` D-50.
+    """
+    return load("supplementary_rules")
 
 
 def indicators() -> pd.DataFrame:

@@ -1,4 +1,4 @@
-"""Command line interface: ``python -m liquidity_ews generate | validate | coverage``.
+"""Command line interface: ``python -m liquidity_ews generate | validate | coverage | ratios | forecast | backtest``.
 
 Exit codes: 0 success; 1 validation errors / integrity problems found; 2 usage or
 configuration error.
@@ -15,7 +15,7 @@ from typing import Sequence
 
 import pandas as pd
 
-from . import diagnostics, rules, schema, storage, synth
+from . import diagnostics, history, rules, schema, storage, synth
 from .config import DEFAULT_CONFIG_PATH, ConfigError, load_firm_config
 
 
@@ -109,7 +109,7 @@ def cmd_coverage(args: argparse.Namespace) -> int:
     with pd.option_context("display.width", 200, "display.max_rows", 500, "display.max_colwidth", 60):
         for d in _dates(args, data):
             snap = storage.read_snapshot(data, d)
-            res = rules.evaluate(snap, ctx, fws)
+            res = rules.evaluate(snap, ctx, fws, supplementary=not args.appendix_only)
             for fw in fws:
                 s = rules.coverage_summary(res, fw)
                 cov = rules.coverage_report(res, fw, detail=args.detail)
@@ -120,6 +120,7 @@ def cmd_coverage(args: argparse.Namespace) -> int:
                 ovl_all.append(ovl)
                 n_unres = int(ovl.loc[ovl["resolution"] == "unresolved", "n_records"].sum()) if not ovl.empty else 0
                 print(f"{d} {fw}: {s['matched']}/{s['records']} records matched; unmatched {s['unmatched']} {s['unmatched_by_reason']}; "
+                      f"unexplained {s['unexplained']} (${s['unexplained_amount']:,.1f}m); "
                       f"overlapping records {int(ovl['n_records'].sum()) if not ovl.empty else 0} (unresolved {n_unres})")
             if set(fws) == set(rules.FRAMEWORKS):
                 r = diagnostics.rough_ratios(snap, firm, res)
@@ -147,8 +148,148 @@ def cmd_coverage(args: argparse.Namespace) -> int:
     return 0
 
 
+def _results_dir(args: argparse.Namespace, data: Path, *sub: str) -> Path:
+    out = args.out_dir if getattr(args, "out_dir", None) else data / "results"
+    for s_ in sub:
+        out = out / s_
+    out.mkdir(parents=True, exist_ok=True)
+    return out
+
+
+def _write(frames: dict[str, pd.DataFrame], out: Path) -> None:
+    for name, df in frames.items():
+        df.to_csv(out / f"{name}.csv", index=False)
+
+
+def _git_sha() -> str:
+    import subprocess
+
+    try:
+        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True, cwd=Path(__file__).parent).stdout.strip()
+    except Exception:  # noqa: BLE001 - informational only
+        return "unknown"
+
+
+def cmd_ratios(args: argparse.Namespace) -> int:
+    firm = load_firm_config(args.config)
+    data = _data_dir(args)
+    t0 = time.time()
+    if args.all:
+        fr = history.run_history(data, firm, workers=args.workers)
+        out = _results_dir(args, data)
+        history.write_history(fr, out)
+        ts = fr["ratios_timeseries"]
+        stress = storage.load_manifest(data).get("stress", {})
+        print(f"ratios for {len(ts)} dates {ts['date'].iloc[0]} .. {ts['date'].iloc[-1]} in {time.time() - t0:.1f}s -> {out}")
+        with pd.option_context("display.width", 200):
+            print(history.series_summary(ts, stress.get("start") if stress.get("enabled") else None).round(4).to_string(index=False))
+        errs = fr["findings"][fr["findings"]["severity"] == "error"]
+        print(f"findings: {fr['findings'].groupby(['framework', 'severity', 'code']).size().to_dict()}")
+        unexpl = int(ts["lcr_unexplained_records"].sum() + ts["nsfr_unexplained_records"].sum())
+        print(f"unexplained records over all dates: {unexpl}")
+        return 1 if (len(errs) or unexpl) else 0
+    (d,) = _dates(args, data)
+    r = history.compute_date(data, firm, d)
+    out = _results_dir(args, data, d)
+    _write({**r.lcr.frames(), **r.nsfr.frames(), **r.stwf.frames()}, out)
+    ls, ns, ss = r.lcr.summary(), r.nsfr.summary(), r.stwf.summary()
+    print(f"{d} ({time.time() - t0:.1f}s) -> {out}")
+    print(f"LCR {ls['lcr']:.4f}: HQLA {ls['hqla']:,.1f} (L1 {ls['l1']:,.1f}, L2A {ls['l2a']:,.1f}, L2B {ls['l2b']:,.1f}; caps binding {ls['caps_binding']}, "
+          f"unadjusted excess {ls['unadjusted_excess']:,.1f}, adjusted excess {ls['adjusted_excess']:,.1f}); outflows {ls['outflows']:,.1f}; "
+          f"inflows {ls['inflows']:,.1f} (capped {ls['inflows_capped']:,.1f}, cap binding {ls['inflow_cap_binding']}); add-on {ls['addon']:,.1f}; "
+          f"OAP {ls['oap']:.2f}; TNCO {ls['tnco']:,.1f}")
+    print(f"NSFR {ns['nsfr']:.4f}: ASF {ns['asf']:,.1f}; RSF {ns['rsf']:,.1f} = {ns['rsf_adjustment']:.2f} x ({ns['rsf_lines']:,.1f} + derivatives {ns['derivatives_rsf']:,.1f})")
+    print(f"wSTWF {ss['wstwf']:,.1f} (unweighted {ss['stwf_unweighted']:,.1f})")
+    with pd.option_context("display.width", 200, "display.max_colwidth", 120):
+        print(r.lcr.by_category().round(1).to_string(index=False))
+        for f in r.lcr.findings + r.nsfr.findings + r.stwf.findings:
+            print(f"  [{f.severity}] {f.code}: {f.message}")
+    return 1 if any(f.severity == "error" for f in r.lcr.findings + r.nsfr.findings + r.stwf.findings) else 0
+
+
+def cmd_forecast(args: argparse.Namespace) -> int:
+    from .forecast import assumptions as fa, baseline, ladder, projection
+
+    firm = load_firm_config(args.config)
+    data = _data_dir(args)
+    (d,) = _dates(args, data)
+    settings = fa.load_settings(args.settings)
+    table = fa.load_assumptions(settings)
+    t0 = time.time()
+    r = history.compute_date(data, firm, d)
+    snap = storage.read_snapshot(data, d)
+    f_d = history.firm_for_date(firm, d)
+    out = _results_dir(args, data, "forecast", d) if not args.out_dir else _results_dir(args, data)
+    lad = ladder.build_ladder(snap, f_d, hqla=r.lcr.hqla["hqla"])
+    _write(lad, out)
+    table.to_csv(out / "assumptions_used.csv", index=False)
+    print(f"forecast from {d} (assumptions {settings.raw['assumptions_version']}, internal LCR target {settings.lcr_target:.0%}, NSFR target {settings.nsfr_target:.0%})")
+    with pd.option_context("display.width", 200):
+        print(lad["ladder_summary"].round(1).to_string(index=False))
+    scen = args.scenario or fa.scenarios(table)
+    summaries = []
+    for sc in scen:
+        pr = projection.run_projection(snap, f_d, sc, settings, table, horizon=args.horizon, base_lcr=r.lcr, workers=args.workers)
+        _write({f"{k}_{sc}": v for k, v in pr.frames().items()}, out)
+        summaries.append(pr.summary)
+        for f in pr.findings:
+            print(f"  [{sc}] [{f.severity}] {f.code}: {f.message}")
+    summ = pd.concat(summaries, ignore_index=True)
+    summ.to_csv(out / "projection_summary.csv", index=False)
+    with pd.option_context("display.width", 250, "display.max_columns", 30):
+        print(summ.round(4).to_string(index=False))
+    panel = baseline.deposit_panel(data, [x for x in storage.list_dates(data) if x <= d])
+    b = baseline.run_baseline(panel, horizons=range(1, 31), settings=settings)
+    last = b["baseline_forecasts"][b["baseline_forecasts"]["origin_date"] == d]
+    last.to_csv(out / "baseline_forecast.csv", index=False)
+    b["baseline_monitor"].to_csv(out / "baseline_monitor.csv", index=False)
+    flags = b["baseline_monitor"][(b["baseline_monitor"]["date"] == d) & b["baseline_monitor"]["flag"]]
+    print(f"deposit baseline: {last['segment'].nunique()} segments; segments flagged on {d} (below 5% band 2 days running): {sorted(flags['segment'])}")
+    print(f"outputs in {out} ({time.time() - t0:.1f}s)")
+    return 0
+
+
+def cmd_backtest(args: argparse.Namespace) -> int:
+    from .forecast import assumptions as fa, backtest, baseline
+
+    data = _data_dir(args)
+    settings = fa.load_settings(args.settings)
+    bt = settings.section("backtest")
+    t0 = time.time()
+    panel = baseline.deposit_panel(data)
+    b = baseline.run_baseline(panel, horizons=bt["horizons"], settings=settings)
+    out = _results_dir(args, data, "backtest") if not args.out_dir else _results_dir(args, data)
+    man = storage.load_manifest(data)
+    sha = {s["date"]: s["snapshot_sha256"] for s in man["snapshots"]}
+    v = b["baseline_forecasts"].copy()
+    v["assumptions_version"] = settings.raw["assumptions_version"]
+    v["code_version"] = _git_sha()
+    v["snapshot_sha256"] = v["origin_date"].map(sha)
+    store = backtest.store_vintages(v, out / "forecast_vintages.csv")
+    v = backtest.attach_realised(store, panel)
+    kw = dict(lower_q=float(settings.section("baseline")["lower_q"]), coverage_target=float(bt["coverage_target"]),
+              escalate_below=float(bt["coverage_escalate_below"]), escalate_above=float(bt["coverage_escalate_above"]))
+    m_all = backtest.metrics(v, **kw).assign(sample="all")
+    stress = man.get("stress", {})
+    parts = [m_all]
+    if stress.get("enabled"):
+        parts.append(backtest.metrics(v[v["target_date"] < stress["start"]], **kw).assign(sample="pre-stress"))
+        parts.append(backtest.metrics(v[v["target_date"] >= stress["start"]], **kw).assign(sample="stress window"))
+    m = pd.concat(parts, ignore_index=True)
+    m.to_csv(out / "backtest_metrics.csv", index=False)
+    b["baseline_monitor"].to_csv(out / "baseline_monitor.csv", index=False)
+    b["baseline_params"].to_csv(out / "baseline_params.csv", index=False)
+    print(f"backtest: {len(store)} vintages ({panel.shape[1]} segments x {panel.shape[0]} origins x horizons {bt['horizons']}) in {time.time() - t0:.1f}s -> {out}")
+    with pd.option_context("display.width", 250):
+        cols = ["sample", "horizon", "n_forecasts", "mape", "bias", "n_banded", "coverage", "exceed_rate", "kupiec_lr", "kupiec_pvalue", "escalate"]
+        print(m[m["segment"] == "ALL"][cols].round(4).to_string(index=False))
+    mon = b["baseline_monitor"]
+    print(f"2-day band flags: {int(mon['flag'].sum())} segment-days; first flag date {mon.loc[mon['flag'], 'date'].min() if mon['flag'].any() else None}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="liquidity_ews", description="Liquidity EWS on synthetic FR 2052a data (step 2).")
+    p = argparse.ArgumentParser(prog="liquidity_ews", description="Liquidity EWS on synthetic FR 2052a data (steps 2-3).")
     sub = p.add_subparsers(dest="command", required=True)
 
     g = sub.add_parser("generate", help="generate synthetic daily FR 2052a snapshots")
@@ -177,7 +318,32 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--framework", default="all", choices=["all", "LCR", "NSFR", "STWF", "lcr", "nsfr", "stwf"])
     c.add_argument("--detail", action="store_true", help="one row per unmatched record")
     c.add_argument("--out-dir", type=Path, help="write coverage.csv, overlaps.csv, rough_ratios.csv here")
+    c.add_argument("--appendix-only", action="store_true", help="Fed-derived mapping rules only (step-2 view; default adds supplementary_rules.csv)")
     c.set_defaults(func=cmd_coverage)
+
+    r = sub.add_parser("ratios", help="LCR / NSFR / wSTWF for one date (full itemisation) or all dates (time series)")
+    _common(r)
+    r.add_argument("--date", help="YYYY-MM-DD (default: latest)")
+    r.add_argument("--all", action="store_true", help="every snapshot -> tidy time series")
+    r.add_argument("--workers", type=int, default=None, help="processes (default: CPU count)")
+    r.add_argument("--out-dir", type=Path, help="default: <data>/results")
+    r.set_defaults(func=cmd_ratios)
+
+    f = sub.add_parser("forecast", help="contractual ladder, projected LCR/NSFR paths and deposit baseline from one as-of date")
+    _common(f)
+    f.add_argument("--date", help="YYYY-MM-DD origin (default: latest)")
+    f.add_argument("--scenario", action="append", help="scenario(s) of the assumptions table (default: all)")
+    f.add_argument("--horizon", type=int, default=None, help="calendar days (default: forecast.yaml, 90)")
+    f.add_argument("--settings", type=Path, default=None, help="forecast settings YAML (default: config/forecast.yaml)")
+    f.add_argument("--workers", type=int, default=None, help="processes (default: CPU count)")
+    f.add_argument("--out-dir", type=Path, help="default: <data>/results/forecast/<date>")
+    f.set_defaults(func=cmd_forecast)
+
+    b = sub.add_parser("backtest", help="deposit-baseline vintages for every origin, realised outcomes, MAPE / bias / coverage / Kupiec")
+    _common(b)
+    b.add_argument("--settings", type=Path, default=None, help="forecast settings YAML (default: config/forecast.yaml)")
+    b.add_argument("--out-dir", type=Path, help="default: <data>/results/backtest")
+    b.set_defaults(func=cmd_backtest)
     return p
 
 
@@ -185,6 +351,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return int(args.func(args))
-    except (ConfigError, storage.StorageError) as exc:
+    except (ConfigError, storage.StorageError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

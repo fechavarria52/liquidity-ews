@@ -1,0 +1,112 @@
+"""History runner: LCR / NSFR / wSTWF for one or many snapshot dates -> tidy time series.
+
+One rule evaluation per date is shared by the three engines. Dates are
+independent, so the runner fans out over processes (``workers``); results are
+sorted by date, so output does not depend on the worker count.
+
+Outputs (under ``data/results/`` by default):
+
+* ``ratios_timeseries.csv`` - one row per date: headline LCR / NSFR / wSTWF
+  numbers (wide, one column per measure);
+* ``ratios_long.csv`` - tidy long form (date, framework, measure, value);
+* ``lcr_categories.csv`` - outflows / inflows by §249.32 / §249.33 paragraph per date;
+* ``findings.csv`` - every engine finding per date (severity, code, cite, amount).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import os
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Sequence
+
+import pandas as pd
+
+from . import lcr, nsfr, rules, storage, stwf
+from .config import FirmConfig
+
+
+@dataclass
+class DateResult:
+    date: str
+    lcr: lcr.LcrResult
+    nsfr: nsfr.NsfrResult
+    stwf: stwf.StwfResult
+
+
+def firm_for_date(firm: FirmConfig, date: str | dt.date) -> FirmConfig:
+    """The firm configuration with ``as_of_date`` set to ``date`` (everything else unchanged)."""
+    import dataclasses
+
+    d = date if isinstance(date, dt.date) else dt.date.fromisoformat(str(date))
+    return dataclasses.replace(firm, as_of_date=d)
+
+
+def compute_date(data_dir: Path, firm: FirmConfig, date: str, lcr_options: lcr.LcrOptions = lcr.LcrOptions(), nsfr_options: nsfr.NsfrOptions = nsfr.NsfrOptions()) -> DateResult:
+    snap = storage.read_snapshot(Path(data_dir), date)
+    f = firm_for_date(firm, date)
+    ev = rules.evaluate(snap, rules.RuleContext.from_config(f), supplementary=True)
+    return DateResult(date, lcr.compute_lcr(snap, f, ev, lcr_options, as_of=date), nsfr.compute_nsfr(snap, f, ev, nsfr_options, as_of=date), stwf.compute_stwf(snap, f, ev, as_of=date))
+
+
+def _summarise(data_dir: str, firm: FirmConfig, date: str) -> tuple[dict, pd.DataFrame, pd.DataFrame]:
+    r = compute_date(Path(data_dir), firm, date)
+    row: dict[str, object] = {"date": date}
+    row.update({f"lcr_{k}" if not k.startswith("lcr") else k: v for k, v in r.lcr.summary().items() if k != "as_of"})
+    row.update({f"nsfr_{k}" if not k.startswith("nsfr") else k: v for k, v in r.nsfr.summary().items() if k != "as_of"})
+    row.update({k: v for k, v in r.stwf.summary().items() if k != "as_of"})
+    cat = r.lcr.by_category().assign(date=date)
+    fnd = pd.concat([
+        pd.DataFrame([f.to_dict() for f in r.lcr.findings]).assign(framework="LCR"),
+        pd.DataFrame([f.to_dict() for f in r.nsfr.findings]).assign(framework="NSFR"),
+        pd.DataFrame([f.to_dict() for f in r.stwf.findings]).assign(framework="STWF"),
+    ], ignore_index=True).assign(date=date)
+    return row, cat, fnd
+
+
+def run_history(data_dir: Path, firm: FirmConfig, dates: Sequence[str] | None = None, workers: int | None = None) -> dict[str, pd.DataFrame]:
+    """Compute all ``dates`` (default: every snapshot). Returns the output frames (not yet written)."""
+    dates = list(dates) if dates is not None else storage.list_dates(Path(data_dir))
+    if not dates:
+        raise ValueError(f"no snapshots under {data_dir}")
+    workers = workers if workers is not None else min(len(dates), os.cpu_count() or 1)
+    if workers <= 1 or len(dates) == 1:
+        out = [_summarise(str(data_dir), firm, d) for d in dates]
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as ex:
+            out = list(ex.map(_summarise, [str(data_dir)] * len(dates), [firm] * len(dates), dates, chunksize=max(1, len(dates) // (workers * 4))))
+    ts = pd.DataFrame([o[0] for o in out]).sort_values("date").reset_index(drop=True)
+    avg = stwf.rolling_average(ts.set_index("date")["wstwf"])
+    ts["avg_wstwf_estimate"] = avg["avg_wstwf_estimate"].to_numpy()
+    ts["avg_wstwf_quarters"] = avg["quarters_used"].to_numpy()
+    num = [c for c in ts.columns if c != "date" and pd.api.types.is_numeric_dtype(ts[c])]
+    long = ts.melt(id_vars="date", value_vars=num, var_name="measure", value_name="value")
+    long["framework"] = long["measure"].map(lambda m: "LCR" if m.startswith("lcr") else "NSFR" if m.startswith("nsfr") else "STWF" if "stwf" in m else "")
+    cats = pd.concat([o[1] for o in out], ignore_index=True)
+    fnd = pd.concat([o[2] for o in out], ignore_index=True)
+    return {"ratios_timeseries": ts, "ratios_long": long[["date", "framework", "measure", "value"]], "lcr_categories": cats, "findings": fnd}
+
+
+def write_history(frames: dict[str, pd.DataFrame], out_dir: Path) -> list[Path]:
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for name, df in frames.items():
+        p = out_dir / f"{name}.csv"
+        df.to_csv(p, index=False)
+        paths.append(p)
+    return paths
+
+
+def series_summary(ts: pd.DataFrame, stress_start: str | None = None) -> pd.DataFrame:
+    """min / mean / max of LCR and NSFR, split BAU vs stress window (dates >= ``stress_start``)."""
+    rows = []
+    d = ts.copy()
+    d["regime"] = "BAU" if stress_start is None else d["date"].map(lambda x: "stress" if x >= stress_start else "BAU")
+    for reg, g in d.groupby("regime"):
+        for col in ("lcr", "nsfr", "wstwf"):
+            rows.append({"regime": reg, "measure": col, "min": g[col].min(), "mean": g[col].mean(), "max": g[col].max(),
+                         "date_of_min": g.loc[g[col].idxmin(), "date"], "n": len(g)})
+    return pd.DataFrame(rows)

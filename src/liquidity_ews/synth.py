@@ -653,7 +653,7 @@ class SyntheticBank:
         self.other_assets = add("S.B.4", 1.0, 1, D(), "lvl_static", "perpetual", None)[0]
         for side_t, ref_pid in (("I.S", "I.S.1"), ("O.S", "O.S.1")):
             add("S.B.5", -800, 1, D(collection_reference=side_t, product_reference=ref_pid, counterparty="Broker-Dealer", collateral_class="A-1-Q"), "lvl_static", ("rel", 7), None)
-        add("S.B.6", 150, 1, D(collection_reference="I.U", product_reference="I.U.6", counterparty="Non-Financial Corporate"), "lvl_static", (1900, 1900), None)
+        add("S.B.6", 150, 1, D(collection_reference="I.U", product_reference="I.U.6", counterparty="Non-Financial Corporate", risk_weight=1.0), "lvl_static", (1900, 1900), None)
         # FX: currency1 receivable, currency2 payable; ccy2 = ccy1 x rate
         fx = lambda pid, v, n, c1, c2, rate, mat, fs=None, cp="Bank": add(pid, v, n, D(counterparty=cp, currency1=c1, currency2=c2, settlement="CLS"), "lvl", mat, None, ccy2_ratio=rate, fs_rel=fs)  # noqa: E731
         fx("S.FX.1", 400, 4, "EUR", "USD", 1.08, ("rel", 2))

@@ -1,0 +1,27 @@
+# Forecast settings (spec 04 Part B.2). DESIGN CHOICES - illustrative values for owner review.
+assumptions_file: config/assumptions/behavioural_assumptions.csv
+assumptions_version: "2026.12-v1"   # must match the version column of the assumptions file
+internal_targets:
+  lcr: 1.10     # internal LCR target (management buffer above the 100% minimum)
+  nsfr: 1.05    # internal NSFR target
+projection:
+  horizon_days: 90            # calendar days; the 30-day path is the first 31 points
+  nsfr_every_days: 7          # weekly NSFR
+  split_range_buckets_up_to_day: 120   # range buckets starting on or before this day are spread evenly over their days
+  profile: stationary         # stationary (bucket profile held constant, like-for-like book) | ageing (contractual drift, information)
+  drawn_loan_maturity_days: 730        # maturity given to amounts drawn on commitments in the projection
+baseline:
+  same_weekday_obs: 4         # seasonal naive: median of the last 4 same-weekday log balances
+  ewma_alpha: 0.10            # EWMA of daily log changes (drift per business day)
+  window: 250                 # rolling window (business days) for empirical residual quantiles
+  min_history: 60             # business days; below this the segment falls back to the assumptions table
+  min_residuals: 20           # residuals needed per horizon for empirical bands
+  lower_q: 0.05
+  upper_q: 0.95
+  flag_consecutive_days: 2
+backtest:
+  horizons: [1, 5, 20, 30]    # business days
+  coverage_target: 0.90
+  coverage_escalate_below: 0.80
+  coverage_escalate_above: 0.98
+  kupiec_p: 0.05

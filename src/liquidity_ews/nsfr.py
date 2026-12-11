@@ -1,0 +1,389 @@
+"""Net stable funding ratio (12 CFR part 249 subpart K) from one FR 2052a snapshot.
+
+Steps (spec 03 §12.3):
+
+1. ASF (§249.103-104) and RSF (§249.105-106) by rule line from the App VIII
+   rows plus ``supplementary_rules.csv``; the factor is the line's factor.
+   Encumbrance (§249.106(c)) and off-balance-sheet items (§249.106(a)(2),
+   (d)) are separate App VIII tables, so each line carries its own cite.
+2. S.B.5 / S.B.6 rules of construction (§249.102): each adjustment record is
+   routed through its reference fields to the ASF/RSF line its referenced
+   product would hit and takes that line's factor (spec 03 §4).
+3. Derivatives (§249.107) per the App VIII formula verified in spec 03 §7:
+   current RSF = max(0, (T110 - T111) - (T112 - T113)); potential valuation
+   changes 5% x (T102 + T103); 85% x (DFC T104 + IM T105); 15% top-up for
+   100%-RSF assets pledged as IM (T106-T109).
+4. RSF = RSF adjustment percentage (§249.105(b)) x (RSF lines + derivatives RSF).
+   NSFR = ASF / RSF.
+
+Where the spec documents a divergence between App VIII and the rule text the
+engine follows the **rule text** by default and keeps App VIII behind a named
+switch (:class:`NsfrOptions`; ``docs/decisions.md`` D-60..D-67).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import datetime as dt
+from dataclasses import dataclass
+from typing import Mapping
+
+import numpy as np
+import pandas as pd
+
+from . import buckets, rules, vocab
+from .common import FSE, Finding, add_usd, findings_frame, intragroup_mask
+from .config import FirmConfig
+
+AGENT_SP2 = ("OTC - Centralized (Agent)", "Exchange-traded (Agent)")
+
+
+@dataclass(frozen=True)
+class NsfrOptions:
+    """Switches for the documented App VIII vs rule-text divergences (spec 03 §14.A). Defaults = rule text."""
+
+    #: §249.107(b)(6) gives DFC a flat 85%; the "higher of 85% or asset RSF" top-up is IM-only ((b)(7)).
+    #: "rule": top-up applied to the IM share only; "appendix": App VIII T106-T109 apply it to IM *and* DFC (D-60).
+    dfc_topup: str = "rule"
+    #: §249.107(b)(3): VM provided in excess of the liability gets the RSF of the asset provided (no App VIII term) (D-61).
+    excess_vm_provided: bool = True
+    #: §249.107(a)/(b)(7): agent-cleared customer derivatives/margin count to the extent on balance sheet (firm fact) (D-62).
+    agent_cleared_on_balance_sheet: bool = False
+    #: §249.106(c)(3): segregation alone is not encumbrance; App VIII does not exclude it (D-63).
+    segregated_is_unencumbered: bool = True
+    #: §249.104(d)(1) / §249.106(a)(3)(ii) instead of App VIII T43 0% / T71 50% for interest payable / receivable (D-64).
+    interest_follows_rule_text: bool = True
+
+
+@dataclass
+class NsfrResult:
+    as_of: str
+    firm: str
+    regulatory: bool
+    rsf_adjustment: float
+    asf: float
+    rsf_lines_total: float
+    derivatives: dict[str, float]
+    rsf_before_adjustment: float
+    rsf: float
+    ratio: float | None
+    lines: pd.DataFrame
+    records: pd.DataFrame
+    findings: list[Finding]
+    coverage: pd.DataFrame
+    options: NsfrOptions
+
+    def by_factor(self) -> pd.DataFrame:
+        ln = self.lines[self.lines["component"].isin(["ASF", "RSF"])]
+        return ln.groupby(["component", "factor"], as_index=False).agg(amount_usd=("amount_usd", "sum"), weighted_usd=("weighted_usd", "sum"), n_records=("n_records", "sum")).sort_values(["component", "factor"]).reset_index(drop=True)
+
+    def rsf_by_encumbrance(self) -> pd.DataFrame:
+        r = self.records[self.records["component"] == "RSF"]
+        return r.groupby("encumbrance_class", as_index=False).agg(amount_usd=("amount_usd", "sum"), weighted_usd=("weighted_usd", "sum"), n_records=("record_id", "size"))
+
+    def derivatives_table(self) -> pd.DataFrame:
+        cites = {
+            "T110_gross_asset": "§249.107(f)(1)", "T111_vm_received_eligible": "§249.107(f)(1)(i)-(ii)", "T112_gross_liability": "§249.107(f)(2)",
+            "T113_vm_provided": "§249.107(f)(2)", "total_derivative_asset": "§249.107(e)(1)", "total_derivative_liability": "§249.107(e)(2)",
+            "nsfr_derivatives_asset_amount": "§249.107(d)(1)", "nsfr_derivatives_liability_amount": "§249.107(d)(2) (ASF 0%, §249.107(c))",
+            "current_rsf": "§249.107(b)(1)", "T102_T103_gross_liability_plus_settlements": "§249.107(b)(5)", "potential_valuation_rsf": "§249.107(b)(5) x 5%",
+            "T104_dfc": "§249.107(b)(6)", "T105_im_provided": "§249.107(b)(7)", "dfc_im_rsf": "§249.107(b)(6)-(7) x 85%",
+            "T106_T109_100pct_assets_pledged": "§249.107(b)(7)", "topup_share": "D-60", "topup_rsf": "§249.107(b)(7) x 15%",
+            "excess_vm_provided": "§249.107(b)(3)", "excess_vm_rsf": "§249.107(b)(3)", "agent_im_rsf": "§249.107(b)(7) last sentence",
+            "derivatives_rsf": "§249.107(b)",
+        }
+        return pd.DataFrame([{"item": k, "cite": cites.get(k, ""), "value_usd": v} for k, v in self.derivatives.items()])
+
+    def summary(self) -> dict[str, object]:
+        bf = self.by_factor()
+        out: dict[str, object] = {"as_of": self.as_of, "regulatory": self.regulatory, "rsf_adjustment": self.rsf_adjustment, "asf": self.asf,
+                                  "rsf_lines": self.rsf_lines_total, "derivatives_rsf": self.derivatives["derivatives_rsf"],
+                                  "rsf_before_adjustment": self.rsf_before_adjustment, "rsf": self.rsf, "nsfr": self.ratio}
+        for _, r in bf.iterrows():
+            out[f"{r['component'].lower()}_{r['factor']:g}"] = r["weighted_usd"]
+        out["unexplained_records"] = int(self.coverage.loc[self.coverage["reason"].isin(rules.UNEXPLAINED_REASONS), "n_records"].sum()) if not self.coverage.empty else 0
+        return out
+
+    def frames(self) -> dict[str, pd.DataFrame]:
+        return {
+            "nsfr_summary": pd.DataFrame([{"item": k, "value": v} for k, v in self.summary().items()]),
+            "nsfr_lines": self.lines, "nsfr_by_factor": self.by_factor(), "nsfr_rsf_encumbrance": self.rsf_by_encumbrance(),
+            "nsfr_derivatives": self.derivatives_table(), "nsfr_records": self.records, "nsfr_findings": findings_frame(self.findings),
+            "nsfr_coverage": self.coverage,
+            "nsfr_options": pd.DataFrame([{"switch": k, "value": v} for k, v in dataclasses.asdict(self.options).items()]),
+        }
+
+
+# ===================================================================== helpers
+def asset_rsf_factor(collateral_class: object) -> float:
+    """§249.106 factor of an asset posted as margin, from its collateral class (D-61 approximation).
+
+    Cash and level 1: 0%; level 2A: 15%; level 2B: 50% (§249.106(a)(1),(3),(4));
+    other equities and securities: 85% (§249.106(a)(6)(iii)-(iv), maturity of
+    posted securities not reported in S.DC, >= 1 year assumed); loans and other
+    assets: 100% (§249.106(a)(7)).
+    """
+    cc = collateral_class if isinstance(collateral_class, str) else ""
+    if cc in rules.COLLATERAL_SETS["L1"]:
+        return 0.0
+    if cc in rules.COLLATERAL_SETS["L2A"]:
+        return 0.15
+    if cc in rules.COLLATERAL_SETS["L2B"]:
+        return 0.50
+    if cc[:2] in ("E-", "IG", "N-", "S-", "G-", "A-", "CB") or cc[:2] == "Y-":
+        return 0.85
+    return 1.0
+
+
+def prepare_snapshot(snapshot: Mapping[str, pd.DataFrame], options: NsfrOptions) -> tuple[dict[str, pd.DataFrame], int]:
+    """§249.106(c)(3): with the switch on, segregation-only encumbrance is removed before evaluation."""
+    out = dict(snapshot)
+    n = 0
+    if options.segregated_is_unencumbered:
+        for t in ("I.A", "I.U", "I.S", "S.B"):
+            df = snapshot.get(t)
+            if df is None or "encumbrance_type" not in df.columns:
+                continue
+            sel = df["encumbrance_type"] == "Segregated for Customer Protection"
+            if sel.any():
+                d = df.copy()
+                d.loc[sel, "encumbrance_type"] = None
+                if "effective_maturity_bucket" in d.columns:
+                    d.loc[sel, "effective_maturity_bucket"] = None
+                out[t] = d
+                n += int(sel.sum())
+    return out, n
+
+
+def _route_adjustments(snapshot: Mapping[str, pd.DataFrame], ctx: rules.RuleContext, findings: list[Finding]) -> pd.DataFrame:
+    """§249.102 rules of construction: route S.B.5/S.B.6 records via their reference fields (spec 03 §4)."""
+    sb = snapshot.get("S.B")
+    if sb is None or sb.empty:
+        return pd.DataFrame()
+    adj = sb[sb["product"].isin(["S.B.5", "S.B.6"])]
+    if adj.empty:
+        return pd.DataFrame()
+    t_of = vocab.table_of_pid()
+    frames: dict[str, list[dict]] = {}
+    for _, r in adj.iterrows():
+        ref = r.get("product_reference")
+        table = r.get("collection_reference") if isinstance(r.get("collection_reference"), str) else t_of.get(ref)
+        if not isinstance(ref, str) or ref not in t_of or t_of[ref] != table:
+            findings.append(Finding("error", "ADJUSTMENT_UNROUTABLE", f"{r['record_id']} ({r['product']}): product reference {ref!r} / collection {table!r} cannot be routed; excluded", None, "§249.102"))
+            continue
+        # S.B.5: Maturity Amount; S.B.6: Market Value (carrying value) if reported, else Maturity Amount (App VIII ADJ rows)
+        amt = r["maturity_amount"] if r["product"] == "S.B.5" or pd.isna(r.get("market_value")) else r["market_value"]
+        rec = {"record_id": f"{r['record_id']}#ADJ", "reporting_entity": r["reporting_entity"], "product": ref, "sub_product": r.get("sub_product_reference"),
+               "counterparty": r.get("counterparty"), "gsib": r.get("gsib"), "maturity_bucket": r.get("maturity_bucket"),
+               "effective_maturity_bucket": r.get("effective_maturity_bucket"), "encumbrance_type": r.get("encumbrance_type"),
+               "collateral_class": r.get("collateral_class"), "risk_weight": r.get("risk_weight"), "internal": r.get("internal"),
+               "internal_counterparty": r.get("internal_counterparty"), "currency": r.get("currency"), "converted": r.get("converted"),
+               "maturity_amount": amt, "market_value": amt, "counterparty_id": r.get("counterparty_id"), "_adj_of": r["record_id"], "_adj_product": r["product"]}
+        frames.setdefault(table, []).append(rec)
+    if not frames:
+        return pd.DataFrame()
+    pseudo = {t: pd.DataFrame(rows) for t, rows in frames.items()}
+    rs = tuple(r for r in rules.load_rules("NSFR") + rules.load_supplementary_rules("NSFR") if r.component in ("ASF", "RSF", "INFO"))
+    ev = rules.evaluate_rules(pseudo, ctx, {"NSFR": rs})
+    m = ev.matches[ev.matches["active"]]
+    out = []
+    for t, df in pseudo.items():
+        for _, rec in df.iterrows():
+            hits = m[(m["table"] == t) & (m["record_id"] == rec["record_id"]) & m["component"].isin(["ASF", "RSF"])]
+            if hits.empty:
+                findings.append(Finding("warning", "ADJUSTMENT_UNMATCHED", f"{rec['_adj_of']} ({rec['_adj_product']} -> {rec['product']}, {rec['counterparty']}, {rec['maturity_bucket']}, RW {rec['risk_weight']}): "
+                                        "the referenced record matches no ASF/RSF line; adjustment not applied", float(rec["maturity_amount"]), "§249.102"))
+                continue
+            for _, h in hits.iterrows():
+                d = h.to_dict()
+                d.update(record_id=rec["_adj_of"], table="S.B", rule_id=f"{h['rule_id']}+{rec['_adj_product']}", product=rec["_adj_product"], source="ADJUSTMENT")
+                out.append(d)
+    return pd.DataFrame(out)
+
+
+def _encumbrance_class(rec: pd.DataFrame) -> np.ndarray:
+    cite = rec["cfr_cite"].astype(str)
+    emb = rec["effective_maturity_bucket"]
+    return np.select(
+        [cite.str.contains(r"106\(c\)\(1\)\(ii\)", regex=True), cite.str.contains(r"106\(c\)\(1\)\(iii\)", regex=True), cite.str.contains(r"106\(d\)", regex=True),
+         cite.str.contains(r"106\(a\)\(2\)", regex=True), emb.notna() & (emb.astype(str) != "")],
+        ["encumbered >= 6m < 1y (§249.106(c)(1)(ii))", "encumbered >= 1y (§249.106(c)(1)(iii))", "off-balance-sheet rehypothecated (§249.106(d))",
+         "undrawn commitments (§249.106(a)(2))", "encumbered < 6m: unencumbered factor (§249.106(c)(1)(i))"],
+        default="unencumbered",
+    )
+
+
+def _derivatives(m: pd.DataFrame, snapshot: Mapping[str, pd.DataFrame], ctx: rules.RuleContext, options: NsfrOptions, findings: list[Finding]) -> dict[str, float]:
+    d = m[m["component"] == "DERIVATIVES"]
+
+    def s(rule_ids: tuple[str, ...]) -> float:
+        return float(d.loc[d["rule_id"].isin(rule_ids), "amount_usd"].sum())
+
+    t110, t111, t112, t113 = s(("NSFR-110",)), s(("NSFR-111",)), s(("NSFR-112",)), s(("NSFR-113",))
+    t102_103 = s(("NSFR-102", "NSFR-103"))
+    t104, t105 = s(("NSFR-104",)), s(("NSFR-105",))
+    t106_109 = s(("NSFR-106", "NSFR-107", "NSFR-108", "NSFR-109"))
+    agent_im_rsf = 0.0
+    if options.agent_cleared_on_balance_sheet:
+        sdc = snapshot.get("S.DC")
+        if sdc is not None and not sdc.empty:
+            ag = sdc[sdc["sub_product2"].isin(AGENT_SP2)]
+            if not ag.empty:
+                base = [r for r in rules.load_rules("NSFR") if r.component == "DERIVATIVES" and r.table == "S.DC"]
+                derived = tuple(dataclasses.replace(r, conditions=tuple(c for c in r.conditions if c.column != "sub_product2")) for r in base)
+                ev = rules.evaluate_rules({"S.DC": ag}, ctx, {"NSFR": derived})
+                am = add_usd(ev.matches[ev.matches["active"]], ("amount",)) if not ev.matches.empty else pd.DataFrame(columns=["rule_id", "amount_usd"])
+                g = lambda ids: float(am.loc[am["rule_id"].isin(ids), "amount_usd"].sum())  # noqa: E731
+                t110 += g(("NSFR-110",)); t111 += g(("NSFR-111",)); t112 += g(("NSFR-112",)); t113 += g(("NSFR-113",))  # noqa: E702
+                t102_103 += g(("NSFR-102", "NSFR-103"))
+                im = am[am["rule_id"] == "NSFR-105"]
+                if not im.empty:  # §249.107(b)(7): agent IM without guarantee gets its §249.106 factor (on balance sheet)
+                    agent_im_rsf = float(sum(asset_rsf_factor(c) * a for c, a in zip(im["collateral_class"], im["amount_usd"])))
+                findings.append(Finding("assumption", "AGENT_CLEARED_INCLUDED", f"{len(ag)} agent-cleared S.DC records included as on-balance-sheet (switch agent_cleared_on_balance_sheet)", float(ag["market_value"].sum()), "§249.107(a), (b)(7)"))
+    tda, tdl = t110 - t111, t112 - t113
+    current = max(0.0, tda - tdl)
+    pvc = 0.05 * t102_103
+    dfc_im = 0.85 * (t104 + t105)
+    if options.dfc_topup == "appendix":
+        share = 1.0
+    elif options.dfc_topup == "rule":
+        share = t105 / (t104 + t105) if (t104 + t105) > 0 else 1.0
+        if t106_109 > 0:
+            findings.append(Finding("assumption", "DFC_TOPUP_IM_SHARE", f"Encumbrance Type 'Derivative IM and DFC' does not separate IM from DFC; the 15% top-up is applied to the IM share {share:.1%} of T104+T105", t106_109, "§249.107(b)(6)-(7); D-60"))
+    else:
+        raise ValueError(f"dfc_topup must be 'rule' or 'appendix', got {options.dfc_topup!r}")
+    topup = 0.15 * t106_109 * share
+    excess_vm = excess_vm_rsf = 0.0
+    if options.excess_vm_provided:
+        sdc = snapshot.get("S.DC")
+        if sdc is not None and not sdc.empty:
+            ov = sdc[sdc["product"].isin(["S.DC.8", "S.DC.9"]) & (sdc["collateral_level"] == "Overcollateralized")]
+            if not options.agent_cleared_on_balance_sheet:
+                ov = ov[~ov["sub_product2"].isin(AGENT_SP2)]
+            if not ov.empty:
+                ov = add_usd(ov.assign(amount=ov["market_value"]), ("amount",))
+                excess_vm = float(ov["amount_usd"].sum())
+                excess_vm_rsf = float(sum(asset_rsf_factor(c) * a for c, a in zip(ov["collateral_class"], ov["amount_usd"])))
+                findings.append(Finding("assumption", "EXCESS_VM_RSF", f"VM provided in excess of the liability ({len(ov)} records) assigned the §249.106 factor of the asset provided (collateral-class approximation)", excess_vm, "§249.107(b)(3); D-61"))
+    total = current + pvc + dfc_im + topup + excess_vm_rsf + agent_im_rsf
+    return {
+        "T110_gross_asset": t110, "T111_vm_received_eligible": t111, "T112_gross_liability": t112, "T113_vm_provided": t113,
+        "total_derivative_asset": tda, "total_derivative_liability": tdl, "nsfr_derivatives_asset_amount": current,
+        "nsfr_derivatives_liability_amount": max(0.0, tdl - tda), "current_rsf": current,
+        "T102_T103_gross_liability_plus_settlements": t102_103, "potential_valuation_rsf": pvc, "T104_dfc": t104, "T105_im_provided": t105,
+        "dfc_im_rsf": dfc_im, "T106_T109_100pct_assets_pledged": t106_109, "topup_share": share, "topup_rsf": topup,
+        "excess_vm_provided": excess_vm, "excess_vm_rsf": excess_vm_rsf, "agent_im_rsf": agent_im_rsf, "derivatives_rsf": total,
+    }
+
+
+_INTEREST_OVERRIDES = {
+    # rule_id: (counterparty set or None = all matched, maturity token set or None, factor, cite)
+    "NSFR-043": (None, None, 0.50, "12 CFR 249.104(d)(1) (rule text; App VIII T43 gives 0%)"),
+    "NSFR-071": (FSE, frozenset(buckets.NSFR_TOKENS["LT_6M"]), 0.15, "12 CFR 249.106(a)(3)(ii) (rule text; App VIII T71 gives 50%)"),
+}
+
+
+# ===================================================================== engine
+def compute_nsfr(
+    snapshot: Mapping[str, pd.DataFrame],
+    firm: FirmConfig,
+    evaluation: rules.EvaluationResult | None = None,
+    options: NsfrOptions = NsfrOptions(),
+    as_of: str | dt.date | None = None,
+) -> NsfrResult:
+    """Compute the NSFR of one snapshot (``evaluation`` may be shared with the LCR if it used supplementary rules)."""
+    findings: list[Finding] = []
+    ctx = rules.RuleContext.from_config(firm)
+    prepared, n_seg = prepare_snapshot(snapshot, options)
+    if n_seg:
+        findings.append(Finding("assumption", "SEGREGATION_NOT_ENCUMBRANCE", f"{n_seg} records encumbered only by segregation treated as unencumbered", None, "§249.106(c)(3); D-63"))
+    if evaluation is None or n_seg:
+        evaluation = rules.evaluate(prepared, ctx, ["NSFR"], supplementary=True)
+    if not any(r.source == "SUPPLEMENTARY" for r in evaluation.rules.get("NSFR", ())):
+        raise ValueError("compute_nsfr needs an evaluation with supplementary=True (supplementary_rules.csv)")
+    as_of_s = str(as_of) if as_of is not None else str(firm.as_of_date)
+    all_m = evaluation.matches
+    m = all_m[(all_m["framework"] == "NSFR") & all_m["active"]].copy()
+    ig = intragroup_mask(m, firm)
+    if ig.any():
+        findings.append(Finding("info", "INTRAGROUP_EXCLUDED", f"{int(ig.sum())} match rows between consolidated entities excluded", float(m.loc[ig, "amount"].sum()), "§249.109; spec 03 §12.3 step 1"))
+        m = m[~ig]
+    miss = m["amount_missing"].astype(bool)
+    if miss.any():
+        findings.append(Finding("error", "AMOUNT_MISSING", f"{int(miss.sum())} matched records lack the amount field; excluded", None, ""))
+        m = m[~miss]
+    adj_rows = _route_adjustments(prepared, ctx, findings)
+    m = m[m["component"] != "ADJUSTMENT"]
+    if not adj_rows.empty:
+        m = pd.concat([m, adj_rows], ignore_index=True)
+    rule_index = {r.rule_id: r for r in evaluation.rules["NSFR"]}
+    base_id = m["rule_id"].str.split("+").str[0]
+    m["cfr_cite"] = base_id.map(lambda x: rule_index[x].cite)
+    m["description"] = base_id.map(lambda x: rule_index[x].description)
+    # interest payable / receivable: rule text (D-64)
+    if options.interest_follows_rule_text:
+        for rid, (cps, mats, f, cite) in _INTEREST_OVERRIDES.items():
+            sel = (base_id == rid) & m["component"].isin(["ASF", "RSF"])
+            if cps is not None:
+                sel &= m["counterparty"].isin(list(cps))
+            if mats is not None:
+                sel &= m["maturity_bucket"].isin(list(mats))
+            if sel.any():
+                m.loc[sel, "factor"] = f
+                m.loc[sel, "weighted_amount"] = f * m.loc[sel, "amount"]
+                m.loc[sel, "cfr_cite"] = cite
+                m.loc[sel, "rule_id"] = m.loc[sel, "rule_id"] + "*RT"
+                findings.append(Finding("assumption", "INTEREST_RULE_TEXT", f"{rid}: {int(sel.sum())} records re-weighted at {f:.0%} per {cite}", float(m.loc[sel, "amount"].sum()), cite))
+    m = add_usd(m, ("amount", "weighted_amount"))
+    m["weighted_usd"] = m["weighted_amount_usd"]
+    # §249.108(b): CFRFF secured by own-issued securities is not mapped by App VIII
+    os_ = snapshot.get("O.S")
+    if os_ is not None and not os_.empty:
+        own = os_[(os_["sub_product"] == "Covered Federal Reserve Facility Funding") & os_["collateral_class"].isin(["Y-1", "Y-2", "Y-3"])]
+        if not own.empty:
+            findings.append(Finding("warning", "CFRFF_OWN_ISSUED_NOT_MAPPED", f"{len(own)} CFRFF records secured by own-issued securities should stay in the NSFR (§249.108(b)); App VIII excludes all CFRFF and no rule-text mapping exists", float(own["maturity_amount"].sum()), "§249.108(b)"))
+    # trade-date items: the 5-business-day limit cannot be tested from 2052a
+    td = m[m["rule_id"].str.split("+").str[0].isin(["NSFR-034", "NSFR-053"]) & (m["forward_start_bucket"] == "Open")]
+    if not td.empty:
+        findings.append(Finding("warning", "FAILED_TRADES_AS_TRADE_DATE", f"{len(td)} failed settlements (Forward Start Bucket = Open) still weighted as trade-date items", float(td["amount_usd"].sum()), "§249.104(e)(1); §249.106(a)(1)(v)"))
+
+    deriv = _derivatives(m, prepared, ctx, options, findings)
+    scored = m[m["component"].isin(["ASF", "RSF"])].copy()
+    scored["encumbrance_class"] = ""
+    rsf_sel = scored["component"] == "RSF"
+    scored.loc[rsf_sel, "encumbrance_class"] = _encumbrance_class(scored[rsf_sel])
+    rec_cols = ["rule_id", "source", "component", "cfr_cite", "table", "record_id", "product", "sub_product", "counterparty", "collateral_class",
+                "maturity_bucket", "effective_maturity_bucket", "currency", "fx_rate", "amount_field", "amount", "amount_usd", "factor", "weighted_usd", "encumbrance_class"]
+    records = scored[rec_cols].reset_index(drop=True)
+    lines = records.groupby(["rule_id", "source", "component", "cfr_cite", "factor"], as_index=False, dropna=False).agg(
+        n_records=("record_id", "size"), amount_usd=("amount_usd", "sum"), weighted_usd=("weighted_usd", "sum"))
+    lines["description"] = lines["rule_id"].str.split("+").str[0].str.replace("*RT", "", regex=False).map(lambda x: rule_index[x].description if x in rule_index else "")
+    # derivatives lines (for the workbook: one line per formula term)
+    dl = pd.DataFrame([
+        {"rule_id": "DERIV-CURRENT", "source": "ENGINE", "component": "RSF_DERIVATIVES", "cfr_cite": "§249.107(b)(1)", "factor": 1.0, "n_records": 0, "amount_usd": deriv["current_rsf"], "weighted_usd": deriv["current_rsf"], "description": "NSFR derivatives asset amount x 100%"},
+        {"rule_id": "DERIV-PVC", "source": "ENGINE", "component": "RSF_DERIVATIVES", "cfr_cite": "§249.107(b)(5)", "factor": 0.05, "n_records": 0, "amount_usd": deriv["T102_T103_gross_liability_plus_settlements"], "weighted_usd": deriv["potential_valuation_rsf"], "description": "5% of gross derivative liabilities"},
+        {"rule_id": "DERIV-DFC-IM", "source": "ENGINE", "component": "RSF_DERIVATIVES", "cfr_cite": "§249.107(b)(6)-(7)", "factor": 0.85, "n_records": 0, "amount_usd": deriv["T104_dfc"] + deriv["T105_im_provided"], "weighted_usd": deriv["dfc_im_rsf"], "description": "CCP default fund contributions and IM provided x 85%"},
+        {"rule_id": "DERIV-TOPUP", "source": "ENGINE", "component": "RSF_DERIVATIVES", "cfr_cite": "§249.107(b)(7)", "factor": 0.15, "n_records": 0, "amount_usd": deriv["T106_T109_100pct_assets_pledged"] * deriv["topup_share"], "weighted_usd": deriv["topup_rsf"], "description": "15% top-up of 100%-RSF assets pledged as IM"},
+        {"rule_id": "DERIV-EXCESS-VM", "source": "ENGINE", "component": "RSF_DERIVATIVES", "cfr_cite": "§249.107(b)(3)", "factor": np.nan, "n_records": 0, "amount_usd": deriv["excess_vm_provided"], "weighted_usd": deriv["excess_vm_rsf"], "description": "VM provided in excess of the liability at the asset's RSF"},
+        {"rule_id": "DERIV-AGENT-IM", "source": "ENGINE", "component": "RSF_DERIVATIVES", "cfr_cite": "§249.107(b)(7)", "factor": np.nan, "n_records": 0, "amount_usd": np.nan, "weighted_usd": deriv["agent_im_rsf"], "description": "IM posted for unguaranteed agent-cleared trades (on balance sheet) at §249.106 factor"},
+    ])
+    lines = pd.concat([lines, dl], ignore_index=True)
+    asf = float(records.loc[records["component"] == "ASF", "weighted_usd"].sum())
+    rsf_lines = float(records.loc[records["component"] == "RSF", "weighted_usd"].sum())
+    adj = firm.nsfr_rsf_adjustment_pct
+    regulatory = adj is not None
+    if not regulatory:
+        adj = 1.0
+        findings.append(Finding("info", "NOT_SUBJECT", "firm is not subject to the NSFR; internal NSFR-equivalent with RSF adjustment 100%", None, "§249.1(b)(1)(i)(E)"))
+    before = rsf_lines + deriv["derivatives_rsf"]
+    rsf = adj * before
+    ratio = asf / rsf if rsf > 0 else None
+    if not options.excess_vm_provided or options.dfc_topup == "appendix" or not options.segregated_is_unencumbered or not options.interest_follows_rule_text:
+        findings.append(Finding("info", "APPENDIX_VIII_SWITCHES", f"non-default switches (App VIII behaviour): {dataclasses.asdict(options)}", None, "spec 03 §14.A"))
+    cov = rules.coverage_report(evaluation, "NSFR")
+    unexpl = cov[cov["reason"].isin(rules.UNEXPLAINED_REASONS)] if not cov.empty else cov
+    if not unexpl.empty:
+        findings.append(Finding("warning", "UNEXPLAINED_RECORDS", f"{int(unexpl['n_records'].sum())} records match no NSFR rule: {sorted(set(unexpl['product']))}", float(unexpl["amount"].sum()), "spec 03 §14.B"))
+    return NsfrResult(as_of=as_of_s, firm=firm.name, regulatory=regulatory, rsf_adjustment=float(adj), asf=asf, rsf_lines_total=rsf_lines,
+                      derivatives=deriv, rsf_before_adjustment=before, rsf=rsf, ratio=ratio, lines=lines, records=records, findings=findings,
+                      coverage=cov, options=options)
