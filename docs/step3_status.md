@@ -41,7 +41,8 @@ Branch `step-3-ratios-forecast`. Base: `main` @ c07256d (step 2). Run everything
   inside target (LCR mean at the low end) -> no generator retune. Forecast (90 d) 45 s; backtest 7 s. Suite 151 tests, 71 s.
 
 ## In progress
-- Docs: README, decisions.md, methodology.md.
+- decisions.md: step-3 entries D-41..D-78 written.
+- Next: methodology.md, README.
 
 ## Known issues / to check
 - REG_STRESS projection past the survival day (day 36 on 2026-12-10) leaves reserves negative (`shortfall_usd`), so the
