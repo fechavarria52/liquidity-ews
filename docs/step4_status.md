@@ -40,11 +40,20 @@ exposes its tables through `liquidity_ews.report_tables.build_report_tables(as_o
 ## Workbook (EUC front end, `liquidity_ews.workbook`)
 Design: Python is the system of record; it writes inputs, assumptions and live formulas that recompute LCR / NSFR /
 wSTWF inside Excel; a Reconciliation tab proves the Excel results tie to the engine.
-- [ ] 1. Inputs collector (engine run for the date, report tables, registers, validation report, audit) + styles
-- [ ] 2. Calculation tabs: Config, Rules, FR2052a, LCR_Data / NSFR_Data / Deriv_Data / STWF_Data, LCR, NSFR, wSTWF, Reconciliation
-- [ ] 3. Report tabs: README, Dashboard (charts), Forecast, ILST (+ daily), Indicators, Review, Model inventory, Issues, Validation, Audit, Metadata
-- [ ] 4. LibreOffice recalculation, cached values, error scan, what-if proof; CLI `workbook`
-- [ ] 5. Tests; render check; docs (workbook_guide.md, README, decisions); copy to project files
+- [x] 1. Inputs collector (engine run for the date, report tables, registers, validation report, audit) + styles
+- [x] 2. Calculation tabs: Config, Rules, FR2052a, LCR_Data / NSFR_Data / Deriv_Data / STWF_Data, LCR, NSFR, wSTWF, Reconciliation
+- [x] 3. Report tabs: README, Dashboard (charts), Forecast, ILST (+ daily), Indicators, Review, Model inventory, Issues, Validation, Audit, Metadata
+- [x] 4. LibreOffice recalculation, cached values, error scan, what-if proof; CLI `workbook`
+- [x] 5. Tests; render check; docs (workbook_guide.md, README, decisions); copy to project files
 
 ### Workbook log
 - 2026-12-12: started. `forecast --date 2026-10-01` run (logged ENGINE_RUN) so the pre-stress workbook has a forecast tab.
+- 2026-12-12: complete. 25 tabs. Tests: 265 passed in ~277 s (252 existing + 13 workbook; LibreOffice tests skip without soffice).
+  - 2026-12-10: 0 error cells after LibreOffice recalculation; LCR Excel 100.5875558112% = engine (diff 3e-15),
+    NSFR 102.1888943746% = engine (diff 1e-15); Reconciliation PASS, 782 checks, max USD diff 5.8e-11 USD mn; 1.70 MB.
+  - 2026-10-01: 0 error cells; LCR 119.7768271475%, NSFR 111.3163802324% = engine; PASS, 770 checks, max 6.1e-11; 1.63 MB.
+  - Live-formula proof (both dates): category III(<$75bn) -> I, and rates LCR101 0.40->0.50 / NSFR-081 0.85->0.95;
+    recalculated Excel LCR/NSFR equal the engine re-run with the same change.
+  - Formula cells: LCR tab 599, NSFR tab 304, wSTWF 149 (2026-12-10); ~39k formulas in the workbook.
+  - No reconciliation line needs a tolerance wider than one cent (1e-8 USD mn).
+  - Copied to /mnt/project-files/workbook/ (workbook for 2026-12-10 and workbook_guide.md).
