@@ -1,5 +1,24 @@
 """Review queue, decisions and approvals (spec 04 B.3.4 / B.3.5).
 
+Plain-English summary:
+    Builds the review queue (one item per flagged indicator-date), records
+    reviewer decisions and second-line approvals as audit-log events, enforces
+    who may do what (roles from config/review.yaml), works out each item's state
+    and SLA (service level agreement, the review deadline), and produces the
+    sign-off log. The computed status is never changed: an approved override is
+    recorded beside it.
+
+Regulatory basis:
+    Spec 04 B.3.4 (decisions, comments), B.3.5 (sign-off log fields), B.3.6
+    (escalation tiers) and B.3.7 control C4 (maker-checker: the approver must be a
+    different person). Decision D-107. CFP stages are only recorded when entered by
+    a human with the CFP_AUTHORITY role (Decision D-99).
+
+How it fits:
+    Called by the ``review`` CLI commands (cli_step4.py) and by the daily run,
+    which builds the queue after the explanation layer. Records go to the
+    hash-chained audit log (:mod:`liquidity_ews.controls.audit`).
+
 Decisions (1st line, role ``1LoD``):
 
 * ``ACKNOWLEDGE`` - flag and explanation accurate (comment required for RED / BREACH);
@@ -33,10 +52,14 @@ import yaml
 
 from ..controls.audit import REASON_CODES, AuditLog
 
+# The allowed decision words. Roles, approval rules, comment rules, the escalation
+# route and the publication time come from config/review.yaml; the defaults in
+# load_roles() apply only when a key is missing there.
 DECISIONS = ("ACKNOWLEDGE", "EDIT_EXPLANATION", "ESCALATE", "OVERRIDE_STATUS", "RERUN_REQUEST")
 APPROVAL_DECISIONS = ("APPROVE", "REJECT")
 GOVERNABLE_STATUSES = ("GREEN", "AMBER", "RED", "BREACH")
 DEFAULT_CONFIG = Path(__file__).resolve().parents[3] / "config" / "review.yaml"
+# Columns of the sign-off log, following the spec 04 B.3.5 field list.
 SIGN_OFF_COLUMNS = ["seq", "log_id", "timestamp_utc", "event_type", "item_id", "run_id", "as_of_date", "indicator_id", "entity_scope", "value", "prior_value",
                     "computed_status", "rule_fired", "thresholds_applied", "attribution_ref", "threshold_set_version", "assumptions_version", "ai_draft_ref",
                     "final_explanation_text", "explanation_version", "edited_by_human", "reviewer_id", "reviewer_role", "decision", "reason_code", "comment",
@@ -46,11 +69,16 @@ SIGN_OFF_COLUMNS = ["seq", "log_id", "timestamp_utc", "event_type", "item_id", "
 
 
 class ReviewError(ValueError):
+    """Raised when a review action breaks a rule (wrong role, missing comment, same person approving, and so on)."""
     pass
 
 
+# Reading tip: ``@dataclass(frozen=True)`` makes a dataclass (a simple named
+# container for related fields) that cannot be changed after creation.
 @dataclass(frozen=True)
 class Roles:
+    """The review configuration: users and their roles, which decisions and statuses need 2LoD approval,
+    which statuses need a comment, the escalation route by tier, and the daily publication time (UTC)."""
     version: str
     users: dict[str, dict[str, Any]]
     approval_decisions: tuple[str, ...]
@@ -60,15 +88,23 @@ class Roles:
     publication_time: str
 
     def role(self, user: str) -> str:
+        """The role of a user (1LoD, 2LoD or CFP_AUTHORITY); an unknown user is refused."""
         if user not in self.users:
             raise ReviewError(f"unknown user {user!r} (not in the review role configuration)")
         return str(self.users[user]["role"])
 
     def needs_approval(self, decision: str, status: str) -> bool:
+        """True if this decision needs 2LoD approval: always for an override, and for any decision
+        except a rerun request on a RED or BREACH item (per config/review.yaml)."""
         return decision in self.approval_decisions or (status in self.approval_statuses and decision != "RERUN_REQUEST")
 
 
 def load_roles(path: str | Path | None = None) -> Roles:
+    """Read config/review.yaml (or the given file) into a :class:`Roles`.
+
+    Reading tip: ``with open(...) as f:`` opens the file and closes it automatically
+    at the end of the block (a context manager).
+    """
     with open(path or DEFAULT_CONFIG) as f:
         c = yaml.safe_load(f)
     ap = c.get("approval_required", {}) or {}
@@ -78,10 +114,12 @@ def load_roles(path: str | Path | None = None) -> Roles:
 
 
 def item_id(run_id: str, date: str, indicator_id: str) -> str:
+    """Stable 16-character id of a queue item, from a hash of run id, date and indicator (same inputs, same id)."""
     return hashlib.sha256(f"{run_id}|{date}|{indicator_id}".encode()).hexdigest()[:16]
 
 
 def _utc(x: dt.datetime | str | None) -> dt.datetime:
+    """A timezone-aware UTC timestamp: now if None, parsed if text, UTC assumed if no timezone given."""
     if x is None:
         return dt.datetime.now(dt.timezone.utc)
     if isinstance(x, str):
@@ -90,6 +128,12 @@ def _utc(x: dt.datetime | str | None) -> dt.datetime:
 
 
 def sla_due(date: str, sla_hours: float | None, roles: Roles) -> str | None:
+    """Review deadline: the as-of date at the publication time plus the tier's SLA hours.
+
+    Example: date 2026-12-10, publication 22:00 UTC, RED tier SLA 2 hours: due
+    2026-12-11T00:00:00+00:00. The SLA hours come from the tier table in
+    ews/status.py (illustrative, spec 04 B.3.6). None when the tier has no SLA.
+    """
     if sla_hours is None or sla_hours != sla_hours:
         return None
     hh, mm = (int(x) for x in roles.publication_time.split(":"))
@@ -100,7 +144,12 @@ def sla_due(date: str, sla_hours: float | None, roles: Roles) -> str | None:
 # ---------------------------------------------------------------------------------------------- queue
 def build_queue(status: pd.DataFrame, overall: pd.DataFrame, run_id: str, explanations: pd.DataFrame | None = None,
                 dates: Iterable[str] | None = None, roles: Roles | None = None) -> pd.DataFrame:
-    """One item per flagged indicator-date (AMBER / RED / BREACH) of the run."""
+    """One item per flagged indicator-date (AMBER / RED / BREACH) of the run.
+
+    Each item carries the computed status, values, rule fired, top driver,
+    escalation tier, SLA deadline, whether a comment and 2LoD approval are needed,
+    and the explanation (if any).
+    """
     roles = roles or load_roles()
     st = status[status["flagged"].astype(bool)]
     if dates is not None:
@@ -127,12 +176,19 @@ def build_queue(status: pd.DataFrame, overall: pd.DataFrame, run_id: str, explan
 
 
 def _events(audit: AuditLog) -> list[dict[str, Any]]:
+    """All review-related records from the audit log (decisions, approvals, overrides, revocations), in order."""
     return [r for r in audit.records() if r["event_type"] in ("REVIEW_DECISION", "REVIEW_APPROVAL", "OVERRIDE", "OVERRIDE_REVOKED")]
 
 
 def queue_state(queue: pd.DataFrame, audit: AuditLog, now: dt.datetime | str | None = None) -> pd.DataFrame:
     """Queue with the review state derived from the audit log: OPEN, AWAITING_2LOD, CLOSED, REJECTED,
-    RERUN_REQUESTED; latest decision, governed status, explanation version, SLA met / overdue."""
+    RERUN_REQUESTED; latest decision, governed status, explanation version, SLA met / overdue.
+
+    The state is rebuilt from the audit records every time (event-sourced), so it
+    can always be traced back to who did what and when.
+    """
+    # Step 1: group the review events by queue item, and note which (run, date)
+    # pairs have a rerun request.
     now = _utc(now)
     ev = _events(audit)
     by_item: dict[str, list[dict[str, Any]]] = {}
@@ -141,6 +197,9 @@ def queue_state(queue: pd.DataFrame, audit: AuditLog, now: dt.datetime | str | N
         if iid:
             by_item.setdefault(iid, []).append(r)
     rerun_runs = {(r.get("run_id"), r.get("as_of_date")) for r in ev if r["event_type"] == "REVIEW_DECISION" and r.get("decision") == "RERUN_REQUEST"}
+    # Step 2: for each item, the latest decision and its approval decide the state.
+    # SLA is met if the first decision came before the deadline; it is missed if no
+    # decision exists and the deadline has passed.
     out = []
     for q in queue.to_dict("records"):
         recs = by_item.get(q["item_id"], [])
@@ -176,7 +235,9 @@ def queue_state(queue: pd.DataFrame, audit: AuditLog, now: dt.datetime | str | N
 
 # ---------------------------------------------------------------------------------------------- decisions
 def _item_fields(q: Mapping[str, Any]) -> dict[str, Any]:
+    """The B.3.5 fields copied from a queue item into every decision record (values, status, rule, thresholds, SLA)."""
     def f(x):
+        """A float, or None if missing or not a number."""
         try:
             v = float(x)
         except (TypeError, ValueError):
@@ -193,7 +254,19 @@ def decide(audit: AuditLog, item: Mapping[str, Any], reviewer_id: str, decision:
            now: dt.datetime | str | None = None, new_text: str | None = None, reason_code: str | None = None, justification: str | None = None,
            expiry: str | None = None, governed_status: str | None = None, escalated_to: str | None = None, cfp_stage_recommended: str | None = None,
            notification_refs: list[str] | None = None, synthetic: bool = False) -> dict[str, Any]:
-    """Record a 1st-line decision on a queue item (a row of :func:`build_queue` / :func:`queue_state`)."""
+    """Record a 1st-line decision on a queue item (a row of :func:`build_queue` / :func:`queue_state`).
+
+    Why: spec 04 B.3.4. Rules enforced: the reviewer must have role 1LoD; RED and
+    BREACH need a written comment; an edit keeps the earlier draft and stores a
+    diff (a line-by-line list of changes); an override needs a reason code (from
+    controls/audit.py REASON_CODES), a justification, an expiry not in the past and
+    a governed status different from the computed one.
+    Output: the new audit record.
+
+    Reading tip: the ``*`` in the parameter list means every parameter after it
+    must be given by name (``roles=...``), not by position.
+    """
+    # Step 1: check the decision word, the reviewer's role and the comment rule.
     roles = roles or load_roles()
     now = _utc(now)
     if decision not in DECISIONS:
@@ -204,12 +277,15 @@ def decide(audit: AuditLog, item: Mapping[str, Any], reviewer_id: str, decision:
     status = item["computed_status"]
     if status in roles.comment_statuses and not (comment and comment.strip()):
         raise ReviewError(f"a written comment is required for {status} flags (B.3.4)")
+    # Step 2: build the record fields; each decision type adds its own (Steps 3 to 5).
     f = _item_fields(item)
     details: dict[str, Any] = {"item_id": item["item_id"], "synthetic": bool(synthetic), "requires_approval": roles.needs_approval(decision, status),
                                "roles_version": roles.version, "explanation_id": item.get("explanation_id")}
     prior_text = item.get("final_explanation_text") or item.get("explanation_text") or ""
     version = int(item.get("explanation_version") or 1)
     extra: dict[str, Any] = {}
+    # Step 3: EDIT_EXPLANATION, store the new text as version n+1, the old text and
+    # the AI / template draft as blobs (stored copies referenced by hash), and the diff.
     if decision == "EDIT_EXPLANATION":
         if not new_text or not new_text.strip():
             raise ReviewError("EDIT_EXPLANATION needs the new text")
@@ -219,12 +295,14 @@ def decide(audit: AuditLog, item: Mapping[str, Any], reviewer_id: str, decision:
         details.update(diff=diff, previous_text_blob=audit.put_blob(prior_text), ai_draft_hash=item.get("ai_draft_hash"))
     else:
         extra.update(final_explanation_text=prior_text or None, explanation_version=version, edited_by_human=version > 1)
+    # Step 4: ESCALATE, to the next tier on the escalation route (or the named person).
     if decision == "ESCALATE":
         tier = int(item.get("escalation_tier") or 0)
         extra["escalated_to"] = escalated_to or roles.escalation_route.get(min(tier + 1, max(roles.escalation_route or {1: ""})), "next tier")
         extra["cfp_stage_recommended"] = cfp_stage_recommended
     elif cfp_stage_recommended:
         extra["cfp_stage_recommended"] = cfp_stage_recommended
+    # Step 5: OVERRIDE_STATUS, validated here but effective only after 2LoD approval.
     if decision == "OVERRIDE_STATUS":
         if reason_code not in REASON_CODES:
             raise ReviewError(f"reason_code must be one of {REASON_CODES}")
@@ -245,6 +323,8 @@ def decide(audit: AuditLog, item: Mapping[str, Any], reviewer_id: str, decision:
         details["invalidates"] = {"run_id": item["run_id"], "as_of_date": item["date"]}
     if notification_refs:
         extra["notification_refs"] = list(notification_refs)
+    # Step 6: append the decision to the audit log.
+    # Reading tip: ``**f, **extra`` passes every key of the two dicts as named arguments.
     sla_met = None if not item.get("sla_due") else now <= _utc(item["sla_due"])
     return audit.append("REVIEW_DECISION", f"{decision} {item['indicator_id']} {item['date']} ({status}) by {reviewer_id}" + (" [SYNTHETIC]" if synthetic else ""),
                         actor=reviewer_id, actor_role=role, reviewer_id=reviewer_id, reviewer_role=role, decision=decision, comment=comment,
@@ -254,7 +334,13 @@ def decide(audit: AuditLog, item: Mapping[str, Any], reviewer_id: str, decision:
 def approve(audit: AuditLog, item: Mapping[str, Any], approver_id: str, decision: str = "APPROVE", comment: str | None = None, *,
             roles: Roles | None = None, now: dt.datetime | str | None = None, synthetic: bool = False) -> list[dict[str, Any]]:
     """2nd-line approval / rejection of the item's latest decision that requires approval. An approved
-    override writes an ``OVERRIDE`` record (governed status beside the computed status)."""
+    override writes an ``OVERRIDE`` record (governed status beside the computed status).
+
+    Why: maker-checker, spec 04 B.3.7 control C4. Rules enforced: the approver has
+    role 2LoD, is not the person who made the decision, the latest decision needs
+    approval and has not been approved or rejected already, and a rejection has a
+    comment.
+    """
     roles = roles or load_roles()
     now = _utc(now)
     if decision not in APPROVAL_DECISIONS:
@@ -298,7 +384,11 @@ def approve(audit: AuditLog, item: Mapping[str, Any], approver_id: str, decision
 
 def record_cfp_stage(audit: AuditLog, item: Mapping[str, Any], actor_id: str, stage: str, comment: str, *, roles: Roles | None = None,
                      now: dt.datetime | str | None = None, notification_refs: list[str] | None = None, synthetic: bool = False) -> dict[str, Any]:
-    """Record a CFP stage *entered by a human* with the CFP_AUTHORITY role. The system never sets a stage itself."""
+    """Record a CFP stage *entered by a human* with the CFP_AUTHORITY role. The system never sets a stage itself.
+
+    CFP means contingency funding plan; its stages are decided by the people the
+    plan names (Decision D-99). The record is marked ``entered_by_human``.
+    """
     roles = roles or load_roles()
     now = _utc(now)
     role = roles.role(actor_id)
@@ -315,7 +405,11 @@ def record_cfp_stage(audit: AuditLog, item: Mapping[str, Any], actor_id: str, st
 
 def sign_off_assumption_change(audit: AuditLog, change_record: Mapping[str, Any], reviewer_id: str, approver_id: str, comment: str, *,
                                roles: Roles | None = None, now: dt.datetime | str | None = None, synthetic: bool = False) -> list[dict[str, Any]]:
-    """Reviewer (1LoD) acknowledgement and 2LoD approval of an ASSUMPTION_CHANGE record (e.g. the band widening)."""
+    """Reviewer (1LoD) acknowledgement and 2LoD approval of an ASSUMPTION_CHANGE record (e.g. the band widening).
+
+    Used for interim compensating control IC-01 (Decision D-104). Writes two
+    linked audit records: the acknowledgement and the approval.
+    """
     roles = roles or load_roles()
     now = _utc(now)
     if roles.role(reviewer_id) != "1LoD" or roles.role(approver_id) != "2LoD" or reviewer_id == approver_id:
@@ -336,7 +430,11 @@ def sign_off_assumption_change(audit: AuditLog, change_record: Mapping[str, Any]
 
 # ---------------------------------------------------------------------------------------------- governed status, log
 def governed_status(audit: AuditLog, indicator_id: str, date: str, events: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
-    """The approved, unexpired, unrevoked override of ``EWS:<indicator>`` in force on ``date``."""
+    """The approved, unexpired, unrevoked override of ``EWS:<indicator>`` in force on ``date``.
+
+    Example: an override approved effective 2026-12-08 with expiry 2026-12-15 is in
+    force on 2026-12-10, unless an OVERRIDE_REVOKED record follows it.
+    """
     target = f"EWS:{indicator_id}"
     d = dt.date.fromisoformat(date)
     best = None
@@ -354,7 +452,10 @@ def governed_status(audit: AuditLog, indicator_id: str, date: str, events: list[
 
 
 def governed_status_table(status: pd.DataFrame, audit: AuditLog) -> pd.DataFrame:
-    """Computed status (unchanged) with the governed status beside it."""
+    """Computed status (unchanged) with the governed status beside it.
+
+    Without an override in force, the governed status equals the computed status.
+    """
     ev = _events(audit)
     out = status[["date", "indicator_id", "status"]].rename(columns={"status": "computed_status"}).copy()
     gov, exp, reason = [], [], []

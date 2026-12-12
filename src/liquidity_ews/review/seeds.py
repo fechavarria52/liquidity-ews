@@ -1,5 +1,22 @@
 """SYNTHETIC example reviewer decisions for the stress window (so the workbook's review sheets have content).
 
+Plain-English summary:
+    Writes a fixed script of made-up reviewer actions (acknowledgements,
+    escalations, an edit, an approved and a rejected override, a rerun request and
+    one CFP stage entered by the authorised user) into the audit log, so that the
+    review sheets and the sign-off log show every kind of event. Each record is
+    clearly marked synthetic. They go through the same rules as real decisions
+    (:mod:`.workflow`), so a scripted step that breaks a rule fails the same way.
+    It is test and demonstration data only.
+
+How it fits:
+    Called by ``review seed`` (cli_step4.py) and the workbook / test set-up.
+
+Run it:
+    ``PYTHONPATH=src python -m liquidity_ews review seed``
+
+Details:
+
 Every record written here carries ``details.synthetic = true`` and ``[SYNTHETIC]`` in its summary, and every
 comment starts with ``[SYNTHETIC EXAMPLE]``. The users are the placeholder identities of ``config/review.yaml``.
 Decision timestamps are set on the as-of dates (inside / outside the SLA on purpose); the audit records' own
@@ -15,15 +32,18 @@ import pandas as pd
 from ..controls.audit import AuditLog
 from . import workflow as W
 
+# Prefix added to every seeded comment, so no one mistakes it for a real review.
 TAG = "[SYNTHETIC EXAMPLE] "
 
 
 def _at(date: str, hhmm: str, days: int = 0) -> dt.datetime:
+    """UTC timestamp at ``hhmm`` on ``date`` plus ``days``. Example: ``_at("2026-11-04", "05:30", 1)`` is 2026-11-05 05:30 UTC."""
     h, m = (int(x) for x in hhmm.split(":"))
     return dt.datetime.combine(dt.date.fromisoformat(date) + dt.timedelta(days=days), dt.time(h, m), tzinfo=dt.timezone.utc)
 
 
 def _item(q: pd.DataFrame, date: str, ind: str) -> dict[str, Any] | None:
+    """The queue item for one date and indicator, or None if that indicator was not flagged that day."""
     x = q[(q["date"] == date) & (q["indicator_id"] == ind)]
     return x.iloc[0].to_dict() if len(x) else None
 
@@ -34,12 +54,16 @@ def seed(audit: AuditLog, queue: pd.DataFrame, roles: W.Roles | None = None, ban
     out: list[dict[str, Any]] = []
 
     def state(date, ind):
+        """The item's current review state, rebuilt from the audit log (None if not in the queue)."""
         it = _item(queue, date, ind)
         if it is None:
             return None
         s = W.queue_state(pd.DataFrame([it]), audit, now=_at(date, "23:59", 3))
         return s.iloc[0].to_dict()
 
+    # The script: for each (date, indicator), a list of steps
+    # (kind, user, decision, keyword arguments, time hh:mm, days after the as-of date).
+    # Some times are deliberately after the SLA deadline so the log shows misses.
     plan = [
         # (date, indicator, steps)
         ("2026-11-04", "EWI-01", [("decide", "t.reviewer1", "ACKNOWLEDGE", {"comment": "LCR below the 110% internal target on the first stress day; deposit outflows noted. Monitoring daily."}, "05:30", 1)]),
