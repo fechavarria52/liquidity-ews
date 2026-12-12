@@ -1,4 +1,10 @@
-"""Hand-built ILST configurations and snapshots (all numbers chosen so expected results follow by arithmetic)."""
+"""Hand-built ILST configurations and snapshots (all numbers chosen so expected results follow by arithmetic).
+
+Plain-English summary:
+    Builds tiny ILST scenario files, management actions and snapshots for the
+    tests, with round numbers so the expected survival day or buffer can be worked
+    out by hand.
+"""
 
 from __future__ import annotations
 
@@ -35,6 +41,7 @@ ZERO = {30: 0.0}
 def scenario(sid: str = "S1", deposit_curve: dict | None = None, wholesale_curve: dict | None = None, notches: int = 0,
              facility_curve: dict | None = None, relend: float = 0.0, haircut: float = 0.0, cap: float = 1e9, lag: int = 0,
              stype: str = "IDIOSYNCRATIC", **ct: Any) -> dict[str, Any]:
+    """A minimal ILST scenario dict with chosen deposit and wholesale run-off curves and downgrade notches."""
     trig = {"enabled": True, "downgrade_notches": notches, "downgrade_day": 1, "posting_days": 1, "loss_of_rehypothecation": True,
             "trigger_deposit_runoff": 1.0, "mtm_collateral_share": 0.0, "required_deliverables_share": 0.0}
     trig.update(ct)
@@ -52,10 +59,12 @@ def scenario(sid: str = "S1", deposit_curve: dict | None = None, wholesale_curve
 
 
 def actions(*acts: dict[str, Any]) -> dict[str, Any]:
+    """A management-actions document holding the given actions."""
     return {"kind": "actions", **META, "actions": list(acts)}
 
 
 def write_config(tmp: Path, scenarios: list[dict[str, Any]], acts: dict[str, Any] | None = None, **settings: Any) -> Path:
+    """Write settings, scenarios and actions as YAML files in ``tmp`` and return the folder."""
     tmp.mkdir(parents=True, exist_ok=True)
     st = copy.deepcopy(SETTINGS)
     st.update(settings)
@@ -69,6 +78,7 @@ def write_config(tmp: Path, scenarios: list[dict[str, Any]], acts: dict[str, Any
 
 def snapshot(cash: float = 100.0, l1: float = 200.0, deposits: list[dict] | None = None, wholesale: list[dict] | None = None,
              inflows: list[dict] | None = None, oo: list[dict] | None = None, fhlb_capacity: float = 0.0) -> dict[str, pd.DataFrame]:
+    """A small snapshot: cash, Level 1 securities, deposits, wholesale funding, inflows and other items as given."""
     ia = [{"product": "I.A.3", "sub_product": "Federal Reserve Bank", "market_value": cash, "lendable_value": cash, "maturity_bucket": "Open",
            "collateral_class": "A-0-Q", "currency": "USD"}]
     if l1:

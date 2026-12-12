@@ -1,4 +1,9 @@
-"""Helpers for hand-built FR 2052a records."""
+"""Helpers for hand-built FR 2052a records.
+
+Plain-English summary:
+    Small functions that build FR 2052a records and tables by hand, so each test
+    can set up exactly the balance sheet it needs with a few lines.
+"""
 
 from __future__ import annotations
 

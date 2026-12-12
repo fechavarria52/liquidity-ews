@@ -41,19 +41,23 @@ def sec(mv: float, cc: str, **kw) -> dict:
 
 
 def reserves(mv: float) -> dict:
+    """A Federal Reserve balance record (I.A.3, Level 1) of the given market value."""
     return {"product": "I.A.3", "market_value": mv, "lendable_value": mv, "maturity_bucket": "Open", "collateral_class": "A-0-Q",
             "sub_product": "Federal Reserve Bank", "treasury_control": "Y", "accounting_designation": "Not Applicable"}
 
 
 def dep(product: str, cp: str, amt: float, bucket: str = "Open", insured: str = "Uninsured", **kw) -> dict:
+    """A deposit record (O.D) with product, counterparty, amount and bucket."""
     return {"product": product, "counterparty": cp, "maturity_amount": amt, "maturity_bucket": bucket, "insured": insured, "trigger": "N", "internal": "N", **kw}
 
 
 def loan(product: str, cp: str, amt: float, bucket: str, **kw) -> dict:
+    """A loan inflow record (I.U)."""
     return {"product": product, "counterparty": cp, "maturity_amount": amt, "maturity_bucket": bucket, "internal": "N", "risk_weight": 1.0, **kw}
 
 
 def repo(amt: float, cv: float, cc: str, bucket: str, cp: str = "Bank", product: str = "O.S.1", **kw) -> dict:
+    """A secured funding record (O.S): amount borrowed against collateral of value ``cv``."""
     return {"product": product, "maturity_amount": amt, "maturity_bucket": bucket, "collateral_class": cc, "collateral_value": cv,
             "treasury_control": "Y", "internal": "N", "settlement": "Bilateral", "rehypothecated": "Y", "counterparty": cp, **kw}
 
@@ -68,10 +72,12 @@ def snap(**tables: list[dict]) -> dict:
 
 
 def firm_variant(firm, **kw):
+    """The test firm with some settings changed (for example category or reserve requirement)."""
     return dataclasses.replace(firm, **kw)
 
 
 def run(firm, s: dict, **kw) -> lcr.LcrResult:
+    """Evaluate the rules and compute the LCR for a hand-built snapshot."""
     return lcr.compute_lcr(s, firm, **kw)
 
 

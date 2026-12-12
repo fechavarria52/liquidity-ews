@@ -5,6 +5,14 @@ Two data sets are used:
 * the short generated test history (``generated`` fixture): calculation tabs only, recalculated and reconciled;
 * the shipped full data set (``data/``, 250 dates with every logged run) for the complete workbook on the as-of date
   2026-12-10 and the pre-stress date 2026-10-01. These tests skip with a message when ``data/`` is not populated.
+
+Why it matters to a reviewer:
+    The workbook is the independent check on the Python engine (Decision D-109).
+    These tests prove the ratio tabs are live formulas (not pasted numbers), that
+    rates are looked up from the Rules tab, that only input cells can be edited,
+    that after LibreOffice recalculation every reconciliation line passes, and that
+    changing an input moves Excel and Python identically (Decision D-113). These
+    are the slow tests; run them last.
 """
 
 from __future__ import annotations
@@ -57,6 +65,7 @@ def asof_formulas(asof_book):
 
 # ----------------------------------------------------------------------------- unit
 def test_rule_keys_unique_and_cover_engine_lines():
+    """Proves that every Rules-tab key is unique and every engine line has a key (Decision D-110)."""
     rows = build_rule_rows()
     keys = [r.key for r in rows]
     assert len(keys) == len(set(keys))
@@ -64,6 +73,7 @@ def test_rule_keys_unique_and_cover_engine_lines():
 
 
 def test_inject_cached_values_roundtrip(tmp_path):
+    """Proves that recalculated values written back into the file can be read again unchanged."""
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "S"
@@ -80,6 +90,7 @@ def test_inject_cached_values_roundtrip(tmp_path):
 # ----------------------------------------------------------------------------- generated (short) history: calculation tabs
 @needs_soffice
 def test_calc_tabs_reconcile_on_generated_history(generated, tmp_path):
+    """Proves that the calculation tabs, recalculated, reconcile to the engine on the generated test history."""
     data, _ = generated
     d = storage.list_dates(data)[-1]
     inp = collect(d, data_dir=data)
@@ -94,6 +105,7 @@ def test_calc_tabs_reconcile_on_generated_history(generated, tmp_path):
 # ----------------------------------------------------------------------------- shipped data: full workbook
 @needs_shipped
 def test_sheets_names_and_euc_controls(asof_book, asof_formulas):
+    """Proves the tab order, the named ranges and the EUC controls (sheet protection) of the full workbook."""
     wb = asof_formulas
     assert wb.sheetnames == EXPECTED_SHEETS
     for n in KEY_NAMES + ("WSTWF", "RECON_STATUS", "RSF_ADJ"):
@@ -114,6 +126,7 @@ def test_sheets_names_and_euc_controls(asof_book, asof_formulas):
 
 @needs_shipped
 def test_lcr_nsfr_tabs_are_formulas_only(asof_formulas):
+    """Proves that the LCR, NSFR and wSTWF tabs hold formulas only, apart from label columns."""
     wb = asof_formulas
     for sheet, allowed_numeric_cols in (("LCR", {"A"}), ("NSFR", {"F"}), ("wSTWF", {"B"})):
         ws = wb[sheet]
@@ -129,6 +142,7 @@ def test_lcr_nsfr_tabs_are_formulas_only(asof_formulas):
 
 @needs_shipped
 def test_data_tabs_look_rates_up_from_rules(asof_formulas):
+    """Proves that every rate on the data tabs is a lookup into the Rules tab, not a typed number."""
     wb = asof_formulas
     for sheet, col in (("LCR_Data", "U"), ("NSFR_Data", "T"), ("STWF_Data", "N")):
         ws = wb[sheet]
@@ -140,6 +154,7 @@ def test_data_tabs_look_rates_up_from_rules(asof_formulas):
 
 @needs_shipped
 def test_input_cells_unlocked_formula_cells_locked(asof_formulas):
+    """Proves that input cells (category, rates) are unlocked and formula cells are locked."""
     ws = asof_formulas["Config"]
     cat = asof_formulas.defined_names["CATEGORY"].attr_text.split("!")[1].replace("$", "")
     oap = asof_formulas.defined_names["OAP"].attr_text.split("!")[1].replace("$", "")
@@ -151,6 +166,7 @@ def test_input_cells_unlocked_formula_cells_locked(asof_formulas):
 
 @needs_shipped
 def test_owner_required_texts(asof_formulas):
+    """Proves that the texts the owner required (disclaimers, synthetic labels, CFP note) appear on the tabs."""
     def text(sheet):
         return " ".join(str(c.value) for row in asof_formulas[sheet].iter_rows() for c in row if c.value is not None)
 
@@ -170,6 +186,7 @@ def test_owner_required_texts(asof_formulas):
 
 @needs_shipped
 def test_dashboard_ratios_reference_formula_tabs(asof_formulas):
+    """Proves that the Dashboard headline ratios are links (=LCR, =NSFR, ...) to the formula tabs."""
     ws = asof_formulas["Dashboard"]
     vals = {str(c.value) for row in ws.iter_rows(max_col=3) for c in row}
     assert {"=LCR", "=NSFR", "=HQLA", "=TNCO", "=RECON_STATUS"} <= vals
@@ -178,6 +195,7 @@ def test_dashboard_ratios_reference_formula_tabs(asof_formulas):
 @needs_shipped
 @needs_soffice
 def test_recalculated_asof_workbook_reconciles(asof_book):
+    """Proves that the full as-of workbook recalculates with no Excel errors and every reconciliation line passes."""
     r = asof_book
     assert r["recalculated"]
     assert r["n_errors"] == 0, r["errors"][:10]
@@ -193,6 +211,7 @@ def test_recalculated_asof_workbook_reconciles(asof_book):
 @needs_shipped
 @needs_soffice
 def test_pre_stress_workbook_reconciles(tmp_path):
+    """Proves the same for the pre-stress date 2026-10-01."""
     if not _shipped(PRE_STRESS):
         pytest.skip(f"no ILST results for {PRE_STRESS}")
     r = build.generate(PRE_STRESS, tmp_path / "pre.xlsx")
@@ -204,6 +223,7 @@ def test_pre_stress_workbook_reconciles(tmp_path):
 @needs_shipped
 @needs_soffice
 def test_live_formula_proof(asof_book):
+    """Proves that changing the category to I and shocking two rates moves the Excel LCR and NSFR exactly as the Python engine."""
     from liquidity_ews.workbook.whatif import live_formula_proof
 
     pr = live_formula_proof(AS_OF, asof_book["path"], asof_book["ctx"], category="I")
@@ -218,6 +238,7 @@ def test_live_formula_proof(asof_book):
 
 @needs_shipped
 def test_cli_no_recalc(tmp_path):
+    """Proves that the workbook command writes a file with --no-recalc and returns success."""
     from liquidity_ews.cli import main
 
     out = tmp_path / "cli.xlsx"
