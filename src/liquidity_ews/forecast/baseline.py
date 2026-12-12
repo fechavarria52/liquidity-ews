@@ -1,6 +1,38 @@
-"""Statistical baseline for deposit balances (spec 04 B.2.4).
+"""Forecast deposit balances with a simple statistical baseline and empirical bands, and flag unusual drops (spec 04 B.2.4).
 
-Segments: O.D product x counterparty x insured flag; balance = sum of
+Plain-English summary:
+    For each deposit segment (O.D product x counterparty x insured flag) this
+    module forecasts the balance 1, 5, 20 and 30 business days ahead, with a
+    lower and upper band (normally the 5th and 95th percentiles of past
+    forecast errors). It raises a monitoring flag when the actual balance
+    falls below the 1-day-ahead lower band on two consecutive business days.
+    It is an early-warning tool, not a regulatory calculation.
+
+    What goes in: the stored daily snapshots (deposit balances by segment)
+    and the ``baseline:`` section of ``config/forecast.yaml``, where every
+    parameter lives (4 same-weekday observations, EWMA alpha 0.10, 250-day
+    window, 60-day minimum history, 5% / 95% quantiles, 2 consecutive days,
+    band inflation 1.25). What comes out: forecasts, the monitoring table and
+    the parameters used.
+
+    Vocabulary: EWMA (exponentially weighted moving average: an average that
+    gives recent days more weight); quantile / percentile (the value below
+    which a given share of observations fall); log balance (natural
+    logarithm, so changes read as percentages); look-ahead (using data that
+    would not have been known on the forecast date, which this model never does).
+
+Regulatory basis:
+    Spec 04 B.2.4. Decision D-76 (method), D-104 and interim compensating
+    control IC-01 (band inflation), recorded in ``docs/model_inventory.md``
+    (MI-06) and ``docs/issues_log.md``. The deposit baseline is a model under
+    SR 26-2 (``docs/model_inventory.md``).
+
+How it fits:
+    Called by the ``forecast`` and ``backtest`` CLI commands; its monitoring
+    flag feeds early-warning indicators EWI-09 to EWI-11; backtest.py measures it.
+
+Method:
+    Segments: O.D product x counterparty x insured flag; balance = sum of
 Maturity Amount in USD per business day (snapshot history). The model works on
 log balances ``y`` and is deliberately simple (Excel: MEDIAN, PERCENTILE.INC,
 EXP and one recursive EWMA column):
@@ -30,6 +62,10 @@ EXP and one recursive EWMA column):
   ``docs/model_inventory.md`` and ``docs/issues_log.md``.
 * optional extreme lower band (``extreme_q``, e.g. 1%), inflated the same way:
   column ``lower_extreme`` and monitor flag ``breach_extreme`` (EWI-09 / 11 red rule).
+
+Worked example (band inflation, m = 1.25): past residuals give a lower
+offset of -2% and an upper offset of +1.6% (in log terms). Inflated: lower
+-2% - 0.25 x 2% = -2.5%, upper +1.6% + 0.25 x 1.6% = +2.0%.
 """
 
 from __future__ import annotations
@@ -46,11 +82,15 @@ from . import assumptions as A
 
 
 def segment_key(product: str, counterparty: object, insured: object) -> str:
+    """Segment name "product|counterparty|insured", e.g. "O.D.1|Retail|FDIC" (blank values become "NULL")."""
     return f"{product}|{counterparty if isinstance(counterparty, str) else 'NULL'}|{insured if isinstance(insured, str) else 'NULL'}"
 
 
 def deposit_panel(data_dir: Path, dates: Sequence[str] | None = None) -> pd.DataFrame:
-    """Balances (USD) by date x segment from stored snapshots (O.D only)."""
+    """Balances (USD) by date x segment from stored snapshots (O.D only).
+
+    Output: a panel (a table with one row per date and one column per segment).
+    """
     dates = list(dates) if dates is not None else storage.list_dates(Path(data_dir))
     rows = []
     for d in dates:
@@ -65,6 +105,11 @@ def deposit_panel(data_dir: Path, dates: Sequence[str] | None = None) -> pd.Data
 
 
 def _ewma_drift(y: np.ndarray, alpha: float) -> np.ndarray:
+    """EWMA drift of daily log changes: g_t = alpha x (y_t - y_{t-1}) + (1 - alpha) x g_{t-1}.
+
+    Example (alpha 0.10): previous drift 0.001, today's change 0.011 ->
+    0.10 x 0.011 + 0.90 x 0.001 = 0.002.
+    """
     g = np.full(len(y), np.nan)
     for t in range(1, len(y)):
         dy = y[t] - y[t - 1]
@@ -73,7 +118,11 @@ def _ewma_drift(y: np.ndarray, alpha: float) -> np.ndarray:
 
 
 def point_forecasts(y: np.ndarray, weekdays: np.ndarray, target_weekday: np.ndarray, t: int, horizons: Sequence[int], k: int, g: float) -> tuple[np.ndarray, np.ndarray]:
-    """yhat(t, h) for each h; returns (yhat, ibar)."""
+    """yhat(t, h) for each h; returns (yhat, ibar).
+
+    yhat = median of the last ``k`` log balances on the target weekday, plus
+    drift x (days from the middle of those observations to the target).
+    """
     out, ib = [], []
     for h, w in zip(horizons, target_weekday):
         idx = np.flatnonzero(weekdays[: t + 1] == w)[-k:]
@@ -96,7 +145,11 @@ def run_baseline(panel: pd.DataFrame, horizons: Sequence[int] = (1, 5, 20, 30), 
     band check and the 2-consecutive-day flag) and ``baseline_params``.
     ``fallback_runoff`` maps a segment to a 30-day cumulative run-off used when
     history is insufficient (default 0 = flat BAU table).
+
+    No look-ahead: the band for origin t uses only residuals whose target date
+    is on or before t.
     """
+    # Step 1: parameters from the ``baseline:`` section of config/forecast.yaml.
     s = (settings or A.load_settings()).section("baseline")
     k, alpha, window = int(s["same_weekday_obs"]), float(s["ewma_alpha"]), int(s["window"])
     min_hist, min_res = int(s["min_history"]), int(s["min_residuals"])
@@ -113,6 +166,7 @@ def run_baseline(panel: pd.DataFrame, horizons: Sequence[int] = (1, 5, 20, 30), 
     # target dates for every origin / horizon (business-day calendar beyond the data)
     targets = {(t, h): (dates[t + h] if t + h < n else bizdays.add_business_days(dates[t], h)) for t in range(n) for h in hs}
     rows = []
+    # Step 2: per segment, point forecasts from every origin (or the assumptions-table fallback).
     for seg in panel.columns:
         lv = panel[seg].to_numpy(float)
         y = np.log(np.where(lv > 0, lv, np.nan))  # a zero balance has no log: no forecast from / for that day
@@ -132,6 +186,7 @@ def run_baseline(panel: pd.DataFrame, horizons: Sequence[int] = (1, 5, 20, 30), 
                 method = "fallback_assumptions_insufficient_history"
             for j, h in enumerate(hs):
                 fc[(t, h)] = (yhat[j], method)
+        # Step 3: bands from past residuals within the rolling window, widened by band_inflation (D-104).
         for t in range(n):
             for h in hs:
                 yhat, method = fc[(t, h)]
@@ -159,7 +214,8 @@ def run_baseline(panel: pd.DataFrame, horizons: Sequence[int] = (1, 5, 20, 30), 
                     if method.startswith("seasonal") and np.isfinite(yh) and np.isfinite(y[t]):
                         resid[h].append((s0, y[t] - yh))
     fcast = pd.DataFrame(rows)
-    # monitoring: actual(tau) vs the 1-day-ahead band from origin tau-1
+    # Step 4: monitoring: actual(tau) vs the 1-day-ahead band from origin tau-1;
+    # flag after ``flag_consecutive_days`` (2) breaches in a row (a rolling sum over 2 days = 2).
     one = fcast[fcast["horizon"] == 1].copy()
     one = one[one["actual"].notna()]
     one["date"] = one["target_date"]

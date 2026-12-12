@@ -1,4 +1,23 @@
-"""Deposit-baseline band widening: before / after comparison and the choice of the inflation multiplier (step 4).
+"""Choose and document the deposit-baseline band widening: before / after comparison and the inflation multiplier (step 4).
+
+Plain-English summary:
+    The deposit forecast bands were found too narrow, so they are widened by
+    a multiplier m (``baseline.band_inflation`` in ``config/forecast.yaml``,
+    currently 1.25). This module finds the smallest m that meets the coverage
+    target, produces the before / after comparison, and writes the audit
+    record of the change. What goes in: the deposit panel and the settings.
+    What comes out: the chosen m with the grid tried, a comparison table, and
+    an ASSUMPTION_CHANGE audit record. It does not change the YAML file
+    itself: a person does that, and this module records it.
+
+Regulatory basis:
+    Interim compensating control IC-01, issue ISS-04, model inventory MI-06,
+    Decision D-104 (``docs/issues_log.md``, ``docs/model_inventory.md``).
+
+How it fits:
+    Used by ``backtest --compare-bands`` and the governance records.
+
+Background:
 
 The Model Validation Summary Report (step 3) found the 5-95% bands too narrow before the stress
 window (coverage 84-88% against the 90% target; the Kupiec lower-tail test rejects). The interim
@@ -28,6 +47,11 @@ INTERIM_CONTROL_LABEL = ("interim compensating control / conservative parameteri
 
 
 def with_baseline(settings: A.Settings, **changes: object) -> A.Settings:
+    """A copy of the settings with some ``baseline:`` values replaced (the original is untouched).
+
+    Reading tip: ``**changes`` collects any named arguments into a dictionary
+    (``**kwargs`` style), e.g. ``with_baseline(s, band_inflation=1.25)``.
+    """
     raw = {k: (dict(v) if isinstance(v, dict) else v) for k, v in settings.raw.items()}
     raw["baseline"] = {**raw["baseline"], **changes}
     return A.Settings(raw)
@@ -59,7 +83,12 @@ def band_width(panel: pd.DataFrame, settings: A.Settings, stress_start: str | No
 
 def choose_inflation(panel: pd.DataFrame, settings: A.Settings, stress_start: str | None, grid: Iterable[float] | None = None,
                      target: float | None = None) -> tuple[float, pd.DataFrame]:
-    """Smallest multiplier whose pre-stress coverage >= target at every horizon; returns (m, grid results)."""
+    """Smallest multiplier whose pre-stress coverage >= target at every horizon; returns (m, grid results).
+
+    Example: grid 1.00, 1.05, ... If pre-stress coverage at the worst horizon
+    is 86% at 1.00, 89% at 1.20 and 90.4% at 1.25, the answer is 1.25 and the
+    search stops there. The default target is ``backtest.coverage_target`` (90%).
+    """
     tgt = float(target if target is not None else settings.section("backtest")["coverage_target"])
     grid = list(grid) if grid is not None else [round(x, 2) for x in np.arange(1.0, 2.51, 0.05)]
     rows = []
@@ -98,7 +127,13 @@ def record_band_change(audit, forecast_yaml, previous_content: bytes, comparison
 
     ``previous_content`` is the step-3 ``forecast.yaml`` (band_inflation 1.0 implicit). The record carries the
     unified diff, both hashes and blobs (so later :meth:`AuditLog.register_file` calls see the new content as
-    registered), the label :data:`INTERIM_CONTROL_LABEL`, and the before / after pre-stress coverage."""
+    registered), the label :data:`INTERIM_CONTROL_LABEL`, and the before / after pre-stress coverage.
+
+    Vocabulary: a hash is a short fingerprint of a file's contents (any change
+    to the file changes it); a blob is a stored copy of the file's bytes; a
+    unified diff lists the lines removed (-) and added (+).
+    """
+    # Imported here (only needed in this function) to keep the module's import light.
     import difflib
     from pathlib import Path
 
