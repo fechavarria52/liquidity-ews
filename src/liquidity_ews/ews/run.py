@@ -17,6 +17,8 @@ Statuses are computed and frozen here (B.3.1 C2) before any explanation is draft
 
 from __future__ import annotations
 
+import json
+
 import os
 import uuid
 from concurrent.futures import ProcessPoolExecutor
@@ -46,7 +48,9 @@ def _ilst_cfg():
 def compute_one(data_dir: str, firm: FirmConfig, date: str, settings: dict[str, Any]) -> tuple[str, dict[str, float], dict[str, pd.DataFrame], list[str]]:
     """Worker: level metrics and aggregated attribution components of one date."""
     proj = settings.get("projection", {}) or {}
-    days = list(proj.get("days", []) or []) if (settings.get("_with_projection") or proj.get("in_history")) else []
+    # projection: every date when projection.in_history is true, otherwise only the dates listed in the
+    # run-time setting _projection_dates (daily run: the as-of date) - D-105
+    days = list(proj.get("days", []) or []) if (proj.get("in_history") or date in (settings.get("_projection_dates") or ())) else []
     inp = EM.build_inputs(Path(data_dir), firm, date, _ilst_cfg(), projection_days=days,
                           projection_scenario=str(proj.get("scenario", "BAU")))
     M, C = EM.compute_date_metrics(inp, settings)
@@ -170,7 +174,7 @@ def _add_drivers(st: pd.DataFrame, A: pd.DataFrame) -> pd.DataFrame:
     for (d, ind), g in A.groupby(["date", "indicator_id"]):
         m = (st["date"] == d) & (st["indicator_id"] == ind)
         lag = 1 if (g["lag"] == 1).any() else int(g["lag"].min())
-        td = ATT.top_driver(g, lag, "product") or ATT.top_driver(g, lag, "table")
+        td = next((t for t in (ATT.top_driver(g, lag, dim) for dim in ("product", "counterparty", "table", "currency", "maturity_bucket")) if t), None)
         if td:
             st.loc[m, "top_driver"] = f"product {td['group']}" if td["dimension"] == "product" else f"{td['dimension']} {td['group']}"
             st.loc[m, "top_driver_contribution"] = td["contribution"]
@@ -186,6 +190,11 @@ def write(res: EwsResult, out_dir: Path) -> list[Path]:
         p = out_dir / f"{k}.csv"
         v.to_csv(p, index=False)
         paths.append(p)
+    meta = {"run_id": res.run_id, "threshold_set_version": res.thresholds.version, "threshold_set_sha256": res.thresholds.sha256,
+            "calibration_status": res.thresholds.data.get("calibration_status"), "stress_start": res.stress_start,
+            **{k: v for k, v in res.meta.items() if k != "settings"}}
+    (out_dir / "ews_run.json").write_text(json.dumps(meta, indent=1, default=str))
+    paths.append(out_dir / "ews_run.json")
     return paths
 
 

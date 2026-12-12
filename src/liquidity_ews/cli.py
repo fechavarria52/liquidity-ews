@@ -576,7 +576,7 @@ def cmd_override(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="liquidity_ews", description="Liquidity EWS on synthetic FR 2052a data (steps 2-3).")
+    p = argparse.ArgumentParser(prog="liquidity_ews", description="Liquidity EWS on synthetic FR 2052a data (steps 2-4).")
     sub = p.add_subparsers(dest="command", required=True)
 
     g = sub.add_parser("generate", help="generate synthetic daily FR 2052a snapshots")
@@ -701,6 +701,10 @@ def build_parser() -> argparse.ArgumentParser:
     orv.add_argument("--comment", required=True)
     osub.add_parser("list")
     o.set_defaults(func=cmd_override)
+
+    from . import cli_step4
+
+    cli_step4.add_parsers(sub, _common)
     return p
 
 

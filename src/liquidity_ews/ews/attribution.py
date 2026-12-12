@@ -94,8 +94,13 @@ def attribute(ind: str, cur: pd.DataFrame, prev: pd.DataFrame, date: str, compar
     return out[COLUMNS]
 
 
+#: groups that do not name a driver (missing dimension value, the aggregate of the tail)
+UNINFORMATIVE_GROUPS = ("n/a", "NA", "nan", "None", "(other groups)")
+
+
 def top_driver(att: pd.DataFrame, lag: int = 1, dimension: str = "product") -> dict | None:
     a = att[(att["lag"] == lag) & (att["dimension"] == dimension) & (att["rank"] >= 1)]
+    a = a[~a["group"].astype(str).isin(UNINFORMATIVE_GROUPS)]
     if a.empty:
         return None
     r = a.sort_values("rank").iloc[0]
