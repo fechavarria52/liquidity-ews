@@ -7,10 +7,10 @@ exposes its tables through `liquidity_ews.report_tables.build_report_tables(as_o
 - [x] 1. `ews`: 25 catalogue indicators + EWI-X1..X4 manual market inputs, `config/thresholds.yaml`, status incl. BREACH,
       attribution, overall state / escalation tier, 250-date history, audit events
 - [x] 2. Deposit baseline band widening (interim compensating control) + before/after backtest + audit event
-- [ ] 3. `explain`: payload, template + Anthropic drafters, C3 checks, audit logging
-- [ ] 4. `review`: queue, decisions, approvals, SLA, sign-off log; CLI `ews`, `explain`, `review`, `daily-run`; synthetic seeds
-- [ ] 5. Governance docs: model inventory, issues log (MRI), control matrix, methodology, README, validation report
-- [ ] 6. Tests; `build_report_tables`; docs of the tables
+- [x] 3. `explain`: payload, template + Anthropic drafters, C3 checks, audit logging
+- [x] 4. `review`: queue, decisions, approvals, SLA, sign-off log; CLI `ews`, `explain`, `review`, `daily-run`; synthetic seeds
+- [x] 5. Governance docs: model inventory, issues log (MRI), control matrix, methodology, README, validation report
+- [x] 6. Tests; `build_report_tables`; docs of the tables
 
 ## Log
 - 2026-12-12: started; read README, methodology, decisions, control matrix, spec 04, indicators.csv and the code.
@@ -21,4 +21,18 @@ exposes its tables through `liquidity_ews.report_tables.build_report_tables(as_o
 - Band widening: `baseline.band_inflation` 1.25 (smallest grid value meeting 90% pre-stress coverage at h=1/5/20/30);
   before/after in `docs/evidence/band_comparison.csv`; ASSUMPTION_CHANGE audit record (seq 24) with the interim-control label.
 - Existing 203 tests pass after the audit.py (`append_many`) and baseline (`band_inflation`, `extreme_q`) changes.
-- Next: explain package (written, untested), review, CLI, report tables, governance docs, tests.
+- Explanation layer, review workflow, CLI (`ews`, `explain`, `review list|decide|approve|cfp-stage|seed`, `daily-run`), gated daily run,
+  `build_report_tables` (28 tables, docs/report_tables.md), governance registers (model inventory, issues log with MRI-01 OPEN,
+  interim control IC-01), control matrix / methodology / README / decisions D-98..D-108, validation report section 5a.
+- Shipped data refreshed: `ews --all` history, `explain --all` (269 flagged indicator-dates, C3 0 failures; run twice, so the audit
+  log holds two EXPLANATION_DRAFT sets - the second matches the current payload code), synthetic review seeds (19 records incl. the
+  band-widening sign-off), `daily-run --date 2026-12-10` (all gates PASS), `validate-model` (40 checks: 27 pass, 11 fail).
+  Audit chain verifies (656 records).
+- Tests: 252 passed in ~200 s (203 existing + 49 new).
+
+## Known limitations / not done
+- Thresholds are placeholders fitted to synthetic BAU (D-103), not a calibration.
+- The Anthropic drafter was exercised only with a stub client (no SDK / key here).
+- Indicator level metrics are tested on hand-built engine stubs and small hand-built tables, not on a full hand-built FR 2052a snapshot.
+- SR 10-6 stress-testing paragraphs not recorded in spec 04: not cited (UNVERIFIED).
+- Excel workbook: separate worker.
