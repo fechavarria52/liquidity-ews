@@ -522,6 +522,31 @@ def cmd_trace(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_validate_model(args: argparse.Namespace) -> int:
+    """2LoD Model Validation Summary Report (Markdown + CSV + JSON) under data/reports/validation/<date>/."""
+    from .controls.audit import hash_frames
+    from .validation import report as VR
+
+    firm = load_firm_config(args.config)
+    data = _data_dir(args)
+    d = _dates(args, data)[0]
+    t0 = time.time()
+    rep = VR.run_validation(data, firm, d, args.ilst_settings, stability_step=args.stability_step, workers=args.workers, validator=args.validator or "")
+    out = args.out_dir if args.out_dir else data / "reports" / "validation" / d
+    paths = VR.write_report(rep, out)
+    audit = _audit(args, data)
+    s = rep["summary"]
+    audit.append("VALIDATION_RUN", f"model validation report for {d}: {s['passed']} pass, {s['failed']} fail; findings {s['findings_by_severity']}",
+                 as_of_date=d, snapshot_hash=rep["snapshot_sha256"], code_version=rep["code_version"], config_hashes={"ilst": rep["ilst_config_hash"]},
+                 outputs_hash=hash_frames({k: rep[k] for k in ("checks", "sensitivities", "findings")}), actor=args.actor,
+                 computed_status="FAIL" if s["failed"] else "PASS", details={"report": str(paths[-2]), "summary": s})
+    print(f"validation for {d} in {time.time() - t0:.1f}s: {s['checks']} checks, {s['passed']} pass, {s['failed']} fail, {s['info']} info; "
+          f"findings {s['findings_by_severity']} -> {out}")
+    sens = rep["sensitivities"]
+    print(sens[["sensitivity", "d_lcr", "d_nsfr", "d_buffer_surplus_binding", "direction_ok"]].to_string(index=False))
+    return 0
+
+
 def cmd_override(args: argparse.Namespace) -> int:
     data = _data_dir(args)
     audit = _audit(args, data)
@@ -627,6 +652,16 @@ def build_parser() -> argparse.ArgumentParser:
     tr.add_argument("--top", type=int, default=20)
     tr.add_argument("--out", type=Path, default=None, help="write all records to this CSV")
     tr.set_defaults(func=cmd_trace)
+
+    v = sub.add_parser("validate-model", help="2LoD independent challenge: sensitivities, benchmarks, outcomes, stability -> Model Validation Summary Report")
+    _common(v)
+    v.add_argument("--date", help="YYYY-MM-DD (default: latest)")
+    v.add_argument("--ilst-settings", type=Path, default=None)
+    v.add_argument("--stability-step", type=int, default=5, help="sample every n-th date for the stability series (default 5)")
+    v.add_argument("--workers", type=int, default=None)
+    v.add_argument("--validator", default=None, help="validator name pre-filled in the sign-off block (default blank)")
+    v.add_argument("--out-dir", type=Path, help="default: <data>/reports/validation/<date>")
+    v.set_defaults(func=cmd_validate_model)
 
     a = sub.add_parser("audit", help="audit log: verify the hash chain or show records")
     _common(a)
