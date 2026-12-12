@@ -1,5 +1,23 @@
 """Loaders for the packaged reference CSVs (FR 2052a value lists and mapping tables).
 
+Plain-English summary:
+    The reference CSVs (comma-separated value files, plain-text tables) hold the
+    FR 2052a value lists and the Appendix VI / VII / VIII mapping tables with their
+    factors. This module reads them, checks each has the expected number of rows,
+    and hands out copies. It is the one place supervisory factors are loaded from:
+    engines read rates and weights through it rather than writing them in code.
+
+Regulatory basis:
+    FR 2052a instructions dated 2025-02-26: Appendices I to V (value lists),
+    Appendix VI (LCR mapping), VII (wSTWF mapping), VIII (NSFR mapping); the
+    supplementary rules are this project's additions (Decision D-50).
+
+How it fits:
+    Used by vocab.py, schema.py, rules.py, the engines, the EWS catalogue and the
+    workbook.
+
+Details:
+
 All files live in ``liquidity_ews/reference`` and are read with
 :mod:`importlib.resources`, so they work from an installed wheel as well as from
 a source checkout. Every loader returns a fresh copy of a cached DataFrame with
@@ -19,6 +37,7 @@ from importlib import resources
 
 import pandas as pd
 
+# Short name -> file name of every packaged reference table.
 REFERENCE_FILES: dict[str, str] = {
     "products": "products.csv",
     "fields": "fields.csv",
@@ -50,8 +69,12 @@ class ReferenceDataError(RuntimeError):
     """Raised when a packaged reference file is missing or inconsistent."""
 
 
+# Reading tip: ``@lru_cache`` is a decorator (a line starting with @ that adds
+# behaviour to the function below) that remembers results, so each file is read
+# from disk only once per run.
 @lru_cache(maxsize=None)
 def _read_text(name: str) -> str:
+    """Read one packaged reference file as text; an unknown name or missing file raises ReferenceDataError."""
     if name not in REFERENCE_FILES:
         raise ReferenceDataError(f"unknown reference file {name!r}; known: {sorted(REFERENCE_FILES)}")
     path = resources.files("liquidity_ews.reference").joinpath(REFERENCE_FILES[name])
@@ -63,6 +86,11 @@ def _read_text(name: str) -> str:
 
 @lru_cache(maxsize=None)
 def _load_cached(name: str) -> pd.DataFrame:
+    """Parse one reference file into a DataFrame (a table of rows and columns, from the pandas library), all text, and check its row count.
+
+    Why: a control. If a file was cut short or extended by mistake the run stops,
+    for example lcr_mapping.csv must have exactly 212 rows.
+    """
     df = pd.read_csv(io.StringIO(_read_text(name)), dtype=str, keep_default_na=False)
     expected = EXPECTED_ROWS.get(name)
     if expected is not None and len(df) != expected:

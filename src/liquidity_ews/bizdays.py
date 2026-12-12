@@ -1,5 +1,18 @@
 """Business-day calendar (Federal Reserve holidays).
 
+Plain-English summary:
+    Answers "is this date a business day?", "what is the next business day?" and
+    "what date is n business days later?". Used to lay out the daily snapshot
+    history and to roll maturities that fall on a weekend or holiday.
+
+Regulatory basis:
+    Spec 01 §1.3 (no FR 2052a submission on U.S. bank holidays or weekends) and
+    §2.2 (Maturity Bucket: settlement on the next good business day). The holiday
+    list is the Federal Reserve System schedule, written in code below (calendar
+    facts, not supervisory parameters).
+
+Details:
+
 FR 2052a is not submitted for U.S. bank holidays or weekends (spec 01 §1.3), and
 maturities falling on a non-business day settle on the next good business day
 (spec 01 §2.2 Maturity Bucket). The holiday set is the Federal Reserve System
@@ -17,19 +30,31 @@ from functools import lru_cache
 
 
 def _nth_weekday(year: int, month: int, weekday: int, n: int) -> dt.date:
+    """The n-th given weekday of a month (weekday 0 = Monday). Example: 3rd Monday of January 2026 is 2026-01-19.
+
+    Reading tip: ``%`` is the remainder after division (``(0 - 3) % 7`` is 4), used
+    here to count days forward to the wanted weekday.
+    """
     d = dt.date(year, month, 1)
     offset = (weekday - d.weekday()) % 7
     return d + dt.timedelta(days=offset + 7 * (n - 1))
 
 
 def _last_weekday(year: int, month: int, weekday: int) -> dt.date:
+    """The last given weekday of a month. Example: last Monday of May 2026 (Memorial Day) is 2026-05-25."""
     d = dt.date(year, month + 1, 1) - dt.timedelta(days=1) if month < 12 else dt.date(year, 12, 31)
     return d - dt.timedelta(days=(d.weekday() - weekday) % 7)
 
 
+# Reading tip: ``@lru_cache`` is a decorator that remembers each result, so the
+# holidays of a year are worked out once and then reused.
 @lru_cache(maxsize=None)
 def fed_holidays(year: int) -> frozenset[dt.date]:
-    """Federal Reserve holidays observed in ``year``."""
+    """Federal Reserve holidays observed in ``year``.
+
+    Example: 4 July 2026 is a Saturday, so it is not moved (no holiday that year
+    for Independence Day); 25 December 2022 was a Sunday, observed Monday 26th.
+    """
     fixed = [dt.date(year, 1, 1), dt.date(year, 7, 4), dt.date(year, 11, 11), dt.date(year, 12, 25)]
     if year >= 2022:
         fixed.append(dt.date(year, 6, 19))
@@ -55,6 +80,7 @@ def fed_holidays(year: int) -> frozenset[dt.date]:
 
 
 def is_business_day(d: dt.date) -> bool:
+    """True for Monday to Friday unless the date is a Federal Reserve holiday."""
     return d.weekday() < 5 and d not in fed_holidays(d.year)
 
 
@@ -66,6 +92,7 @@ def next_business_day(d: dt.date) -> dt.date:
 
 
 def add_business_days(d: dt.date, n: int) -> dt.date:
+    """Move ``n`` business days forward (or backward if ``n`` is negative). Example: Friday 2026-12-04 + 1 = Monday 2026-12-07."""
     step = 1 if n >= 0 else -1
     remaining = abs(n)
     while remaining:

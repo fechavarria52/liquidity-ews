@@ -1,5 +1,23 @@
 """Snapshot storage: ``<out>/snapshots/<YYYY-MM-DD>/<table>.csv`` plus ``<out>/manifest.json``.
 
+Plain-English summary:
+    Saves and loads the daily FR 2052a snapshots (one CSV file, a plain-text table,
+    per FR 2052a table per date) and keeps a manifest (an index file) with a hash
+    (a short fingerprint of a file's contents; any change to the file changes it)
+    of every file. :func:`verify` re-hashes the files to prove nothing was edited
+    after generation. It does not compute any ratio.
+
+How it fits:
+    :func:`generate` runs the synthetic generator (synth.py) and writes the data;
+    every engine then reads snapshots through :func:`read_snapshot`. The snapshot
+    hash is recorded in the audit log with every engine run.
+
+Run it:
+    ``PYTHONPATH=src python -m liquidity_ews generate`` (write) and
+    ``PYTHONPATH=src python -m liquidity_ews validate --all`` (check).
+
+Details:
+
 CSV is used because Parquet would need a new dependency (pyarrow); see
 ``docs/decisions.md`` D-27. Files are written deterministically (fixed column
 order, ``\\n`` line endings, ``repr``-exact floats rounded to cents by the
@@ -24,6 +42,7 @@ import pandas as pd
 from . import schema, synth, vocab
 from .config import FirmConfig
 
+# File and folder names, and the fixed order in which tables are written and hashed.
 MANIFEST = "manifest.json"
 SNAPSHOT_DIR = "snapshots"
 TABLE_ORDER: tuple[str, ...] = tuple(vocab.tables()) + (schema.COMMENTS_TABLE,)
@@ -34,10 +53,17 @@ class StorageError(RuntimeError):
 
 
 def _file_name(table: str) -> str:
+    """File name of one FR 2052a table, for example "O.D" gives "O.D.csv"."""
     return f"{table}.csv"
 
 
 def sha256_file(path: Path) -> str:
+    """SHA-256 hash of a file, read in 64 KB chunks so large files do not fill memory.
+
+    Reading tip: ``with open(path, "rb") as fh:`` opens the file for reading bytes
+    and closes it automatically at the end of the block (a context manager).
+    ``1 << 16`` is 65,536 (2 to the power 16).
+    """
     h = hashlib.sha256()
     with open(path, "rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 16), b""):
@@ -46,7 +72,11 @@ def sha256_file(path: Path) -> str:
 
 
 def snapshot_hash(file_hashes: Mapping[str, str]) -> str:
-    """Hash of a whole snapshot: SHA-256 over ``table:hash`` lines in table order."""
+    """Hash of a whole snapshot: SHA-256 over ``table:hash`` lines in table order.
+
+    Example: lines "I.A:ab12...\nO.D:cd34...\n" are hashed together, so a change
+    to any single table changes the snapshot hash.
+    """
     lines = "".join(f"{t}:{file_hashes[t]}\n" for t in TABLE_ORDER if t in file_hashes)
     return hashlib.sha256(lines.encode()).hexdigest()
 
@@ -91,6 +121,7 @@ def read_raw_snapshot(out_dir: Path, date: dt.date | str) -> dict[str, pd.DataFr
 
 
 def load_manifest(out_dir: Path) -> dict[str, Any]:
+    """Read manifest.json (dates, file hashes, generator version, seed, firm, stress window)."""
     path = Path(out_dir) / MANIFEST
     if not path.exists():
         raise StorageError(f"no manifest at {path}; run `python -m liquidity_ews generate` first")
@@ -98,6 +129,7 @@ def load_manifest(out_dir: Path) -> dict[str, Any]:
 
 
 def list_dates(out_dir: Path) -> list[str]:
+    """All snapshot dates in the manifest, as YYYY-MM-DD text, oldest first."""
     return [s["date"] for s in load_manifest(out_dir)["snapshots"]]
 
 
@@ -125,7 +157,15 @@ def generate(
     overwrite: bool = False,
     progress: Callable[[int, int, dt.date], None] | None = None,
 ) -> dict[str, Any]:
-    """Run the generator and write all snapshots plus the manifest; returns the manifest."""
+    """Run the generator and write all snapshots plus the manifest; returns the manifest.
+
+    Refuses to overwrite existing snapshots unless ``overwrite`` is True. The
+    manifest also lists FR 2052a products not generated and why (any gap without a
+    documented reason becomes a warning).
+
+    Reading tip: ``for k, (d, tables) in enumerate(bank.run()):`` loops over the
+    generator's output (one date at a time) while ``enumerate`` counts 0, 1, 2...
+    """
     out = Path(out_dir if out_dir is not None else cfg.output_dir)
     snap_root = out / SNAPSHOT_DIR
     if snap_root.exists() and any(snap_root.iterdir()):

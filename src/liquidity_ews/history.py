@@ -1,5 +1,19 @@
 """History runner: LCR / NSFR / wSTWF for one or many snapshot dates -> tidy time series.
 
+Plain-English summary:
+    Runs the three regulatory engines (LCR, NSFR, wSTWF) for every requested date
+    and stacks the results into time series tables. Optionally it also runs the
+    independent reconciliation for each date. It adds no calculation of its own
+    except the rolling average of wSTWF (weighted short-term wholesale funding)
+    taken from stwf.py.
+
+How it fits:
+    Used by the ``ratios --all`` CLI command, the EWS stability checks, the
+    validation and the workbook. :func:`firm_for_date` is used everywhere a firm
+    configuration must be dated.
+
+Details:
+
 One rule evaluation per date is shared by the three engines. Dates are
 independent, so the runner fans out over processes (``workers``); results are
 sorted by date, so output does not depend on the worker count.
@@ -28,8 +42,12 @@ from . import lcr, nsfr, rules, storage, stwf
 from .config import FirmConfig
 
 
+# Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
+# behaviour to what follows); it makes a dataclass (a simple named container for
+# related fields).
 @dataclass
 class DateResult:
+    """The three engine results for one date."""
     date: str
     lcr: lcr.LcrResult
     nsfr: nsfr.NsfrResult
@@ -45,6 +63,7 @@ def firm_for_date(firm: FirmConfig, date: str | dt.date) -> FirmConfig:
 
 
 def compute_date(data_dir: Path, firm: FirmConfig, date: str, lcr_options: lcr.LcrOptions = lcr.LcrOptions(), nsfr_options: nsfr.NsfrOptions = nsfr.NsfrOptions()) -> DateResult:
+    """Read one snapshot, evaluate the mapping rules once, and run LCR, NSFR and wSTWF on the shared result."""
     snap = storage.read_snapshot(Path(data_dir), date)
     f = firm_for_date(firm, date)
     ev = rules.evaluate(snap, rules.RuleContext.from_config(f), supplementary=True)
@@ -52,6 +71,11 @@ def compute_date(data_dir: Path, firm: FirmConfig, date: str, lcr_options: lcr.L
 
 
 def _summarise(data_dir: str, firm: FirmConfig, date: str, reconcile: bool = False) -> tuple:
+    """Worker for one date: the headline row, the LCR by-paragraph table and all findings (plus reconciliation if asked).
+
+    Reading tip: ``{... for k, v in ... if ...}`` is a dict comprehension, a compact
+    loop that builds a dict; here it prefixes each LCR measure with "lcr_".
+    """
     r = compute_date(Path(data_dir), firm, date)
     row: dict[str, object] = {"date": date}
     row.update({f"lcr_{k}" if not k.startswith("lcr") else k: v for k, v in r.lcr.summary().items() if k != "as_of"})
@@ -77,7 +101,12 @@ def run_history(data_dir: Path, firm: FirmConfig, dates: Sequence[str] | None = 
     """Compute all ``dates`` (default: every snapshot). Returns the output frames (not yet written).
 
     With ``reconcile=True`` every date is also reconciled (:mod:`liquidity_ews.controls.reconciliation`) in the
-    same worker: extra frames ``reconciliation_summary`` (one row per date) and ``reconciliation_failures``."""
+    same worker: extra frames ``reconciliation_summary`` (one row per date) and ``reconciliation_failures``.
+
+    Results are sorted by date, so the output is the same whatever the number of
+    parallel workers.
+    """
+    # Step 1: decide the dates and run them, in parallel processes when allowed.
     dates = list(dates) if dates is not None else storage.list_dates(Path(data_dir))
     if not dates:
         raise ValueError(f"no snapshots under {data_dir}")
@@ -88,10 +117,13 @@ def run_history(data_dir: Path, firm: FirmConfig, dates: Sequence[str] | None = 
         with ProcessPoolExecutor(max_workers=workers) as ex:
             out = list(ex.map(_summarise, [str(data_dir)] * len(dates), [firm] * len(dates), dates, [reconcile] * len(dates),
                               chunksize=max(1, len(dates) // (workers * 4))))
+    # Step 2: build the wide time series and add the rolling average wSTWF
+    # (stwf.rolling_average), which drives the firm category tests.
     ts = pd.DataFrame([o[0] for o in out]).sort_values("date").reset_index(drop=True)
     avg = stwf.rolling_average(ts.set_index("date")["wstwf"])
     ts["avg_wstwf_estimate"] = avg["avg_wstwf_estimate"].to_numpy()
     ts["avg_wstwf_quarters"] = avg["quarters_used"].to_numpy()
+    # Step 3: the long form (date, framework, measure, value) and the other tables.
     num = [c for c in ts.columns if c != "date" and pd.api.types.is_numeric_dtype(ts[c])]
     long = ts.melt(id_vars="date", value_vars=num, var_name="measure", value_name="value")
     long["framework"] = long["measure"].map(lambda m: "LCR" if m.startswith("lcr") else "NSFR" if m.startswith("nsfr") else "STWF" if "stwf" in m else "")
@@ -107,6 +139,7 @@ def run_history(data_dir: Path, firm: FirmConfig, dates: Sequence[str] | None = 
 
 
 def write_history(frames: dict[str, pd.DataFrame], out_dir: Path) -> list[Path]:
+    """Write each output table as ``<name>.csv`` in ``out_dir``; return the file paths."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = []
@@ -118,7 +151,11 @@ def write_history(frames: dict[str, pd.DataFrame], out_dir: Path) -> list[Path]:
 
 
 def series_summary(ts: pd.DataFrame, stress_start: str | None = None) -> pd.DataFrame:
-    """min / mean / max of LCR and NSFR, split BAU vs stress window (dates >= ``stress_start``)."""
+    """min / mean / max of LCR and NSFR, split BAU vs stress window (dates >= ``stress_start``).
+
+    BAU means business as usual (the period before the synthetic stress). wSTWF is
+    summarised too.
+    """
     rows = []
     d = ts.copy()
     d["regime"] = "BAU" if stress_start is None else d["date"].map(lambda x: "stress" if x >= stress_start else "BAU")

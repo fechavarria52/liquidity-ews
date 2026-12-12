@@ -1,5 +1,18 @@
 """Liquidity early-warning engine on SYNTHETIC FR 2052a data (step 2: data foundation).
 
+Plain-English summary:
+    This is the top of the ``liquidity_ews`` package (a folder of related Python
+    modules that is imported as one unit). It computes the LCR, NSFR and wSTWF
+    from FR 2052a-shaped data, forecasts them, runs the internal liquidity stress
+    test, raises early-warning flags, and reconciles everything independently. All
+    data is synthetic (made up for a fictional bank). The list below covers the
+    step-2 data foundation; later packages (forecast, ilst, controls, validation,
+    ews, explain, review, workbook) each have their own description.
+    docs/reading_the_code.md gives a guided tour.
+
+Run it:
+    ``PYTHONPATH=src python -m liquidity_ews --help`` lists every command.
+
 Modules:
 
 * :mod:`liquidity_ews.reference_data` - the ten reference CSVs (package data).
@@ -12,4 +25,5 @@ Modules:
 * :mod:`liquidity_ews.diagnostics` - rough (uncapped) ratios for calibration only.
 """
 
+# The package version, shown in outputs and the audit log.
 __version__ = "0.2.0"
