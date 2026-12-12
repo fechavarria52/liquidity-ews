@@ -1,14 +1,40 @@
 """Model Validation Summary Report (2LoD independent challenge).
 
-``run_validation`` executes the validation suite against one as-of date and returns a
-structured dict (the step-4 workbook reads it); ``write_report`` writes Markdown + CSV
-tables under ``data/reports/validation/<date>/``.
+Plain-English summary:
+    ``run_validation`` executes the whole validation suite against one as-of date:
+    sensitivities, benchmark / challenger checks, outcomes analysis (backtest) and
+    stability checks. It grades every failure into a finding (HIGH / MEDIUM / LOW /
+    INFO), lists the component inventory (what is a model, what is a deterministic
+    calculation, what is a tool) and pulls the limitations from docs/decisions.md.
+    It returns one structured dict (a set of named entries; the step-4 workbook
+    reads it). ``write_report`` writes it as Markdown, CSV and JSON files under
+    ``data/reports/validation/<date>/``.
 
-Independence: the validation does not read first-line result files. It re-runs the
-engines through their public API with its own perturbations, re-aggregates from the raw
-snapshot CSVs (:mod:`liquidity_ews.controls.reconciliation`, a separate Decimal code path)
-and recomputes the backtest. It shares the code base with the first line, which is a
-stated limitation (V-LIM-01): a validator in a real firm would also review the code itself.
+    Independence: the validation does not read first-line result files. It re-runs
+    the engines through their public API with its own perturbations, re-aggregates
+    from the raw snapshot CSVs (:mod:`liquidity_ews.controls.reconciliation`, a
+    separate Decimal code path) and recomputes the backtest. It shares the code base
+    with the first line, which is a stated limitation (V-LIM-01): a validator in a
+    real firm would also review the code itself.
+
+    It does not sign anything off: the sign-off block is left blank for a human
+    validator.
+
+Regulatory basis:
+    Grading and component classification follow Decision D-97 (the project's reading
+    of the SR 26-2 model definition, spec 04 A.4.1). Illustrative ILST parameters are
+    finding F-ILST-CAL per Decision D-80. Cites attached to findings: 12 CFR
+    252.35(b) (Reg YY liquidity buffer), §249.10 (LCR minimum), §249.100 (NSFR
+    minimum).
+
+How it fits:
+    Uses :mod:`.sensitivity`, :mod:`.checks` and :mod:`.limitations`; the registers in
+    :mod:`liquidity_ews.controls.registers` supply the MRI (Material Risk Issue) and
+    interim control text. The CLI command ``validate-model`` and the workbook builder
+    call it.
+
+Run it:
+    ``PYTHONPATH=src python -m liquidity_ews validate-model --date 2026-12-10``
 """
 
 from __future__ import annotations
@@ -28,6 +54,10 @@ from ..ilst.inputs import build_inputs
 from ..controls import registers as REG
 from . import checks as C, limitations as LIM, sensitivity as S
 
+# The stated tolerance of each check family, printed in the report. These are
+# validation tolerances set in this code (not supervisory parameters). The backtest
+# bounds [0.80, 0.98] repeat config/forecast.yaml backtest.coverage_escalate_below /
+# coverage_escalate_above as text; the checks themselves read the YAML values.
 TOLERANCES = {
     "reconciliation": "every check <= $0.01 (USD, absolute)",
     "projection_day0": "relative difference <= 1e-9",
@@ -38,6 +68,10 @@ TOLERANCES = {
     "stability": "LCR / NSFR pre-stress step change <= 10pp; ILST surplus relative step change <= 50%; deterministic; 1% shock < 1pp",
 }
 
+# Component inventory: each piece of the tool, and whether it is a "model" (uses
+# estimated or assumed behaviour), a "deterministic calculation" (a fixed formula on
+# reported data) or a "tool". The classification is the project's reading of the
+# SR 26-2 model definition (Decision D-97).
 INVENTORY = [
     # component, module, classification, rationale
     ("ILST behavioural shock modules (deposit decay, wholesale rollover, inflow rollover, facility drawdown, collateral triggers)", "liquidity_ews.ilst.modules",
@@ -63,19 +97,48 @@ INVENTORY = [
     ("CLI and history runner", "liquidity_ews.cli / history", "tool", "orchestration"),
 ]
 
+# Sort order for the findings table: most severe first.
 SEVERITY_ORDER = {"HIGH": 0, "MEDIUM": 1, "LOW": 2, "INFO": 3}
 
 
 def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims: pd.DataFrame) -> pd.DataFrame:
+    """Turn failed checks and sensitivity results into graded findings.
+
+    Why: the grading rules are fixed in Decision D-97, for example a failed benchmark
+    is HIGH, a failed stability check MEDIUM, a backtest miss inside the stress window
+    LOW, and a single sensitivity turning the Reg YY buffer surplus into a shortfall
+    HIGH (12 CFR 252.35(b)).
+
+    Inputs: the checks table, the sensitivities table, the base metrics and the
+    limitations table, each a DataFrame (a table of rows and columns, from the
+    pandas library) except ``base`` (a dict). Output: one row per finding, sorted
+    most severe first.
+    Example: the buffer surplus is 1,000 and the worst adverse sensitivity lowers it
+    by 600, so ``share`` = 0.6, above 0.5, giving finding F-SENS-BUFFER (MEDIUM).
+    """
     f: list[dict[str, Any]] = []
 
+    # Reading tip: a function defined inside another one (a nested function) can use
+    # the outer function's variables; ``add`` appends one finding to the list ``f``.
     def add(sev: str, fid: str, title: str, detail: str, ref: str = "") -> None:
+        """Append one finding (status OPEN, owner and due date blank) to the list."""
         f.append({"finding_id": fid, "severity": sev, "title": title, "detail": detail, "reference": ref, "status": "OPEN", "owner": "", "due_date": ""})
 
+    # Step 1: failed benchmark / challenger checks are HIGH, failed stability MEDIUM,
+    # other failures (sensitivity direction rows) LOW here; wrong-direction
+    # sensitivities are raised HIGH separately in Step 3.
+    # Reading tip: ``chk[chk["result"] == "FAIL"]`` is a boolean mask, it keeps only
+    # the rows where the condition is True.
     failed = chk[chk["result"] == "FAIL"]
     for r in failed[failed["category"] != "outcomes"].itertuples(index=False):
         sev = "HIGH" if r.category in ("benchmark", "challenger") else ("MEDIUM" if r.category == "stability" else "LOW")
         add(sev, f"F-{r.check_id}", f"Check failed: {r.description}", f"{r.metric} = {r.value}; tolerance {r.tolerance}. {r.evidence}", r.check_id)
+    # Step 2: failed backtest rows, grouped by sample (all / pre-stress / stress
+    # window). The sample name is pulled out of the check id with a regex (a text
+    # pattern; ``^OA-(.+)-\d+$`` captures the part between "OA-" and the horizon).
+    # The explanation depends on whether misses are below or above the nominal 5%.
+    # Reading tip: ``groupby`` splits a table into groups that share a value; the
+    # loop then receives each group name and its rows.
     oa = failed[failed["category"] == "outcomes"]
     for sample, g in oa.groupby(oa["check_id"].str.extract(r"^OA-(.+)-\d+$")[0], sort=False):
         sev = "LOW" if sample == "stress window" else "MEDIUM"  # the baseline is a BAU model; a miss in the stress window is expected, but must trigger the EWS
@@ -92,10 +155,14 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
         add(sev, f"F-OA-{sample.replace(' ', '-')}", f"Deposit baseline backtest ({sample}): band coverage / Kupiec lower-tail test outside tolerance",
             "; ".join(f"{cid.rsplit('-', 1)[1]}d: {v}" for cid, v in zip(g["check_id"], g["value"])) + " (coverage / lower-tail exceedance rate / Kupiec p). " + why,
             ", ".join(g["check_id"]))
+    # Step 3: any sensitivity that moved a metric the wrong way is HIGH.
+    # Reading tip: ``~`` in front of a boolean mask means "not".
     bad = sens[~sens["direction_ok"]]
     for r in bad.itertuples(index=False):
         add("HIGH", f"F-SENS-{r.sensitivity}", f"Sensitivity moves in the wrong direction: {r.sensitivity}", f"metrics: {r.direction_violations}", r.sensitivity)
-    # materiality of sensitivities
+    # Step 4: materiality of sensitivities. A shortfall under one adverse shock is
+    # HIGH; losing more than 50% of the surplus is MEDIUM (50% is the D-97 grading
+    # threshold). The cite 252.35(b) is the Reg YY liquidity buffer.
     surplus = base.get("buffer_surplus_binding")
     if surplus is not None and "d_buffer_surplus_binding" in sens:
         flips = sens[(sens["expected"] == S.ADVERSE) & (sens["buffer_surplus_binding"] < 0)]
@@ -108,6 +175,9 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
             if share > 0.5:
                 add("MEDIUM", "F-SENS-BUFFER", "Reg YY buffer surplus is highly sensitive to one assumption family",
                     f"{worst['sensitivity']} removes {share:.0%} of the binding surplus ({surplus:,.0f} USD mn)", "252.35(b)")
+    # Step 5: any non-favourable sensitivity taking the LCR (§249.10) or NSFR
+    # (§249.100) below the 100% minimum is MEDIUM. The 1.0 is that regulatory
+    # minimum, as also checked in controls/governance.py.
     lc = base.get("lcr")
     if lc is not None:
         lcr_breach = sens[(sens["expected"] != S.FAVOURABLE) & (sens["lcr"] < 1.0)]
@@ -116,6 +186,9 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
     nsf = sens[(sens["expected"] != S.FAVOURABLE) & (sens["nsfr"] < 1.0)]
     if len(nsf):
         add("MEDIUM", "F-SENS-NSFR-100", "NSFR falls below 100% under single sensitivities", ", ".join(f"{a} {b:.1%}" for a, b in zip(nsf["sensitivity"], nsf["nsfr"])), "§249.100")
+    # Step 6: standing findings that always apply: uncalibrated ILST parameters
+    # (Decision D-80), the shared code base (V-LIM-01, raised as an MRI), synthetic
+    # data (Decisions D-20 to D-29) and a pointer to the limitations table.
     add("HIGH", "F-ILST-CAL", "ILST shock parameters, haircuts, daily caps and action capacities are illustrative and uncalibrated",
         "No empirical calibration or outcomes analysis exists for the behavioural modules; results are not fit for a buffer decision until the firm calibrates and approves them.", "D-80")
     add("MEDIUM", "F-INDEP", "Validation shares the code base and data pipeline with the first line",
@@ -124,6 +197,7 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
     add("LOW", "F-SYNTH", "All evidence is on synthetic data", "Outcomes and stability results describe the generator, not a real balance sheet.", "D-20..D-29")
     if not lims.empty:
         add("INFO", "F-LIMITS", f"{len(lims)} documented limitations / open assumptions in decisions.md", "See the limitations table.", "decisions.md")
+    # Step 7: sort by severity, then id, using a temporary helper column "_o".
     out = pd.DataFrame(f)
     out["_o"] = out["severity"].map(SEVERITY_ORDER)
     return out.sort_values(["_o", "finding_id"]).drop(columns="_o").reset_index(drop=True)
@@ -141,6 +215,19 @@ def _band_comparison(data_dir: Path) -> pd.DataFrame:
 
 def run_validation(data_dir: str | Path, firm: FirmConfig, date: str | None = None, ilst_settings: str | Path | None = None,
                    stability_step: int = 5, workers: int | None = None, validator: str = "") -> dict[str, Any]:
+    """Run the full validation suite for one date and return the report as a dict.
+
+    Inputs: the data folder, the firm configuration, the as-of date (default: the
+    latest snapshot), an optional ILST settings file, the stability sampling step,
+    the number of parallel workers and an optional validator name for the sign-off
+    block. Output: a dict holding the scope, tolerances, base metrics, inventory,
+    checks, sensitivities, outcomes, stability series, findings, limitations, MRIs,
+    interim controls and a blank sign-off block.
+
+    Reading tip: in the signature, ``str | Path | None`` is a type hint (a label for
+    the expected kind of value) meaning "a string, a Path, or nothing".
+    """
+    # Step 1: load the snapshot for the date and build the ILST inputs once.
     data_dir = Path(data_dir)
     dates = storage.list_dates(data_dir)
     date = date or dates[-1]
@@ -149,11 +236,18 @@ def run_validation(data_dir: str | Path, firm: FirmConfig, date: str | None = No
     cfg = schema.load_config(ilst_settings)
     st = cfg.settings.data
     inputs = build_inputs(snap, f, st["asset_classes"], st["buffer"]["include_pledged_undrawn_hqla"], date)
+    # Step 2: run the four test families (sensitivities, benchmarks, outcomes,
+    # stability) and the before / after band comparison.
     base, sens = S.run_sensitivities(snap, f, cfg, date)
     bm = C.benchmark_checks(data_dir, firm, date, cfg, inputs)
     oa, oa_tab = C.outcomes_analysis(data_dir)
     band_cmp = _band_comparison(data_dir)
     stab, series = C.stability_checks(data_dir, firm, date, cfg, inputs, step=stability_step, workers=workers)
+    # Step 3: turn each directional sensitivity into a check row (switch-type
+    # sensitivities have no expected sign and are left out), then combine all
+    # checks and grade them into findings.
+    # Reading tip: ``[... for r in ... if ...]`` is a list comprehension, a compact
+    # loop that builds a list, keeping only items that pass the ``if``.
     srows = [C._row(f"SE-{r.sensitivity}", "sensitivity", f"{r.sensitivity}: {r.description}", "direction", r.direction_violations or "as expected",
                     TOLERANCES["sensitivity_direction"], bool(r.direction_ok)) for r in sens.itertuples(index=False) if r.expected != S.NEUTRAL]
     chk = pd.DataFrame(bm + srows + oa + stab)
@@ -164,6 +258,7 @@ def run_validation(data_dir: str | Path, firm: FirmConfig, date: str | None = No
                  *[c for c in sens.columns if c.startswith(("survival_pre_", "d_survival_pre_"))], "buffer_surplus_binding", "d_buffer_surplus_binding",
                  "binding_scenario", "direction_ok", "description"]
     sens_out = sens[[c for c in sens_cols if c in sens.columns]]
+    # Step 4: count results and assemble the report dict.
     n_pass = int((chk["result"] == "PASS").sum())
     n_fail = int((chk["result"] == "FAIL").sum())
     return {
@@ -196,11 +291,17 @@ def run_validation(data_dir: str | Path, firm: FirmConfig, date: str | None = No
 
 
 def _md_table(df: pd.DataFrame, cols: list[str] | None = None, floatfmt: str = "{:,.4f}") -> str:
+    """Render a DataFrame as a Markdown table (pipes and dashes), optionally only some columns.
+
+    Example: a table with columns a, b and one row (1.5, "x") becomes
+    ``| a | b |``, ``| --- | --- |``, ``| 1.5000 | x |``.
+    """
     d = df[cols] if cols else df
     if d.empty:
         return "_none_\n"
 
     def fmt(v: Any) -> str:
+        """Format one cell: floats with ``floatfmt``, blanks for missing values, no pipes or line breaks."""
         if isinstance(v, float):
             return floatfmt.format(v) if pd.notna(v) else ""
         return str(v).replace("|", "/").replace("\n", " ") if v is not None else ""
@@ -210,6 +311,11 @@ def _md_table(df: pd.DataFrame, cols: list[str] | None = None, floatfmt: str = "
 
 
 def to_markdown(rep: dict[str, Any]) -> str:
+    """Write the report dict as one Markdown document (sections 1 to 8, sign-off last).
+
+    Reading tip: ``f"{v:.2%}"`` is an f-string (text with values filled in between
+    curly brackets); ``:.2%`` shows 0.1234 as "12.34%".
+    """
     s = rep["summary"]
     b = rep["base_metrics"]
     sens = rep["sensitivities"].copy()
@@ -256,6 +362,12 @@ def to_markdown(rep: dict[str, Any]) -> str:
 
 
 def write_report(rep: dict[str, Any], out_dir: str | Path) -> list[Path]:
+    """Write the report as CSV tables, a Markdown report and a JSON copy; return the file paths.
+
+    Output files: ``validation_<table>.csv`` per table, ``model_validation_report.md``
+    and ``model_validation_report.json`` (JSON, a plain-text format for structured
+    data) in ``out_dir``.
+    """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     paths = []
