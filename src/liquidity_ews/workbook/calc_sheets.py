@@ -319,7 +319,9 @@ def _link(ws, r: int, c: int, rid: str, rows: dict[str, int]) -> None:
     rr = rows.get(rid)
     if rr is not None:
         cell = ws.cell(row=r, column=c)
-        cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"FR2052a!B{rr}", display=str(rid))
+        # the link sits on the row-number column, not on the record id: LibreOffice turns linked cells into rich-text
+        # cells, which makes COUNTIF over the record-id column very slow
+        cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"FR2052a!B{rr}", tooltip=f"go to {rid} on FR2052a")
 
 
 # ============================================================================ data tabs
@@ -347,7 +349,7 @@ def sheet_lcr_data(ctx: Ctx, rows: dict[str, int]) -> None:
     w = Writer(ws)
     df = inp.lcr_rows.sort_values(["component", "line_id", "table", "record_id"]).reset_index(drop=True)
     w.title(f"LCR_Data - LCR match rows of {inp.as_of}: one row per record x LCR rule line",
-            "Purple = engine-assigned (matched rule line, rate key, component, paragraph, cite, amount field and the amount the rule weights, MMA day). "
+            "Column A links to the FR 2052a record. Purple = engine-assigned (matched rule line, rate key, component, paragraph, cite, amount field and the amount the rule weights, MMA day). "
             "Black = formulas: FX from Config, rate from Rules, weighted = USD amount x rate.",
             "Amount = the rule's amount field in native millions (e.g. MIN(Maturity Amount, Collateral Value)); intragroup rows (§249.32(m)) are excluded by the engine. "
             "MMA day = maturity day used in the §249.30(b) add-on (blank = outside the add-on).")
@@ -375,7 +377,7 @@ def sheet_lcr_data(ctx: Ctx, rows: dict[str, int]) -> None:
         w.put(r, 23, d["mma"], "engine")
         md = d["mma_day"]
         w.put(r, 24, None if md is None or (isinstance(md, float) and np.isnan(md)) else int(md), "engine", F_INT)
-        _link(ws, r, 3, d["record_id"], rows)
+        _link(ws, r, 1, d["record_id"], rows)
     n = len(df)
     r1 = 5 + n
     for k, col in (("line", "L"), ("comp", "N"), ("para", "O"), ("usd", "T"), ("rate", "U"), ("w", "V"), ("day", "X")):
@@ -417,7 +419,7 @@ def sheet_nsfr_data(ctx: Ctx, rows: dict[str, int]) -> None:
         w.put(r, 19, f"=Q{r}*R{r}", "formula", F_USD)
         w.put(r, 20, f"={_rate_formula(ctx, f'L{r}')}", "formula", F_RATE)
         w.put(r, 21, f"=S{r}*T{r}", "formula", F_USD)
-        _link(ws, r, 3, d["record_id"], rows)
+        _link(ws, r, 1, d["record_id"], rows)
     r1 = 5 + len(df)
     for k, col in (("line", "K"), ("comp", "M"), ("usd", "S"), ("f", "T"), ("w", "U")):
         ctx.ranges[f"nsfr_{k}"] = rng("NSFR_Data", col, 6, r1)
@@ -456,7 +458,7 @@ def sheet_deriv_data(ctx: Ctx, rows: dict[str, int]) -> None:
             w.put(r, 5, cc)
             w.put(r, 13, f"=INDEX({ctx.ranges['asset_f']},MATCH(E{r},{ctx.ranges['asset_cc']},0))", "formula", F_RATE)
             w.put(r, 14, f"=L{r}*M{r}", "formula", F_USD)
-        _link(ws, r, 3, d["record_id"], rows)
+        _link(ws, r, 1, d["record_id"], rows)
     r1 = 5 + max(len(df), 1)
     for k, col in (("key", "H"), ("usd", "L"), ("w", "N")):
         ctx.ranges[f"deriv_{k}"] = rng("Deriv_Data", col, 6, r1)
@@ -491,7 +493,7 @@ def sheet_stwf_data(ctx: Ctx, rows: dict[str, int]) -> None:
         w.put(r, 13, f'=J{r}&"|"&K{r}', "formula")
         w.put(r, 14, f"=INDEX({ctx.ranges['stwf_w']},MATCH(M{r},{ctx.ranges['stwf_key']},0))", "formula", F_RATE)
         w.put(r, 15, f"=L{r}*N{r}", "formula", F_USD)
-        _link(ws, r, 3, d["record_id"], rows)
+        _link(ws, r, 1, d["record_id"], rows)
     r1 = 5 + len(df)
     for k, col in (("item", "J"), ("col", "K"), ("usd", "L"), ("dw", "O")):
         ctx.ranges[f"stwf_{k}"] = rng("STWF_Data", col, 6, r1)
@@ -545,7 +547,7 @@ def sheet_lcr(ctx: Ctx) -> None:
     w.title(f"LCR - liquidity coverage ratio, 12 CFR part 249 subparts B-D, as of {inp.as_of} (formulas only)",
             f"{inp.firm.name} - USD millions - SYNTHETIC DATA - not for regulatory reporting",
             "Every value is a live formula over LCR_Data (record match rows) x Rules (rates) x Config (OAP, reserve requirement). "
-            "Click a cell and follow its references down to the FR 2052a record (LCR_Data column C links to FR2052a).")
+            "Click a cell and follow its references down to the FR 2052a record (LCR_Data column A links to the record on FR2052a).")
     w.header(5, 1, ["Ref", "Item", "CFR cite", "USD mn / ratio", "Basis"])
     R = ctx.ranges
     comp, wcol, usd, rate, para, day, line = R["lcr_comp"], R["lcr_w"], R["lcr_usd"], R["lcr_rate"], R["lcr_para"], R["lcr_day"], R["lcr_line"]

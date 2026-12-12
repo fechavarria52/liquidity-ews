@@ -1025,7 +1025,7 @@ def sheet_readme(ctx: Ctx) -> None:
     r += 1
     for t in ["1. Dashboard LCR -> named range LCR -> LCR tab (row 'Liquidity coverage ratio') -> HQLA and TNCO lines above it.",
               "2. Each LCR line is SUMIFS over LCR_Data (weighted = USD amount x rate). The rate comes from Rules by rate key; FX from Config.",
-              "3. LCR_Data column C (record id) links to the FR 2052a record on the FR2052a tab. Section 7 of the LCR tab totals every rule line.",
+              "3. LCR_Data column A (row number) links to the FR 2052a record (column C) on the FR2052a tab. Section 7 of the LCR tab totals every rule line.",
               "4. Reconciliation shows each Excel line beside the engine value at $0.01. Use Formulas > Trace Precedents in Excel to walk the chain.",
               "What-if: change a yellow input (Config category, a Rules rate) and watch LCR / NSFR move; the engine is not changed. See docs/workbook_guide.md."]:
         w.put(r, 1, t, wrap=True)
@@ -1078,12 +1078,12 @@ def sheet_dashboard(ctx: Ctx) -> None:
         w.put(rr, 1, label, "label_b")
         w.put(rr, 2, val, kind, fmt)
         w.put(rr, 3, ref, ("link" if str(ref).startswith("=") else "engine") if ref is not None else "label", fmt)
+        w.put(rr, 4, stat.format(r=rr) if stat else None, "formula")
+        w.put(rr, 5, src, "note")
         if label == "Escalation: notify":
             ws.merge_cells(start_row=rr, start_column=2, end_row=rr, end_column=4)
             ws.cell(row=rr, column=2).alignment = Alignment(wrap_text=True, vertical="top")
             ws.row_dimensions[rr].height = 26
-        w.put(rr, 4, stat.format(r=rr) if stat else None, "formula")
-        w.put(rr, 5, src, "note")
     r = r + 1 + len(head)
     scen = ["IDIOSYNCRATIC", "MARKET_WIDE", "COMBINED"]
     if "ILST_BINDING" in ctx.names:

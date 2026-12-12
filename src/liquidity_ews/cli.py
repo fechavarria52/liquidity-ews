@@ -705,6 +705,9 @@ def build_parser() -> argparse.ArgumentParser:
     from . import cli_step4
 
     cli_step4.add_parsers(sub, _common)
+    from .workbook import cli as workbook_cli
+
+    workbook_cli.add_parser(sub, _common)
     return p
 
 
