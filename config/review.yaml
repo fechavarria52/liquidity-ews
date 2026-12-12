@@ -1,0 +1,21 @@
+# Reviewer workflow configuration (spec 04 B.3.4 - B.3.6). ILLUSTRATIVE.
+# Identities below are SYNTHETIC PLACEHOLDERS. In this prototype identities are self-declared (no
+# authentication / entitlement system): see docs/issues_log.md ISS-07. Production must take user and role
+# from the firm's identity provider and entitlement reports (control C4).
+version: "REVIEW-2026.12-v1"
+run_publication_time_utc: "22:00"   # the daily EWS run is assumed published at this time on the as-of date (SLA clock start)
+users:
+  t.reviewer1:  {role: 1LoD, function: "Treasury - liquidity management (synthetic)"}
+  t.reviewer2:  {role: 1LoD, function: "Treasury - funding desk (synthetic)"}
+  lr.approver1: {role: 2LoD, function: "Liquidity Risk Management (synthetic)"}
+  lr.approver2: {role: 2LoD, function: "Liquidity Risk Management (synthetic)"}
+  cfp.authority: {role: CFP_AUTHORITY, function: "Decision-maker named in the CFP, e.g. ALCO chair (synthetic)"}
+# 2nd line approves overrides and all reds (B.3.7 C4); BREACH is treated as red or worse.
+approval_required:
+  decisions: [OVERRIDE_STATUS]
+  statuses: [RED, BREACH]
+comment_required_statuses: [RED, BREACH]     # B.3.4: a written comment is required for red flags
+escalation_route:                            # B.3.4 / B.3.6
+  1: "Liquidity Risk (2nd line)"
+  2: "ALCO chair / Treasurer"
+  3: "Liquidity stress event management team"

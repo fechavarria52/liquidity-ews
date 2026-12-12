@@ -1,0 +1,194 @@
+"""The allowed input payload of an explanation (input minimisation, spec 04 B.3.3).
+
+Allowed: indicator definition, current / prior values, status and rule fired, thresholds, aggregated
+attribution (table / product / counterparty *type* / currency / maturity bucket), a forecast / ILST summary,
+the previous explanation and reviewer comments. Forbidden: any record-level or counterparty-level data
+(record ids, counterparty ids, names, accounts, CUSIPs ...). :func:`validate` enforces both an allow-list of
+keys and a deny-list scan of every key and string value."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from typing import Any, Mapping
+
+import pandas as pd
+
+PAYLOAD_VERSION = "EXP-PAYLOAD-v1"
+
+TOP_KEYS = ("payload_version", "as_of_date", "indicator", "current", "thresholds", "attribution", "context", "history")
+INDICATOR_KEYS = ("indicator_id", "name", "category", "formula", "regulatory_hook", "calibration_status", "threshold_set_version", "attribution_base")
+CURRENT_KEYS = ("status", "prior_status", "status_changed", "rule_fired", "rules_fired", "primary_metric", "display", "value", "prior_value",
+                "change", "value_text", "prior_value_text", "change_text", "compare_date")
+ATTRIB_KEYS = ("lag", "compare_date", "dimension", "group", "rank", "contribution", "share_of_change", "contribution_text")
+CONTEXT_KEYS = ("lcr", "nsfr", "lcr_text", "nsfr_text", "lcr_projected_min", "hqla_surplus_usd_mn", "ilst_min_survival_days",
+                "ilst_survival_days_by_scenario", "ilst_buffer_surplus_usd_mn", "overall_state", "escalation_tier")
+HISTORY_KEYS = ("previous_explanation", "previous_explanation_date", "reviewer_comments")
+ATTRIB_DIMS = ("table", "product", "counterparty", "currency", "maturity_bucket")
+LAGS = (1, 5)
+TOP_N = 5
+
+#: substrings that must never appear in a payload key (record / counterparty level)
+FORBIDDEN_KEY_PARTS = ("record_id", "counterparty_id", "counterparty_name", "customer", "account", "cusip", "isin", "loan_id",
+                       "lei", "name_of", "single_name", "collateral_id", "trade_id", "internal_id")
+#: value patterns that look like record- or single-name identifiers of the synthetic data
+FORBIDDEN_VALUE_PATTERNS = (re.compile(r"\bCP-?\d{3,}\b"), re.compile(r"\bREC-?\d+\b"), re.compile(r"\b[A-Z]{2}[A-Z0-9]{9}\d\b"))
+
+
+class PayloadError(ValueError):
+    pass
+
+
+def _f(x: Any) -> float | None:
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return None if math.isnan(v) else v
+
+
+def fmt(value: float | None, display: str) -> str | None:
+    """Display text used by both drafters and by the C3 number check."""
+    if value is None:
+        return None
+    if display == "pct":
+        return f"{value * 100:.2f}%"
+    if display == "pp":
+        return f"{value * 100:.2f}pp"
+    if display == "usd_mn":
+        return f"-${-value:,.0f}mn" if value < 0 else f"${value:,.0f}mn"
+    if display == "days":
+        return f"{value:.0f} days"
+    return f"{value:.4g}"
+
+
+def _change_display(display: str) -> str:
+    return {"pct": "pp", "pp": "pp"}.get(display, display)
+
+
+def _base(ind: str) -> str | None:
+    from ..ews.metrics import BASES
+
+    b = BASES.get(ind)
+    return b.get("base") if b else None
+
+
+def build(status_row: Mapping[str, Any], attribution: pd.DataFrame | None, indicator_def: Mapping[str, Any], thresholds_applied: Mapping[str, str] | str,
+          threshold_set_version: str, calibration_status: str, context: Mapping[str, Any] | None = None,
+          previous_explanation: str | None = None, previous_explanation_date: str | None = None,
+          reviewer_comments: list[str] | None = None) -> dict[str, Any]:
+    """Assemble and validate the payload of one indicator-date."""
+    r = dict(status_row)
+    disp = str(r.get("display") or "")
+    v, pv = _f(r.get("value")), _f(r.get("prior_value"))
+    ch = None if v is None or pv is None else v - pv
+    if isinstance(thresholds_applied, str):
+        thresholds_applied = json.loads(thresholds_applied) if thresholds_applied else {}
+    att = []
+    if attribution is not None and not attribution.empty:
+        a = attribution[(attribution["indicator_id"] == r["indicator_id"]) & (attribution["date"] == r["date"]) & attribution["lag"].isin(LAGS)]
+        a = a[a["dimension"].isin(ATTRIB_DIMS + ("residual",)) | a["group"].astype(str).str.startswith("(")]
+        for x in a.itertuples(index=False):
+            if x.dimension not in ATTRIB_DIMS and str(x.group) != "(residual)":
+                continue
+            if x.dimension in ATTRIB_DIMS and str(x.group) != "(residual)" and int(x.rank) > TOP_N:
+                continue
+            c = _f(x.contribution)
+            att.append({"lag": int(x.lag), "compare_date": str(x.compare_date), "dimension": str(x.dimension), "group": str(x.group),
+                        "rank": int(x.rank), "contribution": c, "share_of_change": _f(x.share_of_change),
+                        "contribution_text": fmt(c, "pp" if x.kind == "ratio" else "usd_mn")})
+    p = {
+        "payload_version": PAYLOAD_VERSION,
+        "as_of_date": str(r["date"]),
+        "indicator": {"indicator_id": r["indicator_id"], "name": indicator_def.get("name", r.get("name")), "category": indicator_def.get("category", r.get("category")),
+                      "formula": indicator_def.get("formula"), "regulatory_hook": indicator_def.get("regulatory_hook"),
+                      "calibration_status": calibration_status, "threshold_set_version": threshold_set_version,
+                      "attribution_base": _base(r["indicator_id"])},
+        "current": {"status": r["status"], "prior_status": r.get("prior_status") if isinstance(r.get("prior_status"), str) else None,
+                    "status_changed": bool(r.get("status_changed")), "rule_fired": r.get("rule_fired"), "rules_fired": r.get("rules_fired") if isinstance(r.get("rules_fired"), str) else None,
+                    "primary_metric": r.get("primary_metric"), "display": disp, "value": v, "prior_value": pv, "change": ch,
+                    "value_text": fmt(v, disp), "prior_value_text": fmt(pv, disp), "change_text": fmt(ch, _change_display(disp)),
+                    "compare_date": None},
+        "thresholds": dict(thresholds_applied),
+        "attribution": att,
+        "context": {k: v2 for k, v2 in (context or {}).items() if k in CONTEXT_KEYS},
+        "history": {"previous_explanation": previous_explanation, "previous_explanation_date": previous_explanation_date,
+                    "reviewer_comments": list(reviewer_comments or [])},
+    }
+    validate(p)
+    return p
+
+
+def _walk(obj: Any, path: str = ""):
+    if isinstance(obj, Mapping):
+        for k, v in obj.items():
+            yield f"{path}.{k}" if path else str(k), k, v
+            yield from _walk(v, f"{path}.{k}" if path else str(k))
+    elif isinstance(obj, (list, tuple)):
+        for i, v in enumerate(obj):
+            yield from _walk(v, f"{path}[{i}]")
+
+
+def validate(p: Mapping[str, Any]) -> None:
+    """Allow-list of keys at every level plus a deny-list scan of keys and string values."""
+    allowed = {"": TOP_KEYS, "indicator": INDICATOR_KEYS, "current": CURRENT_KEYS, "context": CONTEXT_KEYS, "history": HISTORY_KEYS}
+    for sect, keys in allowed.items():
+        obj = p if sect == "" else p.get(sect, {})
+        bad = set(obj) - set(keys)
+        if bad:
+            raise PayloadError(f"payload section {sect or '<top>'!r}: keys not allowed {sorted(bad)}")
+    for a in p.get("attribution", []):
+        bad = set(a) - set(ATTRIB_KEYS)
+        if bad:
+            raise PayloadError(f"payload attribution: keys not allowed {sorted(bad)}")
+        if a["dimension"] not in ATTRIB_DIMS + ("residual",) and a["group"] != "(residual)":
+            raise PayloadError(f"payload attribution: dimension {a['dimension']!r} not allowed")
+    for path, k, v in _walk(p):
+        if path.startswith("context.ilst_survival_days_by_scenario.") or path.startswith("thresholds."):
+            pass
+        kl = str(k).lower()
+        if any(f in kl for f in FORBIDDEN_KEY_PARTS):
+            raise PayloadError(f"payload key {path!r} is record- or counterparty-level")
+        if isinstance(v, str) and any(rx.search(v) for rx in FORBIDDEN_VALUE_PATTERNS):
+            raise PayloadError(f"payload value at {path!r} looks like a record / single-name identifier")
+
+
+def canonical(p: Mapping[str, Any]) -> str:
+    return json.dumps(p, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+
+
+def payload_hash(p: Mapping[str, Any]) -> str:
+    return hashlib.sha256(canonical(p).encode("utf-8")).hexdigest()
+
+
+def numbers(p: Mapping[str, Any]) -> list[float]:
+    """Every number in the payload (numeric values and numbers inside strings), used by the C3 number check."""
+    out: list[float] = []
+    for _, _, v in _walk(p):
+        if isinstance(v, bool):
+            continue
+        if isinstance(v, (int, float)) and not (isinstance(v, float) and math.isnan(v)):
+            out.append(float(v))
+        elif isinstance(v, str):
+            out.extend(float(x.replace(",", "")) for x in NUM_RX.findall(strip_tokens(v)))
+    return out
+
+
+DATE_RX = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+ID_RX = re.compile(r"\bEWI-[A-Z]?\d{1,2}(?:\.[A-Z]\d)?\b")
+CODE_RX = re.compile(r"\b[IOS]\.[A-Z]{1,3}(?:\.\d{1,2})?\b")
+REF_RX = re.compile(r"\b\d{3}\.\d{1,3}(?:\([a-z0-9]+\))*")  # CFR section references, e.g. 249.30(b)
+NUM_RX = re.compile(r"(?<![A-Za-z])-?\d[\d,]*(?:\.\d+)?")
+
+
+def strip_tokens(s: str) -> str:
+    """Remove dates, indicator / rule ids, FR 2052a codes and CFR references before number extraction."""
+    for rx in (DATE_RX, ID_RX, CODE_RX, REF_RX):
+        s = rx.sub(" ", s)
+    return s
+
+
+def drivers(p: Mapping[str, Any]) -> set[str]:
+    return {a["group"] for a in p.get("attribution", []) if a["group"] != "(residual)"}
