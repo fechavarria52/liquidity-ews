@@ -1,4 +1,37 @@
-"""Automated reconciliation control (publication gate) - FR 2052a schedules vs LCR / NSFR / ladder results.
+"""Reconcile the LCR, NSFR and ladder results independently from the raw files before anything is published (the publication gate).
+
+Plain-English summary:
+    A control that re-does the arithmetic a second, independent way and
+    compares. It re-reads the raw CSV files without pandas, uses exact
+    Decimal numbers (exact decimal arithmetic, unlike ordinary binary floats
+    which can be off in the last digits), re-weights every record, re-adds
+    every line, category and total, re-applies the caps and recomputes the
+    ratios. If anything differs by more than one cent, the date fails and
+    publication is blocked unless an approved override exists.
+
+    What goes in: the raw snapshot files, the engine results for that date
+    and the ladder. What comes out: a ``ReconResult`` (one row per check with
+    engine value, independent value, variance and PASS / FAIL) and a
+    publication decision.
+
+    Worked example (tolerance): engine weighted outflows 12,345.678901 (USD
+    mn), independent 12,345.6789011 -> variance 0.0000001 USD mn = $0.10,
+    above $0.01: FAIL.
+
+Regulatory basis:
+    The rule cites are those of the engines (12 CFR 249.21, 249.30-33,
+    249.100-107); the control design is Decisions D-86 (units and
+    tolerance), D-92 (what is taken from the engine), D-93 (publication gate
+    and overrides). ``docs/control_matrix.md`` maps it to the standards.
+
+How it fits:
+    Called by the ``reconcile`` and ``ratios`` CLI commands and the daily
+    run; a FAIL makes ``ratios`` exit with code 3 (Decision D-93).
+
+Run it:
+    ``PYTHONPATH=src python -m liquidity_ews reconcile --date 2026-12-10``
+
+Details:
 
 Independent code path: the raw snapshot CSV files are read again with the
 standard-library ``csv`` module (not pandas, not :mod:`liquidity_ews.storage`),
@@ -56,13 +89,17 @@ import pandas as pd
 
 from ..synth import FX_RATES_USD
 
+# Decimal arithmetic with 50 significant digits (far more than any amount here needs).
 getcontext().prec = 50
+# One cent (Decision D-86); a control parameter written here.
 TOLERANCE_USD = Decimal("0.01")
 UNITS_PER_USD = Decimal(1_000_000)  # data are USD millions
 RATIO_TOLERANCE = Decimal("1e-9")
 ZERO = Decimal(0)
 
 # Independent copies of the constants the engines use (a change in an engine that is not mirrored here is flagged).
+# They are deliberately written out again here rather than imported from lcr.py / nsfr.py / rules.py,
+# so that a mistake in one place shows up as a reconciliation failure.
 L2_CAP = Decimal("0.6667")  # §249.21(d)
 L2B_CAP = Decimal("0.1765")  # §249.21(e)
 INFLOW_CAP = Decimal("0.75")  # §249.30(a)(2)
@@ -71,6 +108,8 @@ EXCESS_RATES = {"XS-H3": "0.05", "XS-H4": "0.25", "XS-A2": "0.10", "XS-A5": "0.4
                 "XS-H5": "1.00", "XS-C": "0.50", "XS-D1": "1.00", "XS-D2R": "0", "XS-D2": "0.50", "XS-H": "0"}
 #: NSFR rule-text overrides of interest payable / receivable (D-64).
 RT_FACTORS = {"NSFR-043": "0.50", "NSFR-071": "0.15"}
+# Level 1 and Level 2A collateral classes (Appendix III), written out independently of asset_categories.csv;
+# used only for the committed-facility amount expression (§249.32(e)).
 L1_SET = {"A-0-Q", "A-1-Q", "A-2-Q", "A-3-Q", "A-4-Q", "A-5-Q", "CB-1-Q", "CB-2-Q", "S-1-Q", "S-2-Q", "S-3-Q", "S-4-Q"}
 L2A_SET = {"CB-3-Q", "G-1-Q", "G-2-Q", "G-3-Q", "S-5-Q", "S-6-Q", "S-7-Q"}
 SNAPSHOT_TABLES = ("I.A", "I.U", "I.S", "I.O", "O.W", "O.S", "O.D", "O.O", "S.DC", "S.L", "S.B", "S.I", "S.FX")
@@ -91,6 +130,7 @@ def D(x: Any) -> Decimal:
 
 
 def fx(cur: str) -> Decimal:
+    """FX rate to USD as an exact Decimal (via its printed form, so 1.08 stays 1.08, not 1.0800000000000000710...)."""
     return Decimal(repr(FX_RATES_USD[cur or "USD"]))
 
 
@@ -106,6 +146,7 @@ def read_raw(data_dir: str | Path, date: str) -> dict[str, list[dict[str, str]]]
 
 
 def _factor_table() -> dict[str, str]:
+    """Rule id -> factor exactly as written in the mapping CSVs (read again here with the standard csv module)."""
     out: dict[str, str] = {}
     ref = resources.files("liquidity_ews") / "reference"
     for name, col in (("lcr_mapping.csv", "rate_or_haircut"), ("nsfr_mapping.csv", "factor"), ("supplementary_rules.csv", "factor")):
@@ -119,7 +160,10 @@ FACTORS = _factor_table()
 
 
 def independent_amount(raw: Mapping[str, str], amount_field: str, product: str = "") -> Decimal:
-    """Amount of a raw record per the rule's amount field (native currency, data units)."""
+    """Amount of a raw record per the rule's amount field (native currency, data units).
+
+    Example: "MIN(Maturity Amount, Collateral Value)" with "100" and "80" gives Decimal("80").
+    """
     ma, cv, mv = D(raw.get("maturity_amount")), D(raw.get("collateral_value")), D(raw.get("market_value"))
     af = amount_field.replace(" ", "")
     if af == "MaturityAmount":
@@ -144,6 +188,7 @@ def independent_amount(raw: Mapping[str, str], amount_field: str, product: str =
 
 
 def independent_factor(rule_id: str) -> Decimal:
+    """Factor of a rule or line: routed excess lines (EXCESS_RATES), rule-text overrides (RT_FACTORS), else the CSV."""
     if "+XS-" in rule_id:
         return Decimal(EXCESS_RATES[rule_id.split("+", 1)[1]])
     base = rule_id.split("+")[0]
@@ -158,6 +203,8 @@ def independent_factor(rule_id: str) -> Decimal:
 # ----------------------------------------------------------------------------- result
 @dataclass
 class ReconResult:
+    """One date's reconciliation: the table of checks and the counts; ``passed`` is True only with zero failures."""
+
     date: str
     checks: pd.DataFrame
     n_checks: int
@@ -181,6 +228,8 @@ class ReconResult:
 
 
 class _Checks:
+    """Collects the check rows for one date; ``money`` compares amounts at $0.01, ``exact`` counts, ``ratio`` at 1e-9."""
+
     def __init__(self, date: str, keep_passing: bool) -> None:
         self.date, self.keep = date, keep_passing
         self.rows: list[dict[str, Any]] = []
@@ -190,6 +239,7 @@ class _Checks:
         self.by_level: dict[str, list[int]] = {}
 
     def money(self, fw: str, level: str, key: str, engine: Any, indep: Decimal, what: str = "amount") -> None:
+        """Compare an amount: variance in US dollars = (engine - independent) x 1,000,000; FAIL above $0.01."""
         e = D(engine)
         var = (e - indep) * UNITS_PER_USD
         bad = abs(var) > TOLERANCE_USD
@@ -221,6 +271,7 @@ class _Checks:
 
 # ----------------------------------------------------------------------------- framework reconciliations
 def _index(raw: Mapping[str, list[dict[str, str]]]) -> dict[tuple[str, str], dict[str, str]]:
+    """Look-up of raw rows by (table, record id)."""
     return {(t, r["record_id"]): r for t, rows in raw.items() for r in rows}
 
 
@@ -252,15 +303,19 @@ def _records(ck: _Checks, fw: str, recs: pd.DataFrame, idx: Mapping, rule_col: s
 
 
 def _sum(s: pd.Series) -> Decimal:
+    """Exact Decimal sum (starting from Decimal 0, so no float creeps in)."""
     return sum(s, ZERO)
 
 
 def reconcile_lcr(ck: _Checks, res, idx: Mapping) -> dict[str, Decimal]:
+    """Re-perform the LCR from the raw records: record, rule, category and total checks, mirroring lcr.compute_lcr."""
     recs = res.records
+    # Step 1: record level: independent amount and weighted amount for every engine record line.
     ind = _records(ck, "LCR", recs, idx, "line_id", "rate")
     comp = recs[["line_id", "component", "paragraph"]].drop_duplicates("line_id").set_index("line_id")
     ind["component"] = ind["line"].map(comp["component"])
     ind["paragraph"] = ind["line"].map(comp["paragraph"])
+    # Step 2: rule level: sums and record counts per line; every engine line must be backed by records.
     g = ind.groupby("line")
     lines = res.lines.set_index("line_id")
     for line, grp in g:
@@ -273,17 +328,20 @@ def reconcile_lcr(ck: _Checks, res, idx: Mapping) -> dict[str, Decimal]:
         ck.exact("LCR", "rule", line, int(e["n_records"]), len(grp), "n_records")
     for line in set(lines.index) - set(g.groups):
         ck.exact("LCR", "rule", line, "present", "no independent records", "line backed by records")
+    # Step 3: category level: §249.32 / §249.33 paragraphs.
     cat = res.by_category().set_index(["component", "paragraph"])
     fl = ind[ind["component"].isin(["OUTFLOW", "INFLOW"])]
     for (c, p), grp in fl.groupby(["component", "paragraph"]):
         e = cat.loc[(c, p)] if (c, p) in cat.index else None
         ck.money("LCR", "category", f"{c}|{p}", e["weighted_usd"] if e is not None else 0.0, _sum(grp["w_usd"]), "weighted")
+    # Step 4: totals: HQLA with the reserve balance requirement, caps and unwind (§249.21), then TNCO and the ratio (§249.30).
     tot = {c: _sum(ind.loc[ind["component"] == c, "w_usd"]) for c in ("HQLA_L1", "HQLA_L2A", "HQLA_L2B", "HQLA_ADJ_L1", "HQLA_ADJ_L2A", "HQLA_ADJ_L2B", "OUTFLOW", "INFLOW")}
     rbr = D(res.hqla["reserve_balance_requirement"])
     l1, l2a, l2b = tot["HQLA_L1"] - rbr, tot["HQLA_L2A"], tot["HQLA_L2B"]
     a1, a2a, a2b = l1 + tot["HQLA_ADJ_L1"], l2a + tot["HQLA_ADJ_L2A"], l2b + tot["HQLA_ADJ_L2B"]
 
     def excess(x1: Decimal, x2a: Decimal, x2b: Decimal) -> Decimal:
+        """Level 2 cap excess plus Level 2B cap excess (§249.21(c)-(e)), written independently of lcr.hqla_amount."""
         c2 = max(ZERO, x2a + x2b - L2_CAP * x1)
         return c2 + max(ZERO, x2b - c2 - L2B_CAP * (x1 + x2a))
 
@@ -312,6 +370,12 @@ def reconcile_lcr(ck: _Checks, res, idx: Mapping) -> dict[str, Decimal]:
 
 
 def reconcile_nsfr(ck: _Checks, res, idx: Mapping) -> dict[str, Decimal]:
+    """Re-perform the NSFR: records, rules, ASF / RSF by factor, §249.107 derivatives terms, RSF adjustment and ratio.
+
+    Three derivative terms are taken from the engine (IM / DFC top-up share,
+    excess VM RSF, agent-cleared IM RSF) because they depend on classification;
+    their inputs are re-aggregated (Decision D-92).
+    """
     recs = res.records
     ind = _records(ck, "NSFR", recs, idx, "rule_id", "factor")
     meta = recs[["rule_id", "component"]].drop_duplicates("rule_id").set_index("rule_id")
@@ -366,6 +430,7 @@ def reconcile_nsfr(ck: _Checks, res, idx: Mapping) -> dict[str, Decimal]:
 
 
 def _primary(raw: Mapping[str, str]) -> Decimal:
+    """Main amount of a raw record (maturity amount, else market value), for the completeness check."""
     for c in ("maturity_amount", "market_value", "maturity_amount_currency1"):
         if c in raw:
             v = raw.get(c) or ""
@@ -376,7 +441,11 @@ def _primary(raw: Mapping[str, str]) -> Decimal:
 
 
 def reconcile_completeness(ck: _Checks, fw: str, raw: Mapping[str, list[dict[str, str]]], scored: set[tuple[str, str]], coverage: pd.DataFrame) -> None:
-    """raw records per table / product = scored + coverage (informational + unmapped with a reason), by count and amount."""
+    """raw records per table / product = scored + coverage (informational + unmapped with a reason), by count and amount.
+
+    Why: completeness control. Every raw record is either scored by a rule,
+    informational, or reported unmapped with a reason (Decision D-35, D-50).
+    """
     cov = coverage.groupby(["table", "product"]).agg(n=("n_records", "sum"), amount=("amount", "sum")) if not coverage.empty else pd.DataFrame(columns=["n", "amount"])
     keys: dict[tuple[str, str], list[dict[str, str]]] = {}
     for t, rows in raw.items():
@@ -395,6 +464,7 @@ def reconcile_completeness(ck: _Checks, fw: str, raw: Mapping[str, list[dict[str
 
 
 def reconcile_counts(ck: _Checks, raw: Mapping[str, list[dict[str, str]]], loaded: Mapping[str, int], manifest_counts: Mapping[str, int] | None) -> None:
+    """Row counts agree three ways: raw CSV = rows the engine loaded = the manifest."""
     for t in SNAPSHOT_TABLES:
         ck.exact("DATA", "count", t, int(loaded.get(t, -1)), len(raw[t]), "rows loaded by engine = raw CSV rows")
         if manifest_counts is not None:
@@ -402,6 +472,7 @@ def reconcile_counts(ck: _Checks, raw: Mapping[str, list[dict[str, str]]], loade
 
 
 def reconcile_ladder(ck: _Checks, raw: Mapping[str, list[dict[str, str]]], lad: Mapping[str, pd.DataFrame]) -> None:
+    """Per flow table: raw total = contractual ladder total + records excluded from the ladder."""
     det = lad["ladder_detail"]
     c = det[det["component"] == "contractual"]
     ex = lad["ladder_excluded"]
@@ -449,11 +520,16 @@ def reconcile_date(data_dir: str | Path, firm, date: str, date_result=None, deta
 
 # ----------------------------------------------------------------------------- publication gate
 def override_target(date: str) -> str:
+    """Name an override must use to release a failed date, e.g. "RECONCILIATION:2026-12-10"."""
     return f"RECONCILIATION:{date}"
 
 
 def publication_decision(recon: ReconResult, audit=None, today: dt.date | None = None) -> dict[str, Any]:
-    """PUBLISHED (reconciled), PUBLISHED_UNDER_OVERRIDE (failed, active override) or BLOCKED."""
+    """PUBLISHED (reconciled), PUBLISHED_UNDER_OVERRIDE (failed, active override) or BLOCKED.
+
+    Why: a control (Decision D-93). A number that does not reconcile is not
+    published unless a second person approved an unexpired override.
+    """
     if recon.passed:
         return {"date": recon.date, "status": "PUBLISHED", "reconciliation": "PASS", "override_log_id": None}
     ov = audit.active_override(override_target(recon.date), today) if audit is not None else None

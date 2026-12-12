@@ -1,4 +1,38 @@
-"""Immutable (append-only, hash-chained) audit log and data-lineage support - 2nd line of defence evidence.
+"""Keep an append-only, hash-chained audit log of runs, assumption changes, overrides, breaches and sign-offs (2nd line of defence evidence).
+
+Plain-English summary:
+    Every important event (an engine run, a change to an assumptions file, a
+    manual override, a threshold breach, a reviewer decision) is written as
+    one record to a log file that is only ever added to, never edited. Each
+    record carries a hash (a short fingerprint of its contents; any change
+    changes it) and the hash of the record before it, forming a chain.
+    :meth:`AuditLog.verify_chain` re-computes every hash, so an edit, a
+    deletion or a reordering shows up.
+
+    Worked example (the hash chain): record 1 has prev_hash = 64 zeros and
+    record_hash H1 = SHA-256(record 1). Record 2 stores prev_hash = H1 and its
+    own H2. If someone changes one number in record 1, its recomputed hash is
+    no longer H1, and record 2's link no longer matches: verify reports
+    "record_hash mismatch - record edited".
+
+    Vocabulary: JSON (a plain-text format for structured data); JSONL (one
+    JSON object per line); idempotent (safe to run twice with the same
+    result, as ``put_blob`` is); lock (only one process may write at a time).
+
+Regulatory basis:
+    Spec 04 B.3.4 / B.3.5 (reviewer sign-off and record schema); Decisions
+    D-90 (design and its limit), D-93 (overrides, maker-checker), D-94
+    (events logged automatically). ``docs/control_matrix.md`` maps these to
+    the standards.
+
+How it fits:
+    Written by the CLI commands (``ratios``, ``ilst``, ``reconcile``,
+    ``validate-model``), the review workflow and the explanation layer.
+
+Run it:
+    ``PYTHONPATH=src python -m liquidity_ews audit verify``
+
+Details:
 
 Storage: one JSON object per line in ``<data>/audit/audit_log.jsonl`` (default),
 plus a head anchor ``audit_head.json`` (sequence number and hash of the last
@@ -66,6 +100,7 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping
 
 SCHEMA_VERSION = 1
+# The "previous hash" of the very first record: 64 zeros.
 GENESIS = "0" * 64
 LOG_NAME = "audit_log.jsonl"
 HEAD_NAME = "audit_head.json"
@@ -96,18 +131,23 @@ FIELDS = (
 
 
 class AuditError(RuntimeError):
+    """The audit log refused a write (unknown event or field) or found tampering."""
+
     pass
 
 
 def canonical(obj: Any) -> bytes:
+    """One fixed text form of a record (sorted keys, no spaces, UTF-8), so the same content always hashes the same."""
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str).encode("utf-8")
 
 
 def record_hash(rec: Mapping[str, Any]) -> str:
+    """SHA-256 of the record's canonical form, leaving out the ``record_hash`` field itself."""
     return hashlib.sha256(canonical({k: v for k, v in rec.items() if k != "record_hash"})).hexdigest()
 
 
 def sha256_text(s: str | bytes) -> str:
+    """SHA-256 of text or bytes, as 64 hexadecimal characters."""
     return hashlib.sha256(s.encode() if isinstance(s, str) else s).hexdigest()
 
 
@@ -133,17 +173,21 @@ def code_version() -> str:
 
 
 def default_actor() -> str:
+    """Who is running: the operating-system user name (used when no actor is given)."""
     return os.environ.get("LIQUIDITY_EWS_ACTOR") or os.environ.get("USER") or "unknown"
 
 
 @dataclass
 class VerifyResult:
+    """Result of :meth:`AuditLog.verify_chain`: ok flag, record count, problems found, head hash."""
+
     ok: bool
     n_records: int
     problems: list[str]
     head_hash: str
 
     def __str__(self) -> str:
+        """One-line text form for printing."""
         return f"{'OK' if self.ok else 'FAILED'}: {self.n_records} records, head {self.head_hash[:16]}" + ("" if self.ok else "; " + "; ".join(self.problems[:10]))
 
 
@@ -158,11 +202,16 @@ class AuditLog:
 
     @classmethod
     def for_data(cls, data_dir: str | Path) -> "AuditLog":
+        """The audit log kept under ``<data_dir>/audit``."""
         return cls(Path(data_dir) / "audit")
 
     # ------------------------------------------------------------------ write
+    # Reading tip: ``@contextmanager`` turns this generator (a function that pauses at
+    # ``yield``) into a context manager: ``with self._locked():`` takes an exclusive file
+    # lock, runs the indented block at the ``yield``, and always releases the lock afterwards.
     @contextmanager
     def _locked(self) -> Iterator[None]:
+        """Hold an exclusive lock on the log directory for the duration of a ``with`` block."""
         self.dir.mkdir(parents=True, exist_ok=True)
         with open(self.dir / ".lock", "a") as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)
@@ -172,6 +221,7 @@ class AuditLog:
                 fcntl.flock(lk, fcntl.LOCK_UN)
 
     def _tail(self) -> tuple[int, str]:
+        """(sequence number, record hash) of the last record, or (0, GENESIS) for an empty log."""
         if not self.path.exists():
             return 0, GENESIS
         last = None
@@ -190,6 +240,7 @@ class AuditLog:
 
     def append_many(self, items: list[tuple[str, str, Mapping[str, Any]]]) -> list[dict[str, Any]]:
         """Append ``(event_type, summary, fields)`` records in order under one lock (same chain and checks as :meth:`append`)."""
+        # Step 1: reject unknown event types and field names before touching the file.
         for event_type, _, fields in items:
             if event_type not in EVENT_TYPES:
                 raise AuditError(f"unknown event type {event_type!r}")
@@ -199,11 +250,13 @@ class AuditLog:
         if not items:
             return []
         with self._locked():
+            # Step 2: the file's last record must agree with the head anchor (else the log was truncated or edited).
             seq, prev = self._tail()
             if self.head_path.exists():
                 head = json.loads(self.head_path.read_text())
                 if int(head["seq"]) != seq or head["record_hash"] != prev:
                     raise AuditError(f"audit log tail (seq {seq}) does not match the head anchor (seq {head['seq']}): log truncated or edited; run `audit verify`")
+            # Step 3: build each record (every schema field present), link it to the previous hash, hash it.
             out, lines = [], []
             for event_type, summary, fields in items:
                 rec: dict[str, Any] = {k: None for k in FIELDS}
@@ -218,6 +271,8 @@ class AuditLog:
                 seq, prev = rec["seq"], rec["record_hash"]
                 out.append(rec)
                 lines.append(canonical(rec) + b"\n")
+            # Step 4: append to the file ("ab" = append, bytes), force it to disk, then move the head anchor
+            # (written to a temporary file and renamed, so the anchor is never half-written).
             with open(self.path, "ab") as fh:
                 fh.write(b"".join(lines))
                 fh.flush()
@@ -228,6 +283,7 @@ class AuditLog:
             return out
 
     def put_blob(self, content: str | bytes) -> str:
+        """Store a document under its own hash (content-addressed) and return the hash; idempotent."""
         b = content.encode() if isinstance(content, str) else content
         h = sha256_text(b)
         self.blob_dir.mkdir(parents=True, exist_ok=True)
@@ -237,6 +293,7 @@ class AuditLog:
         return h
 
     def get_blob(self, h: str) -> bytes:
+        """Read a stored document back, checking its content still matches its hash."""
         p = self.blob_dir / h
         if not p.exists():
             raise AuditError(f"blob {h} not found")
@@ -247,12 +304,14 @@ class AuditLog:
 
     # ------------------------------------------------------------------ read / verify
     def records(self) -> list[dict[str, Any]]:
+        """All records, oldest first."""
         if not self.path.exists():
             return []
         with open(self.path, encoding="utf-8") as fh:
             return [json.loads(x) for x in fh if x.strip()]
 
     def verify_chain(self) -> VerifyResult:
+        """Recompute every hash and link; report edits, deletions, reordering and a mismatched head anchor (Decision D-90)."""
         probs: list[str] = []
         recs: list[dict[str, Any]] = []
         if self.path.exists():
@@ -285,6 +344,7 @@ class AuditLog:
         return VerifyResult(not probs, len(recs), probs, head)
 
     def last(self, event_type: str, **match: Any) -> dict[str, Any] | None:
+        """Most recent record of a type whose fields (or details) match the given values."""
         for r in reversed(self.records()):
             if r["event_type"] == event_type and all((r.get("details") or {}).get(k, r.get(k)) == v for k, v in match.items()):
                 return r
@@ -295,6 +355,7 @@ class AuditLog:
                           outputs_hash: str | None, run_id: str | None = None, assumptions_version: str | None = None,
                           firm_category_config: Mapping[str, Any] | None = None, details: Mapping[str, Any] | None = None,
                           actor: str | None = None) -> dict[str, Any]:
+        """ENGINE_RUN record: which engine ran on which snapshot with which config hashes, and the outputs hash."""
         return self.append("ENGINE_RUN", f"{engine} run for {as_of}", run_id=run_id or str(uuid.uuid4()), as_of_date=as_of, snapshot_hash=snapshot_hash,
                            code_version=code_version(), config_hashes=dict(config_hashes), outputs_hash=outputs_hash, assumptions_version=assumptions_version,
                            firm_category_config=dict(firm_category_config) if firm_category_config else None, actor=actor,
@@ -303,6 +364,7 @@ class AuditLog:
 
     def record_breach(self, indicator_id: str, value: float | None, threshold: float | str, rule: str, as_of: str | None, run_id: str | None = None,
                       severity: str = "BREACH", details: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """THRESHOLD_BREACH record: indicator, value, threshold and the rule that fired."""
         return self.append("THRESHOLD_BREACH", rule if rule.startswith(indicator_id.split(".")[0]) else f"{indicator_id}: {rule}", indicator_id=indicator_id, value=value, computed_status=severity, rule_fired=rule,
                            thresholds_applied={"threshold": threshold}, as_of_date=as_of, run_id=run_id, details=dict(details) if details else None)
 
@@ -354,6 +416,7 @@ class AuditLog:
                            actor=requested_by, approver_id=approver_id, approval_timestamp_utc=dt.datetime.now(dt.timezone.utc).isoformat(), as_of_date=as_of)
 
     def revoke_override(self, target: str, actor: str, comment: str) -> dict[str, Any]:
+        """OVERRIDE_REVOKED record: the override stops applying (the original record stays in the log)."""
         return self.append("OVERRIDE_REVOKED", f"override of {target} revoked", override_target=target, actor=actor, comment=comment)
 
     def active_override(self, target: str, on: dt.date | None = None) -> dict[str, Any] | None:
