@@ -119,4 +119,4 @@ Group 6:
 
 ## Remaining
 
-- Final: AST check on all files and the full test suite.
+Nothing. Final checks: AST comparison against main on all 99 changed Python files, 0 with code changes; full suite 265 passed (252 + 13 workbook tests).
