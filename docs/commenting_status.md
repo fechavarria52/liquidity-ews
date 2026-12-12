@@ -6,8 +6,9 @@ House style: see `CLAUDE.md`. Each touched file is checked with an AST compariso
 
 ## Done
 
-- src/liquidity_ews/lcr.py
+Groups 1 to 4 (all of src/liquidity_ews):
 
+- src/liquidity_ews/lcr.py
 - src/liquidity_ews/nsfr.py
 - src/liquidity_ews/stwf.py
 - src/liquidity_ews/common.py
@@ -81,11 +82,10 @@ House style: see `CLAUDE.md`. Each touched file is checked with an AST compariso
 - src/liquidity_ews/workbook/report_sheets.py
 - src/liquidity_ews/workbook/styles.py
 - src/liquidity_ews/workbook/whatif.py
+- src/liquidity_ews/reference/__init__.py
+
 ## Remaining
 
-1. Regulatory core: lcr.py, nsfr.py, stwf.py, rules.py, buckets.py, config.py, vocab.py, schema.py, common.py
-2. forecast/, ilst/
-3. controls/, validation/, ews/, explain/, review/
-4. synth.py, storage.py, history.py, report_tables.py, workbook/, cli.py, remaining modules
-5. tests/
-6. docs/reading_the_code.md, CLAUDE.md, README links
+- Group 5: tests/ (module docstring per file, one-line "Proves that ..." docstring per test).
+- Group 6: docs/reading_the_code.md, CLAUDE.md, README links.
+- Final: AST check on all files, full test suite, final commit.
