@@ -1,5 +1,28 @@
 """EWS run: metrics for every date (parallel) -> trends -> statuses -> overall state -> attribution -> outputs / audit.
 
+Plain-English summary:
+    Runs the whole early-warning system (EWS) for a set of dates, in this order:
+    compute the level metrics of every date (several dates at once, in parallel
+    processes), add manual market inputs, derive trends, apply the threshold rules,
+    roll up the overall state, explain the drivers of flagged or changed
+    indicators, then write the output tables and the audit records.
+
+    Input: the data folder with the daily snapshots, the firm configuration and
+    the threshold file. Output: an :class:`EwsResult` and CSV files. Statuses are
+    final before any explanation is drafted; nothing here uses AI.
+
+Regulatory basis:
+    Spec 04 B.1 to B.3.7; Decisions D-98 to D-105 in docs/decisions.md.
+
+How it fits:
+    Called by the ``ews`` and ``daily-run`` CLI commands (cli_step4.py). Its outputs
+    feed the explanation layer, the review queue, report_tables.py and the workbook.
+
+Run it:
+    ``PYTHONPATH=src python -m liquidity_ews ews --date 2026-12-10``
+
+Details:
+
 :func:`run_ews` returns an :class:`EwsResult`; :meth:`EwsResult.frames` are the tidy tables written to
 ``data/results/ews/`` (and read by :func:`liquidity_ews.report_tables.build_report_tables`):
 
@@ -33,10 +56,16 @@ from .. import storage
 from ..config import FirmConfig
 from . import attribution as ATT, manual as MAN, metrics as EM, status as ST, thresholds as TH, trend as TR
 
+# The ILST configuration, loaded once per process and then reused (a cache).
 _ILST_CFG = None
 
 
 def _ilst_cfg():
+    """Return the ILST configuration, loading it on first use.
+
+    Reading tip: ``global _ILST_CFG`` lets the function change the module-level
+    variable rather than create a local one.
+    """
     global _ILST_CFG
     if _ILST_CFG is None:
         from ..ilst import schema as IS
@@ -46,7 +75,14 @@ def _ilst_cfg():
 
 
 def compute_one(data_dir: str, firm: FirmConfig, date: str, settings: dict[str, Any]) -> tuple[str, dict[str, float], dict[str, pd.DataFrame], list[str]]:
-    """Worker: level metrics and aggregated attribution components of one date."""
+    """Worker: level metrics and aggregated attribution components of one date.
+
+    "Worker" means it runs in a separate process so many dates can be computed at
+    once. It also runs the component check (the pieces must add up to each metric)
+    and stops with an error if they do not.
+    Output: (date, metrics as ``{"EWI-01|lcr": 1.18, ...}``, aggregated components,
+    notes).
+    """
     proj = settings.get("projection", {}) or {}
     # projection: every date when projection.in_history is true, otherwise only the dates listed in the
     # run-time setting _projection_dates (daily run: the as-of date) - D-105
@@ -62,8 +98,17 @@ def compute_one(data_dir: str, firm: FirmConfig, date: str, settings: dict[str, 
     return date, flat, agg, inp.notes
 
 
+# Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
+# behaviour to what follows); it makes the class a dataclass (a simple named
+# container for related fields).
 @dataclass
 class EwsResult:
+    """Everything one EWS run produced.
+
+    Fields: a unique run id, the threshold set used, the wide metric history, the
+    status table, the overall state per date, the attribution table, notes per
+    date, the start of the synthetic stress window (if any) and run metadata.
+    """
     run_id: str
     thresholds: TH.ThresholdSet
     wide: pd.DataFrame
@@ -75,6 +120,11 @@ class EwsResult:
     meta: dict[str, Any] = field(default_factory=dict)
 
     def metrics_long(self) -> pd.DataFrame:
+        """The metrics as a long table: one row per date, indicator and metric.
+
+        Reading tip: ``melt`` turns columns into rows (wide to long), the reverse of
+        a pivot.
+        """
         w = self.wide.copy()
         w.index.name = "date"
         long = w.reset_index().melt(id_vars="date", var_name="key", value_name="value").dropna(subset=["value"])
@@ -82,6 +132,7 @@ class EwsResult:
         return long[["date", "indicator_id", "metric", "value"]].sort_values(["date", "indicator_id", "metric"]).reset_index(drop=True)
 
     def timeline(self) -> pd.DataFrame:
+        """First amber / red / breach dates per indicator, for the full history and for the stress window."""
         a = ST.timeline(self.status).assign(window="full history")
         parts = [a]
         if self.stress_start:
@@ -89,12 +140,23 @@ class EwsResult:
         return pd.concat(parts, ignore_index=True)
 
     def frames(self) -> dict[str, pd.DataFrame]:
+        """The output tables by name (ews_metrics, ews_status, ews_overall, ews_attribution, ews_timeline, ews_thresholds)."""
         return {"ews_metrics": self.metrics_long(), "ews_status": self.status, "ews_overall": self.overall,
                 "ews_attribution": self.attribution, "ews_timeline": self.timeline(), "ews_thresholds": self.thresholds.table()}
 
 
 def compute_metrics(data_dir: Path, firm: FirmConfig, dates: Sequence[str], settings: dict[str, Any], workers: int | None = None
                     ) -> tuple[pd.DataFrame, dict[tuple[str, str], pd.DataFrame], dict[str, list[str]]]:
+    """Compute the level metrics of many dates, in parallel when more than one worker is allowed.
+
+    Output: the wide metric table (one row per date), the aggregated components by
+    (date, indicator) and the notes by date.
+
+    Reading tip: ``with ProcessPoolExecutor(...) as ex:`` is a context manager (a
+    ``with`` block that sets something up and always cleans it up afterwards);
+    here it starts a pool of worker processes and shuts them down at the end.
+    ``compute_one(*a)`` unpacks the tuple ``a`` into separate arguments.
+    """
     workers = workers if workers is not None else min(len(dates), os.cpu_count() or 1)
     args = [(str(data_dir), firm, d, settings) for d in dates]
     if workers <= 1 or len(dates) == 1:
@@ -118,16 +180,22 @@ def run_ews(data_dir: str | Path, firm: FirmConfig, dates: Sequence[str] | None 
     history needed for trend metrics without recomputing it. Attribution is computed for flagged or
     changed rows on ``attribute_dates`` (default: all computed dates) where the t-1 / t-5 components
     were computed in this run."""
+    # Step 1: load the thresholds; run-time overrides win over file settings.
+    # Reading tip: ``{**a, **b}`` merges two dicts; keys in b replace those in a.
     data_dir = Path(data_dir)
     ts = thresholds if isinstance(thresholds, TH.ThresholdSet) else TH.load(thresholds)
     settings = {**ts.settings, **(settings_override or {})}
     all_dates = storage.list_dates(data_dir)
     dates = list(dates) if dates is not None else all_dates
+    # Step 2: level metrics for the requested dates, prefixed with any stored
+    # earlier history so that trends (for example 20-day changes) can be computed.
     W, comps, notes = compute_metrics(data_dir, firm, dates, settings, workers)
     if prior_metrics is not None and not prior_metrics.empty:
         pm = prior_metrics[~prior_metrics.index.isin(W.index)]
         level_cols = [c for c in pm.columns if c in W.columns]
         W = pd.concat([pm[level_cols], W]).sort_index()
+    # Step 3: add the manual market inputs, the deposit baseline flags and the trend
+    # metrics; then statuses and the overall state.
     mp = manual_path if manual_path is not None else MAN.default_path(data_dir)
     mw = MAN.wide(MAN.load(mp), list(W.index))
     if not mw.empty:
@@ -137,7 +205,8 @@ def run_ews(data_dir: str | Path, firm: FirmConfig, dates: Sequence[str] | None 
     st = ST.evaluate(Wd, ts)
     st = st[st["date"].isin(dates)].reset_index(drop=True)
     ov = ST.overall(st, bool(settings.get("three_amber_same_category_is_red", True)))
-    # attribution for flagged / changed rows
+    # Step 4: attribution for flagged / changed rows, against 1 and 5 business days
+    # earlier (Decision D-100), where both dates' components exist in this run.
     pos = {d: i for i, d in enumerate(Wd.index)}
     order = list(Wd.index)
     targets = st[(st["flagged"] | st["status_changed"]) & st["indicator_id"].isin(EM.BASES)]
@@ -155,6 +224,8 @@ def run_ews(data_dir: str | Path, firm: FirmConfig, dates: Sequence[str] | None 
                 continue
             att.append(ATT.attribute(r.indicator_id, cur, prev, r.date, d0, lag))
     A = pd.concat(att, ignore_index=True) if att else pd.DataFrame(columns=ATT.COLUMNS)
+    # Step 5: add the top driver and attribution hash to each status row, and pack
+    # the result.
     st = _add_drivers(st, A)
     man = storage.load_manifest(data_dir)
     stress = man.get("stress", {}) if isinstance(man, dict) else {}
@@ -165,6 +236,12 @@ def run_ews(data_dir: str | Path, firm: FirmConfig, dates: Sequence[str] | None 
 
 
 def _add_drivers(st: pd.DataFrame, A: pd.DataFrame) -> pd.DataFrame:
+    """Add ``top_driver``, its contribution and ``attribution_ref`` (hash) to each status row that has an attribution.
+
+    The 1-day comparison is preferred. Dimensions are tried in the order product,
+    counterparty, table, currency, maturity bucket; the first with a named driver
+    wins. Example result: "product O.D.6".
+    """
     st = st.copy()
     st["top_driver"] = None
     st["top_driver_contribution"] = np.nan
@@ -183,6 +260,7 @@ def _add_drivers(st: pd.DataFrame, A: pd.DataFrame) -> pd.DataFrame:
 
 
 def write(res: EwsResult, out_dir: Path) -> list[Path]:
+    """Write each output table as CSV plus ``ews_run.json`` (run id, threshold version and hash); return the paths."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = []
@@ -199,7 +277,11 @@ def write(res: EwsResult, out_dir: Path) -> list[Path]:
 
 
 def load_prior_metrics(out_dir: Path) -> pd.DataFrame | None:
-    """Wide level-metric history from a stored ``ews_metrics.csv`` (None when absent)."""
+    """Wide level-metric history from a stored ``ews_metrics.csv`` (None when absent).
+
+    Lets a one-date run reuse the stored history for its trend metrics instead of
+    recomputing every earlier date.
+    """
     p = Path(out_dir) / "ews_metrics.csv"
     if not p.exists():
         return None
@@ -212,7 +294,12 @@ def log_run(res: EwsResult, audit: Any, snapshot_hashes: dict[str, str] | None =
             reason: str | None = None, breach_dates: Sequence[str] | None = None) -> dict[str, Any]:
     """Audit records of an EWS run: threshold-set registration (ASSUMPTION_REGISTERED / _CHANGE with diff),
     one ENGINE_RUN (engine ``ews``) and one THRESHOLD_BREACH per RED / BREACH indicator-date on ``breach_dates``
-    (default: every computed date)."""
+    (default: every computed date).
+
+    Why: control. The audit log (hash-chained, see controls/audit.py) proves which
+    threshold file and inputs produced each status; every RED or BREACH is recorded
+    with its value, rule and attribution reference.
+    """
     from ..controls.audit import hash_frames
 
     ts = res.thresholds

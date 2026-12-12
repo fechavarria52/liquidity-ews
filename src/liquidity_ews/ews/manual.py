@@ -1,5 +1,23 @@
 """Manual market-based inputs (EWI-X1..X4: CDS spread, share price, rating, negative press) - spec 04 B.1 / B.4 item 5.
 
+Plain-English summary:
+    Four market indicators cannot be computed from FR 2052a data: the CDS (credit
+    default swap, a market price for insuring against the firm's default) spread,
+    the share price, rating actions and negative press. A person enters them in a
+    CSV (comma-separated values, a plain-text table) file. This module reads and
+    checks that file and lays the values out by date. It never fills a gap: a
+    value that was not entered stays "not provided" and is never shown as GREEN.
+
+Regulatory basis:
+    SR 10-6 ¶35 (market indicators, as cited in the original text below); spec 04
+    B.1 / B.4 item 5; Decision D-98.
+
+How it fits:
+    :mod:`liquidity_ews.ews.run` merges these columns with the computed metrics
+    before trends and statuses are worked out.
+
+Details:
+
 These indicators are not derivable from FR 2052a (SR 10-6 ¶35 names them). They come from an optional
 CSV with one row per date x indicator x metric::
 
@@ -19,6 +37,8 @@ import pandas as pd
 
 from .trend import col
 
+# Required columns of the manual CSV, and the allowed metrics per indicator. Any
+# other indicator or metric in the file is rejected rather than ignored.
 COLUMNS = ["date", "indicator_id", "metric", "value", "source", "entered_by"]
 METRICS = {
     "EWI-X1": ("cds_5y_bp", "d_cds_5d_bp"),
@@ -29,11 +49,19 @@ METRICS = {
 
 
 def default_path(data_dir: str | Path) -> Path:
+    """Where the manual file is expected: ``<data>/inputs/market_indicators.csv``."""
     return Path(data_dir) / "inputs" / "market_indicators.csv"
 
 
 def load(path: str | Path | None) -> pd.DataFrame:
-    """The manual input rows (empty frame when the file does not exist)."""
+    """The manual input rows (empty frame when the file does not exist).
+
+    Why: a control on manual data. Missing columns, unknown indicator / metric
+    pairs or non-numeric values stop the run with an error instead of being
+    silently dropped.
+    Reading tip: ``df.apply(lambda r: ..., axis=1)`` runs the small function on
+    each row; ``lambda`` is a one-line unnamed function.
+    """
     if path is None or not Path(path).exists():
         return pd.DataFrame(columns=COLUMNS)
     df = pd.read_csv(path, dtype={"date": str, "indicator_id": str, "metric": str})
@@ -48,7 +76,12 @@ def load(path: str | Path | None) -> pd.DataFrame:
 
 
 def wide(df: pd.DataFrame, dates: list[str]) -> pd.DataFrame:
-    """Manual metrics as wide columns on ``dates`` (NaN = not provided), plus EWI-13 ``rating_watch``."""
+    """Manual metrics as wide columns on ``dates`` (NaN = not provided), plus EWI-13 ``rating_watch``.
+
+    "Wide" means one column per indicator and metric (for example
+    ``"EWI-X1|cds_5y_bp"``) and one row per date. NaN (not a number) marks a value
+    nobody entered. If two rows give the same date, the last one wins.
+    """
     out = pd.DataFrame(index=pd.Index(dates, name="date"))
     if df.empty:
         return out

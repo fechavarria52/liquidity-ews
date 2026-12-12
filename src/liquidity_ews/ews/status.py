@@ -1,5 +1,28 @@
 """Indicator status, overall EWS state and escalation tier (spec 04 B.1, B.3.6).
 
+Plain-English summary:
+    Takes the metric values for each date, applies the threshold rules from
+    config/thresholds.yaml and gives each indicator a status (GREEN, AMBER, RED,
+    BREACH, N/A or NOT_PROVIDED). It then rolls the indicators up into one overall
+    EWS (early-warning system) state per date and the matching escalation tier
+    (who is told, and how fast). It also lists, per indicator, the first date it
+    turned amber, red or breach.
+
+    It never declares a CFP (contingency funding plan) stage; only a human can, via
+    the review log.
+
+Regulatory basis:
+    Spec 04 B.1 and B.3.6; status logic recorded as Decision D-99. BREACH refers to
+    the LCR / NSFR minimums (§249.10, §249.100) and the notification process of
+    §249.40 / §249.110. The tier table is illustrative and must align with the
+    firm's approved CFP (12 CFR 252.34(f)(2)(ii)(C), as cited below).
+
+How it fits:
+    Called by :mod:`liquidity_ews.ews.run` after :mod:`.trend`; its tables are
+    written to data/results/ews/ and feed the review queue and the explanation layer.
+
+Details:
+
 * Each indicator gets the **worst** status of its rules, evaluated BREACH, RED, AMBER; GREEN when
   at least one of its rule metrics is available and none fires; ``N/A`` when no rule metric is
   available yet (insufficient history); ``NOT_PROVIDED`` for a manual market input that was not
@@ -37,20 +60,38 @@ TIERS = {
     "BREACH": {"escalation_tier": 3, "notify": "Event management team, CEO/CFO, risk committee; regulatory notification process (249.40 / 249.110)",
                "authority": "Decision-makers named in the CFP; the system only records the decision", "sla_hours": 1},
 }
+# The four manual market indicators (see manual.py).
 MARKET_IDS = ("EWI-X1", "EWI-X2", "EWI-X3", "EWI-X4")
 
 
 def catalogue() -> pd.DataFrame:
+    """Return the indicator catalogue (reference/indicators.csv): id, name, category and definition of each EWI."""
     cat = reference_data.load("indicators").copy()
     return cat
 
 
 def main_category(cat: str) -> str:
+    """Main category of an indicator, used by the "3 ambers in one category" rule.
+
+    Example: "Regulatory ratio - trend" gives "Regulatory ratio" and
+    "Deposits / contingent" gives "Deposits".
+    """
     return str(cat).split(" - ")[0].split(" / ")[0].strip()
 
 
 def evaluate_indicator(ts: ThresholdSet, ind: str, row: Mapping[str, float]) -> dict[str, Any]:
-    """Status of one indicator on one date from its metric values ``row`` (``{"<ind>|<metric>": value}``)."""
+    """Status of one indicator on one date from its metric values ``row`` (``{"<ind>|<metric>": value}``).
+
+    Why: Decision D-99. The worst fired rule wins (BREACH > RED > AMBER). A BREACH
+    rule with ``requires`` (for example ``lcr_subject``) becomes RED when the firm
+    is not subject to that ratio. GREEN needs at least one metric available; with
+    none, the status is N/A (or NOT_PROVIDED for a manual input), never GREEN.
+    Example: LCR 0.98 with rules "AMBER if < 1.10", "BREACH if < 1.00 (requires
+    lcr_subject)" and lcr_subject = 1: both fire, BREACH wins.
+    """
+    # Step 1: is any metric of this indicator available on this date?
+    # Reading tip: ``x == x`` is False only for NaN (not a number, the missing-value
+    # marker), so it is a compact "is not missing" test.
     spec = ts.indicator(ind)
     rules = ts.for_indicator(ind)
     fired, notes = [], []
@@ -59,6 +100,7 @@ def evaluate_indicator(ts: ThresholdSet, ind: str, row: Mapping[str, float]) -> 
         x = row.get(col(ind, m), np.nan)
         if x is not None and x == x:
             available = True
+    # Step 2: test every rule; downgrade BREACH to RED where the firm is not subject.
     for r in rules:
         x = row.get(col(ind, r.metric), np.nan)
         if x is not None and x == x:
@@ -72,6 +114,9 @@ def evaluate_indicator(ts: ThresholdSet, ind: str, row: Mapping[str, float]) -> 
                 status = "RED"
                 notes.append(f"{r.rule_id}: firm not subject - internal {'LCR' if 'lcr' in r.metric else 'NSFR'}-equivalent, RED not BREACH")
         fired.append((status, r))
+    # Step 3: pick the worst status among fired rules, else GREEN, else N/A /
+    # NOT_PROVIDED. Reading tip: ``next(... for ...)`` returns the first item a
+    # generator expression produces.
     manual = spec.get("source") == "manual"
     if fired:
         worst = max(SEVERITY[s] for s, _ in fired)
@@ -92,7 +137,13 @@ def evaluate_indicator(ts: ThresholdSet, ind: str, row: Mapping[str, float]) -> 
 
 
 def evaluate(W: pd.DataFrame, ts: ThresholdSet) -> pd.DataFrame:
-    """Tidy status history: one row per date x indicator (catalogue + manual market indicators)."""
+    """Tidy status history: one row per date x indicator (catalogue + manual market indicators).
+
+    "Tidy" means one fact per row. Adds the prior day's status and value, whether
+    the status changed, and whether it is flagged (AMBER, RED or BREACH).
+    Reading tip: ``g["status"].shift(1)`` inside ``groupby("indicator_id")`` takes
+    the previous row of the same indicator, so each row sees yesterday's status.
+    """
     cat = catalogue().set_index("id")
     rows = []
     ids = ts.indicator_ids()
@@ -119,7 +170,17 @@ def evaluate(W: pd.DataFrame, ts: ThresholdSet) -> pd.DataFrame:
 
 
 def overall(status: pd.DataFrame, three_amber_rule: bool = True) -> pd.DataFrame:
-    """Overall EWS state and escalation tier per date (B.3.6)."""
+    """Overall EWS state and escalation tier per date (B.3.6).
+
+    Why: spec 04 B.3.6 and Decision D-99. BREACH if any indicator is in BREACH;
+    RED if any is RED or 3 or more are AMBER in one main category (setting
+    three_amber_same_category_is_red in config/thresholds.yaml); AMBER if any is
+    AMBER; otherwise GREEN. N/A and NOT_PROVIDED indicators are listed, not
+    counted as GREEN.
+    Example: three indicators whose main category is "Deposits" are AMBER and
+    nothing is RED: overall RED, tier 2, reason "3+ ambers in category: Deposits".
+    ``cfp_stage_declared`` is always empty: the system never declares a CFP stage.
+    """
     rows = []
     for d, g in status.groupby("date"):
         cnt = g["status"].value_counts().to_dict()
@@ -151,7 +212,11 @@ def overall(status: pd.DataFrame, three_amber_rule: bool = True) -> pd.DataFrame
 
 
 def timeline(status: pd.DataFrame, start: str | None = None) -> pd.DataFrame:
-    """First date each indicator reached AMBER (or worse), RED (or worse) and BREACH, on or after ``start``."""
+    """First date each indicator reached AMBER (or worse), RED (or worse) and BREACH, on or after ``start``.
+
+    Used to show how early each indicator warned before the stress window. Also
+    counts the days spent amber-or-worse and red-or-worse.
+    """
     s = status if start is None else status[status["date"] >= start]
     rows = []
     for ind, g in s.sort_values("date").groupby("indicator_id"):
