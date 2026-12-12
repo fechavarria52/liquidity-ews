@@ -1,4 +1,13 @@
-"""CLI: ``python -m liquidity_ews workbook --date <as_of> [--out path] [--no-recalc] [--proof]``."""
+"""CLI: ``python -m liquidity_ews workbook --date <as_of> [--out path] [--no-recalc] [--proof]``.
+
+Plain-English summary:
+    The ``workbook`` command (CLI, command-line interface): builds the Excel
+    workbook for one as-of date, recalculates it with LibreOffice unless told not
+    to, and with ``--proof`` runs the two what-if tests of whatif.py.
+
+Run it:
+    ``PYTHONPATH=src python -m liquidity_ews workbook --date 2026-12-10 --proof``
+"""
 
 from __future__ import annotations
 
@@ -9,6 +18,7 @@ from pathlib import Path
 
 
 def cmd_workbook(args: argparse.Namespace) -> int:
+    """``workbook``: collect the inputs, build the workbook, recalculate it with LibreOffice (unless --no-recalc) and optionally run the what-if proof (--proof)."""
     from .. import storage
     from ..cli import _data_dir
     from . import build
@@ -44,6 +54,7 @@ def cmd_workbook(args: argparse.Namespace) -> int:
 
 
 def add_parser(sub, common) -> None:
+    """Register the ``workbook`` command and its options on the main parser."""
     p = sub.add_parser("workbook", help="Excel workbook (EUC front end) with live LCR / NSFR / wSTWF formulas, reconciled to the engine")
     common(p)
     p.add_argument("--date", help="as-of date (default: latest snapshot)")

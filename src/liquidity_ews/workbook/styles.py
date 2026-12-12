@@ -1,5 +1,13 @@
 """Cell styles of the workbook (EUC legend) and a small writer helper.
 
+Plain-English summary:
+    Defines the colours and number formats of each kind of cell, so a reviewer can
+    tell at a glance which cells are inputs, formulas, links, pasted engine values,
+    labels or checks; only input cells are unlocked. :class:`Writer` is a helper
+    that writes cells with the right style. EUC means end-user computing.
+
+Details:
+
 Kinds (shown in the legend on the README tab):
 
 * ``input``   - a value a reviewer may change (what-if); blue on pale yellow; the only unlocked cells.
@@ -71,6 +79,7 @@ STATUS_FILLS = {
 
 
 def _clean(v: Any) -> Any:
+    """Make a value safe for a cell: missing values (None, NaN) become an empty cell."""
     if v is None:
         return None
     try:
@@ -90,10 +99,12 @@ class Writer:
     """Thin helper around an openpyxl worksheet: styled cells by kind."""
 
     def __init__(self, ws: Worksheet):
+        """Wrap one worksheet."""
         self.ws = ws
 
     def put(self, r: int, c: int, v: Any, kind: str = "label", fmt: str | None = None, wrap: bool = False, bold: bool = False,
             align: str | None = None, font_color: str | None = None):
+        """Write one cell with a kind (input, formula, link, engine, label, check) that sets its colour and lock status."""
         cell = self.ws.cell(row=r, column=c)
         cell.value = _clean(v)
         k = KINDS[kind]
@@ -114,14 +125,17 @@ class Writer:
         return cell
 
     def row(self, r: int, c0: int, values: Iterable[Any], kind: str = "label", fmt: str | None = None, wrap: bool = False):
+        """Write several values across one row, starting at column ``c0``."""
         for i, v in enumerate(values):
             self.put(r, c0 + i, v, kind, fmt, wrap=wrap)
 
     def header(self, r: int, c0: int, names: Iterable[str]):
+        """Write a header row (bold column names)."""
         for i, n in enumerate(names):
             self.put(r, c0 + i, n, "header", wrap=True, align="center")
 
     def title(self, text: str, subtitle: str | None = None, note: str | None = None):
+        """Write the tab title, an optional subtitle and a note at the top."""
         self.put(1, 1, text, "title")
         if subtitle:
             self.put(2, 1, subtitle, "label_b")
@@ -129,10 +143,12 @@ class Writer:
             self.put(3, 1, note, "note")
 
     def section(self, r: int, text: str, ncols: int = 6, c0: int = 1):
+        """Write a section heading across ``ncols`` columns."""
         for c in range(c0, c0 + ncols):
             self.put(r, c, text if c == c0 else None, "section")
 
     def widths(self, widths: dict[str, float] | list[float]):
+        """Set column widths."""
         if isinstance(widths, dict):
             for k, w in widths.items():
                 self.ws.column_dimensions[k].width = w
@@ -175,11 +191,13 @@ def status_colours(ws: Worksheet, rng: str) -> None:
 
 
 def pass_fail(ws: Worksheet, rng: str) -> None:
+    """Add conditional colours to a range: green for PASS, red for FAIL."""
     ws.conditional_formatting.add(rng, CellIsRule(operator="equal", formula=['"PASS"'], fill=PASS_FILL, font=Font(name=FONT, color="006100", bold=True)))
     ws.conditional_formatting.add(rng, CellIsRule(operator="equal", formula=['"FAIL"'], fill=FAIL_FILL, font=Font(name=FONT, color="9C0006", bold=True)))
 
 
 def print_setup(ws: Worksheet, landscape: bool = True, title_rows: str | None = None) -> None:
+    """Set page orientation, fit-to-width and repeated title rows for printing."""
     ws.page_setup.orientation = "landscape" if landscape else "portrait"
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.fitToWidth = 1

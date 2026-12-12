@@ -1,4 +1,16 @@
-"""Assemble the workbook: tab order, named ranges, metadata, cached values, verification."""
+"""Assemble the workbook: tab order, named ranges, metadata, cached values, verification.
+
+Plain-English summary:
+    Puts the workbook together: creates the tabs in a reviewer-friendly order,
+    defines named ranges (names such as LCR or HQLA that point to a cell, so a
+    formula can say ``=LCR`` instead of a cell address), saves the file, has
+    LibreOffice recalculate it and checks that no formula returns an error and
+    that every reconciliation line passes.
+
+How it fits:
+    Called by workbook/cli.py; uses inputs.py, calc_sheets.py, report_sheets.py,
+    recon_sheet.py and recalc.py. Design: Decisions D-109 to D-115.
+"""
 
 from __future__ import annotations
 
@@ -17,10 +29,15 @@ SHEET_ORDER = ["README", "Dashboard", "Config", "FR2052a", "LCR_Data", "NSFR_Dat
                "Forecast", "ILST", "ILST_Daily", "Indicators", "Indicator_History", "Ratio_History", "Review", "Model_Inventory", "Issues", "Validation",
                "Reconciliation", "Audit", "Metadata"]
 
+# Named ranges defined on the key results, used by the Dashboard and the what-if proof.
 KEY_NAMES = ("LCR", "NSFR", "HQLA", "TNCO", "ASF", "RSF", "OAP")
 
 
 def build(inp: WorkbookInputs, with_reports: bool = True) -> tuple[Workbook, cs.Ctx]:
+    """Create every tab in the agreed order, define the named ranges (LCR, NSFR, HQLA, ...) and add the reconciliation.
+
+    Output: the openpyxl workbook object (openpyxl is the library that writes .xlsx files) and the build context.
+    """
     wb = Workbook()
     wb.remove(wb.active)
     ctx = cs.Ctx(wb=wb, inp=inp)
@@ -57,6 +74,7 @@ def build(inp: WorkbookInputs, with_reports: bool = True) -> tuple[Workbook, cs.
 
 
 def write(inp: WorkbookInputs, out: str | Path, with_reports: bool = True) -> tuple[Path, cs.Ctx]:
+    """Build the workbook and save it to ``out``; return the path and the build context."""
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     wb, ctx = build(inp, with_reports)
@@ -66,6 +84,7 @@ def write(inp: WorkbookInputs, out: str | Path, with_reports: bool = True) -> tu
 
 # ----------------------------------------------------------------------------- generate + verify
 def default_output(as_of: str, root: Path | None = None) -> Path:
+    """Default output path: ``<repo>/data/workbook/liquidity_ews_<as_of>.xlsx``."""
     from ..report_tables import ROOT
 
     return (root or ROOT) / "data" / "workbook" / f"liquidity_ews_{as_of}.xlsx"

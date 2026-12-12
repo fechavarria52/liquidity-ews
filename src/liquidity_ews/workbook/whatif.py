@@ -1,6 +1,16 @@
 """Live-formula proof: change an input in a copy of the workbook, recalculate with LibreOffice and compare
 the Excel LCR / NSFR with the Python engine run with the same change.
 
+Plain-English summary:
+    Proves the workbook formulas are live (not pasted numbers): if a change to an
+    input moves the Excel ratio exactly as it moves the Python ratio, the formulas
+    are really computing. Decision D-113 records the design.
+
+    Reading tip: ``@contextlib.contextmanager`` turns a generator (a function with
+    ``yield``) into a context manager for use in a ``with`` block; the code before
+    ``yield`` runs on entry and the ``finally`` part always runs on exit, here
+    putting the original rules back.
+
 Two what-ifs: (1) the firm category in Config (e.g. III < $75bn -> I: OAP and RSF adjustment 85% -> 100%);
 (2) one LCR outflow rate and one NSFR RSF factor on the Rules tab (+10 percentage points on the largest line).
 """
@@ -32,6 +42,7 @@ def _patched_rates(shocks: dict[str, float]):
         return
 
     def patched(framework: str):
+        """The mapping rules of one framework with the shocked factors swapped in."""
         return tuple(dataclasses.replace(r, factor=shocks[r.rule_id]) if r.rule_id in shocks else r for r in orig(framework))
 
     rules.load_rules = patched
@@ -71,6 +82,7 @@ def pick_shocks(inp) -> dict[str, tuple[float, float]]:
 
 
 def _edit_and_recalc(src: Path, edits: list[tuple[str, str, Any]], names: dict[str, str], workdir: Path) -> dict[str, Any]:
+    """Copy the workbook, change the given input cells, recalculate with LibreOffice and read back LCR, NSFR, OAP, RSF adjustment, error count and reconciliation status."""
     wb = openpyxl.load_workbook(src)
     for sheet, cell, v in edits:
         wb[sheet][cell] = v
@@ -84,6 +96,7 @@ def _edit_and_recalc(src: Path, edits: list[tuple[str, str, Any]], names: dict[s
 
 
 def rules_row(wb_path: Path, key: str) -> int:
+    """Row number of a rate key on the Rules tab."""
     ws = openpyxl.load_workbook(wb_path, read_only=True)["Rules"]
     for i, row in enumerate(ws.iter_rows(min_col=1, max_col=1, values_only=True), start=1):
         if row[0] == key:

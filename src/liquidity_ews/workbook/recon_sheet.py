@@ -1,4 +1,16 @@
-"""Reconciliation tab: every Excel calculation line against the Python engine value."""
+"""Reconciliation tab: every Excel calculation line against the Python engine value.
+
+Plain-English summary:
+    Lists every Excel result registered by the calculation tabs beside the Python
+    engine's value, with the difference and a PASS / FAIL formula, plus record
+    count checks. This is the proof that the independent spreadsheet and the
+    system of record agree.
+
+Regulatory basis:
+    Tolerances: Decision D-111 ($0.01 = 1E-08 in USD-million sheet units; ratios
+    and rates 1E-10; counts exact). These are control tolerances set in code, not
+    supervisory parameters.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +29,10 @@ KIND_FMT = {"usd": F_USD, "ratio": F_PCT, "rate": F_PCT, "count": F_INT, "text":
 
 
 def sheet_reconciliation(ctx: Ctx) -> None:
+    """Write the Reconciliation tab: each registered Excel result beside the engine value, the difference and PASS / FAIL against the tolerance.
+
+    Tolerances (Decision D-111): $0.01 = 1E-08 in USD-million sheet units, 1E-10 for ratios and rates, counts exact.
+    """
     inp = ctx.inp
     ws = ctx.wb.create_sheet("Reconciliation")
     w = Writer(ws)

@@ -1,5 +1,14 @@
 """LibreOffice (headless) recalculation, read-back, error scan, cached values and rendering.
 
+Plain-English summary:
+    The Python library that writes the workbook (openpyxl) cannot calculate
+    formulas. This module asks LibreOffice, running headless (without a window),
+    to recalculate a copy, reads the results back, scans them for Excel errors
+    and stores the results in the original file so viewers see numbers. Design and
+    reasons: Decision D-112.
+
+Details:
+
 openpyxl writes formulas without results. :func:`recalculate` lets LibreOffice
 compute every formula on a copy (``soffice --convert-to xlsx``);
 :func:`read_values` reads the results back; :func:`inject_cached_values`
@@ -32,6 +41,7 @@ class RecalcUnavailable(RuntimeError):
 
 
 def soffice_path() -> str | None:
+    """Path of the LibreOffice command-line program (soffice), or None when it is not installed."""
     p = shutil.which("soffice") or shutil.which("libreoffice")
     if p:
         return p
@@ -42,6 +52,7 @@ def soffice_path() -> str | None:
 
 
 def _run_soffice(args: list[str], timeout: int) -> None:
+    """Run soffice headless (without a window) with the given arguments and a time limit; raise on failure."""
     exe = soffice_path()
     if exe is None:
         raise RecalcUnavailable("LibreOffice (soffice) not found on PATH; install it to recalculate / verify the workbook")
@@ -67,6 +78,7 @@ def recalculate(src: str | Path, out_dir: str | Path | None = None, timeout: int
 
 
 def render_pdf(src: str | Path, out_dir: str | Path, timeout: int = 300) -> Path:
+    """Convert the workbook to PDF with LibreOffice (for visual checks); return the PDF path."""
     src = Path(src).resolve()
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -105,10 +117,12 @@ def formula_cells(path: str | Path) -> dict[str, list[str]]:
 
 
 def is_error(v: Any) -> bool:
+    """True when a cell value is an Excel error such as #REF!, #VALUE! or #DIV/0!."""
     return isinstance(v, str) and any(v.startswith(e) for e in ERRORS)
 
 
 def scan_errors(values: dict[str, dict[str, Any]]) -> list[tuple[str, str, str]]:
+    """List every cell whose recalculated value is an Excel error, as (sheet, cell, value)."""
     return [(s, k, v) for s, d in values.items() for k, v in d.items() if is_error(v)]
 
 
@@ -123,6 +137,7 @@ _CELL = re.compile(rb'<c r="([A-Z]+[0-9]+)"([^>]*)><f>(.*?)</f>(?:<v>.*?</v>|<v\
 
 
 def _sheet_parts(z: zipfile.ZipFile) -> dict[str, str]:
+    """Map each sheet name to its XML file inside the .xlsx (an .xlsx file is a zip archive of XML files)."""
     wbx = z.read("xl/workbook.xml").decode()
     rels = z.read("xl/_rels/workbook.xml.rels").decode()
     rid_target = dict(re.findall(r'<Relationship[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"', rels))
@@ -147,6 +162,7 @@ def inject_cached_values(src: str | Path, values: dict[str, dict[str, Any]], dst
                 vals = values.get(parts[item.filename], {})
 
                 def sub(m: re.Match) -> bytes:
+                    """Rewrite one formula cell's XML so it carries the recalculated value as its cached value."""
                     coord, attrs, f = m.group(1).decode(), m.group(2), m.group(3)
                     attrs = re.sub(rb'\s+t="[^"]*"', b"", attrs)
                     v = vals.get(coord)

@@ -1,5 +1,24 @@
 """Calculation tabs: Config, Rules, FR2052a, the match-row data tabs, LCR, NSFR, wSTWF.
 
+Plain-English summary:
+    Writes the spreadsheet tabs that recompute the ratios with live Excel
+    formulas. Inputs a reviewer may change (category, rates, FX) sit on Config and
+    Rules; every amount on the LCR, NSFR and wSTWF tabs is a formula over the data
+    tabs, laid out in the order of the rule (§249.20 to §249.30 for the LCR,
+    §249.100 to §249.107 for the NSFR, FR Y-15 Schedule G for wSTWF).
+
+Regulatory basis:
+    The cites shown on each line (``c.line(..., cite, ...)``) are the same as the
+    engine's. Only the assignment of a record to a rule is taken from the engine
+    (Decision D-109); rates come from the Rules tab, which is built from the
+    reference CSVs. Rate keys: Decision D-110.
+
+How it fits:
+    Called by build.py; each line registers its engine value with ``ctx.rec`` for
+    the Reconciliation tab (recon_sheet.py).
+
+Details:
+
 Every number on the LCR / NSFR / wSTWF tabs is a live formula over the data tabs
 and the Rules / Config inputs. Data tabs hold the FR 2052a records and the
 engine's match rows (rule id, component, amount the rule weights); their
@@ -27,6 +46,7 @@ from .styles import (F_INT, F_NUM4, F_PCT, F_RATE, F_USD, Writer, get_column_let
 
 @dataclass
 class ReconRow:
+    """One line of the Reconciliation tab: area, item, cite, the Excel cell reference and the engine value to compare."""
     area: str
     item: str
     cite: str
@@ -37,6 +57,7 @@ class ReconRow:
 
 @dataclass
 class Ctx:
+    """Build context shared by all tab writers: the workbook, the inputs, cell references and named ranges, and the reconciliation lines collected so far."""
     wb: Workbook
     inp: WorkbookInputs
     refs: dict[str, str] = field(default_factory=dict)
@@ -45,22 +66,32 @@ class Ctx:
     ranges: dict[str, str] = field(default_factory=dict)
 
     def rec(self, area: str, item: str, cite: str, ref: str, engine: Any, kind: str = "usd") -> None:
+        """Register one Excel result cell against its Python engine value for the Reconciliation tab."""
         self.recon.append(ReconRow(area, item, cite, ref, engine, kind))
 
 
 def A(sheet: str, col: str, row: int) -> str:
+    """Absolute cell reference text. Example: ``A("LCR", "D", 10)`` gives ``LCR!$D$10``."""
     return f"{sheet}!${col}${row}"
 
 
 def rng(sheet: str, col: str, r0: int, r1: int) -> str:
+    """Absolute single-column range text. Example: ``rng("Rules", "B", 6, 300)`` gives ``Rules!$B$6:$B$300``."""
     return f"{sheet}!${col}${r0}:${col}${r1}"
 
 
 def _fx_cur(c: Any) -> str:
+    """Currency code of a record, USD when blank."""
     return c if isinstance(c, str) and c else "USD"
 
 
 # ============================================================================ Config
+# Category lookup on the Config tab: OAP (outflow adjustment percentage,
+# §249.30(c)) and RSF adjustment (§249.105(b)) by firm category and average wSTWF.
+# NOTE: these 1.00 / 0.85 / 0.70 values are a hardcoded copy of the percentages in
+# config.py (_adjustment_pct), written here so the spreadsheet can look them up;
+# they are not read from a reference file. Reviewers may change them on the
+# Config tab only as a what-if.
 CATEGORY_TABLE = [
     # key, description, OAP (249.30(c)), RSF adj (249.105(b)), subject
     ("I", "Category I (U.S. G-SIB BHC)", 1.00, 1.00, "Y"),
@@ -73,6 +104,7 @@ CATEGORY_TABLE = [
 
 
 def sheet_config(ctx: Ctx) -> None:
+    """Write the Config tab: firm category, OAP and RSF adjustment lookup (inputs a reviewer may change for a what-if), FX rates and tolerances."""
     inp = ctx.inp
     f = inp.firm
     ws = ctx.wb.create_sheet("Config")
@@ -179,6 +211,7 @@ RULE_HDR = ["Rate key", "Framework", "Source", "Rule id", "Component", "Rate / f
 
 
 def sheet_rules(ctx: Ctx) -> None:
+    """Write the Rules tab: one row per mapping rule with its rate or factor and cite (the inputs the formulas look up)."""
     inp = ctx.inp
     ws = ctx.wb.create_sheet("Rules")
     w = Writer(ws)
@@ -269,6 +302,7 @@ REC_FIRST = ["table", "record_id", "product"]
 
 
 def sheet_records(ctx: Ctx) -> None:
+    """Write the FR2052a tab: every record of the snapshot, with counts of how many data-tab rows use each record."""
     inp = ctx.inp
     ws = ctx.wb.create_sheet("FR2052a")
     w = Writer(ws)
@@ -311,11 +345,13 @@ def sheet_records(ctx: Ctx) -> None:
 
 
 def _record_rows(inp: WorkbookInputs) -> dict[str, int]:
+    """Row number of each record id on the FR2052a tab (data start at row 6)."""
     recs = inp.records.sort_values(["table", "record_id"]).reset_index(drop=True)
     return {rid: 6 + i for i, rid in enumerate(recs["record_id"])}
 
 
 def _link(ws, r: int, c: int, rid: str, rows: dict[str, int]) -> None:
+    """Add a hyperlink from a data-tab row to its FR 2052a record (Decision D-114 explains why the link sits on the row-number column)."""
     rr = rows.get(rid)
     if rr is not None:
         cell = ws.cell(row=r, column=c)
@@ -336,14 +372,17 @@ def _plan_data_ranges(ctx: Ctx) -> None:
 
 
 def _fx_formula(ctx: Ctx, cur_cell: str) -> str:
+    """Excel formula text that looks up the FX rate of a currency cell on the Config tab (INDEX / MATCH, Excel's lookup pair)."""
     return f"INDEX({ctx.ranges['fx_rate']},MATCH({cur_cell},{ctx.ranges['fx_cur']},0))"
 
 
 def _rate_formula(ctx: Ctx, key_cell: str) -> str:
+    """Excel formula text that looks up a rule's rate on the Rules tab by its rate key (Decision D-110)."""
     return f"INDEX({ctx.ranges['rule_rate']},MATCH({key_cell},{ctx.ranges['rule_key']},0))"
 
 
 def sheet_lcr_data(ctx: Ctx, rows: dict[str, int]) -> None:
+    """Write LCR_Data: one row per engine match (record, rule, amount) with live formulas for USD amount, rate and weighted amount."""
     inp = ctx.inp
     ws = ctx.wb.create_sheet("LCR_Data")
     w = Writer(ws)
@@ -390,6 +429,7 @@ def sheet_lcr_data(ctx: Ctx, rows: dict[str, int]) -> None:
 
 
 def sheet_nsfr_data(ctx: Ctx, rows: dict[str, int]) -> None:
+    """Write NSFR_Data: one row per NSFR match with live formulas for USD amount, factor and weighted amount."""
     inp = ctx.inp
     ws = ctx.wb.create_sheet("NSFR_Data")
     w = Writer(ws)
@@ -431,6 +471,7 @@ def sheet_nsfr_data(ctx: Ctx, rows: dict[str, int]) -> None:
 
 
 def sheet_deriv_data(ctx: Ctx, rows: dict[str, int]) -> None:
+    """Write Deriv_Data: the derivative records behind the §249.107 NSFR derivatives terms."""
     inp = ctx.inp
     ws = ctx.wb.create_sheet("Deriv_Data")
     w = Writer(ws)
@@ -470,6 +511,7 @@ def sheet_deriv_data(ctx: Ctx, rows: dict[str, int]) -> None:
 
 
 def sheet_stwf_data(ctx: Ctx, rows: dict[str, int]) -> None:
+    """Write STWF_Data: one row per wSTWF match with the FR Y-15 weight lookup."""
     inp = ctx.inp
     ws = ctx.wb.create_sheet("STWF_Data")
     w = Writer(ws)
@@ -509,17 +551,20 @@ class Calc:
     """Row-by-row writer for a formula tab: A ref | B item | C cite | D value | E basis."""
 
     def __init__(self, ctx: Ctx, ws, sheet: str):
+        """Start a calculation tab at its first free row."""
         self.ctx, self.ws, self.sheet, self.w = ctx, ws, sheet, Writer(ws)
         self.r = 6
         self.n = 0
 
     def section(self, text: str) -> None:
+        """Write a numbered section heading (for example "4. Inflow cap (§249.30(a)(2))")."""
         self.r += 1
         self.w.section(self.r, text, 5)
         self.r += 1
 
     def line(self, key: str, item: str, cite: str, formula: str, fmt: str = F_USD, basis: str = "", engine: Any = None, kind: str = "usd",
              recon_item: str | None = None, style: str = "formula") -> str:
+        """Write one calculation line (label, cite, live formula, basis note) and register it for reconciliation when an engine value is given."""
         self.n += 1
         r = self.r
         self.w.put(r, 1, f"{self.sheet}-{self.n:02d}", "label")
@@ -538,6 +583,10 @@ class Calc:
 
 
 def sheet_lcr(ctx: Ctx) -> None:
+    """Write the LCR tab: every step of §249.20 to §249.30 as live formulas over LCR_Data and Config, in rule order.
+
+    Sections: 1 HQLA and Level 2 caps (§249.20-.22), 2-3 outflows and inflows by paragraph, 4 inflow cap (§249.30(a)(2)), 5 maturity mismatch add-on (§249.30(b)), 6 TNCO and LCR (§249.30, §249.10), 7 detail by rule line.
+    """
     inp = ctx.inp
     L = inp.lcr
     h = L.hqla
@@ -670,6 +719,7 @@ def sheet_lcr(ctx: Ctx) -> None:
 
 # ============================================================================ NSFR
 def sheet_nsfr(ctx: Ctx) -> None:
+    """Write the NSFR tab: ASF and RSF by factor, the §249.107 derivatives terms, the RSF adjustment and the ratio, as live formulas."""
     inp = ctx.inp
     N = inp.nsfr
     D = N.derivatives
@@ -770,6 +820,7 @@ def sheet_nsfr(ctx: Ctx) -> None:
 
 # ============================================================================ wSTWF
 def sheet_stwf(ctx: Ctx) -> None:
+    """Write the wSTWF tab: weighted short-term wholesale funding by FR Y-15 item and category, as live formulas."""
     inp = ctx.inp
     S = inp.stwf
     ws = ctx.wb.create_sheet("wSTWF")

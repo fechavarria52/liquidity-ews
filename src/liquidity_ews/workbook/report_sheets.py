@@ -1,6 +1,13 @@
 """Report tabs: README, Dashboard, Forecast, ILST (+ daily), Indicators, Indicator history, Ratio history, Review,
 Model inventory, Issues, Validation, Audit, Metadata.
 
+Plain-English summary:
+    Writes the reader-facing tabs of the workbook from the logged results
+    (report_tables.py) and the inputs. Engine output that cannot be recomputed in
+    the sheet is pasted as a value and coloured as engine output; anything that can
+    be recomputed from logged inputs is a live formula reconciled to the engine
+    (Decision D-115).
+
 Headline ratios on the Dashboard are links to the formula tabs (named ranges LCR, NSFR, ...). Report content that
 the engine logged (EWS statuses, review records, registers) is pasted as engine output; where a figure can be
 recomputed from logged inputs (forecast ladder gaps, ILST waterfall, survival, buffer surplus) it is a formula and
@@ -64,6 +71,7 @@ SHEET_GUIDE = [
 
 
 def _f(v: Any) -> Any:
+    """A value ready for a cell (missing values become empty)."""
     if v is None:
         return None
     if isinstance(v, float) and math.isnan(v):
@@ -72,6 +80,7 @@ def _f(v: Any) -> Any:
 
 
 def _num(v: Any) -> float | None:
+    """A value as a float, or None if missing or not a number."""
     try:
         x = float(v)
     except (TypeError, ValueError):
@@ -80,6 +89,7 @@ def _num(v: Any) -> float | None:
 
 
 def _chart_common(ch: LineChart) -> None:
+    """Shared chart settings (size, axis titles, legend position)."""
     ch.roundedCorners = False
     if ch.legend is not None:
         ch.legend.position = "b"
@@ -94,6 +104,7 @@ def _chart_common(ch: LineChart) -> None:
 
 
 def _style_series(ch: LineChart, styles: list[tuple[str, str, float]]) -> None:
+    """Set colour, dash style and width of each chart line."""
     for s, (color, dash, width) in zip(ch.series, styles):
         s.smooth = False
         s.marker.symbol = "none"
@@ -105,6 +116,7 @@ def _style_series(ch: LineChart, styles: list[tuple[str, str, float]]) -> None:
 
 # ============================================================================ Ratio history
 def sheet_ratio_history(ctx: Ctx) -> None:
+    """Write Ratio_History: LCR, NSFR and wSTWF over time, with a chart."""
     inp = ctx.inp
     ts = inp.tables["ratios_timeseries"]
     ts = ts[ts["date"] <= inp.as_of].sort_values("date").reset_index(drop=True)
@@ -150,6 +162,7 @@ def sheet_ratio_history(ctx: Ctx) -> None:
 
 # ============================================================================ Forecast
 def sheet_forecast(ctx: Ctx) -> None:
+    """Write the Forecast tab: contractual ladder gaps and projected ratios; recomputable figures are formulas reconciled to the engine."""
     inp = ctx.inp
     F = inp.forecast
     ws = ctx.wb.create_sheet("Forecast")
@@ -332,6 +345,7 @@ ILST_MODULES = ["deposit_decay", "wholesale_rollover", "collateral_triggers", "f
 
 
 def sheet_ilst_daily(ctx: Ctx) -> dict[tuple[str, str], tuple[int, int]]:
+    """Write ILST_Daily: daily stressed flows per scenario and layer; return the row block of each (scenario, layer)."""
     inp = ctx.inp
     d = inp.ilst["ilst_daily"].copy()
     ws = ctx.wb.create_sheet("ILST_Daily")
@@ -389,6 +403,7 @@ def sheet_ilst_daily(ctx: Ctx) -> dict[tuple[str, str], tuple[int, int]]:
 
 
 def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None:
+    """Write the ILST tab: waterfall, survival horizon and Reg YY buffer surplus per scenario, as formulas over ILST_Daily where possible."""
     inp = ctx.inp
     I = inp.ilst
     ws = ctx.wb.create_sheet("ILST")
@@ -568,6 +583,7 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
 
 # ============================================================================ Indicators
 def sheet_indicators(ctx: Ctx) -> None:
+    """Write the Indicators tab: as-of status of each early-warning indicator, governed status beside it, value, rule fired and top driver."""
     inp = ctx.inp
     T = inp.tables
     ws = ctx.wb.create_sheet("Indicators")
@@ -631,6 +647,7 @@ def sheet_indicators(ctx: Ctx) -> None:
 
 
 def sheet_indicator_history(ctx: Ctx) -> None:
+    """Write Indicator_History: the status of every indicator on every date."""
     inp = ctx.inp
     T = inp.tables
     ws = ctx.wb.create_sheet("Indicator_History")
@@ -665,6 +682,7 @@ def sheet_indicator_history(ctx: Ctx) -> None:
 
 # ============================================================================ Review
 def sheet_review(ctx: Ctx) -> None:
+    """Write the Review tab: queue for the as-of date and the sign-off log (synthetic examples labelled)."""
     inp = ctx.inp
     T = inp.tables
     ws = ctx.wb.create_sheet("Review")
@@ -779,6 +797,7 @@ def sheet_review(ctx: Ctx) -> None:
 
 # ============================================================================ Model inventory / issues / validation
 def sheet_model_inventory(ctx: Ctx) -> None:
+    """Write Model_Inventory from docs/model_inventory.csv."""
     inp = ctx.inp
     mi = inp.tables["model_inventory"]
     ws = ctx.wb.create_sheet("Model_Inventory")
@@ -828,6 +847,7 @@ def sheet_model_inventory(ctx: Ctx) -> None:
 
 
 def sheet_issues(ctx: Ctx) -> None:
+    """Write the Issues tab: issues log, the open MRI and the interim compensating controls."""
     inp = ctx.inp
     il = inp.tables["issues_log"]
     ws = ctx.wb.create_sheet("Issues")
@@ -866,6 +886,7 @@ def sheet_issues(ctx: Ctx) -> None:
 
 
 def _open_rule():
+    """Conditional format that shows the word OPEN in red."""
     from openpyxl.formatting.rule import CellIsRule
     from openpyxl.styles import Font, PatternFill
 
@@ -873,6 +894,7 @@ def _open_rule():
 
 
 def sheet_validation(ctx: Ctx) -> None:
+    """Write the Validation tab: summary of the Model Validation Summary Report (checks, findings)."""
     inp = ctx.inp
     V = inp.validation
     ws = ctx.wb.create_sheet("Validation")
@@ -903,6 +925,7 @@ def sheet_validation(ctx: Ctx) -> None:
 
 # ============================================================================ Audit / Metadata / README / Dashboard
 def sheet_audit(ctx: Ctx) -> None:
+    """Write the Audit tab: record counts by event type and the hash-chain verification result."""
     inp = ctx.inp
     ws = ctx.wb.create_sheet("Audit")
     w = Writer(ws)
@@ -937,6 +960,7 @@ def sheet_audit(ctx: Ctx) -> None:
 
 
 def sheet_metadata(ctx: Ctx) -> None:
+    """Write the Metadata tab: as-of date, code version, file hashes, threshold set and disclaimers."""
     inp = ctx.inp
     m = inp.meta
     ws = ctx.wb.create_sheet("Metadata")
@@ -993,6 +1017,7 @@ def sheet_metadata(ctx: Ctx) -> None:
 
 
 def sheet_readme(ctx: Ctx) -> None:
+    """Write the README tab: purpose, tab guide, colour legend and disclaimers."""
     inp = ctx.inp
     m = inp.meta
     ws = ctx.wb.create_sheet("README")
@@ -1058,6 +1083,7 @@ def sheet_readme(ctx: Ctx) -> None:
 
 
 def sheet_dashboard(ctx: Ctx) -> None:
+    """Write the Dashboard: headline ratios linked to the formula tabs, overall EWS state and key flags."""
     inp = ctx.inp
     T = inp.tables
     ws = ctx.wb.create_sheet("Dashboard")
@@ -1187,6 +1213,7 @@ def sheet_dashboard(ctx: Ctx) -> None:
 
 
 def _word_rule(word: str, bg: str, fg: str):
+    """Conditional format that colours cells equal to ``word`` (for example RED, AMBER)."""
     from openpyxl.formatting.rule import CellIsRule
     from openpyxl.styles import Font, PatternFill
 
@@ -1194,6 +1221,7 @@ def _word_rule(word: str, bg: str, fg: str):
 
 
 def build_reports(ctx: Ctx) -> None:
+    """Write all report tabs in order."""
     sheet_ratio_history(ctx)
     sheet_forecast(ctx)
     if "ilst_daily" in ctx.inp.ilst:

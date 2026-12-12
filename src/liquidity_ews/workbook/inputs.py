@@ -1,5 +1,18 @@
 """Everything the workbook shows, collected once (nothing here writes Excel).
 
+Plain-English summary:
+    Gathers every input of the workbook for one date: the FR 2052a records, the
+    engine's match rows (which rule each record fell under), the rules with their
+    rates, the logged results, the ILST settings and the governance registers. It
+    checks that re-running the engine gives the same ratios as the logged run, so
+    the workbook shows what was logged.
+
+How it fits:
+    :func:`collect` is called by workbook/cli.py; the result feeds every tab
+    writer.
+
+Details:
+
 The engine is re-run for the as-of date (one shared rule evaluation, exactly as
 ``history.compute_date``) so the workbook gets the record-level match rows that
 the stored CSVs do not keep in full (rate keys, native amounts, FX). The engine
@@ -51,6 +64,7 @@ XS_ROUTES: list[tuple[str, str, str, str, object, object]] = [
 
 
 def _git_sha() -> str:
+    """The short git commit id of the code (shown on the Metadata tab), or "unknown"."""
     try:
         return subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True, cwd=ROOT).stdout.strip()
     except Exception:  # noqa: BLE001 - informational only
@@ -58,15 +72,18 @@ def _git_sha() -> str:
 
 
 def _sha256_file(p: Path) -> str:
+    """SHA-256 hash (a short fingerprint of the file's contents) of a file."""
     return hashlib.sha256(p.read_bytes()).hexdigest() if p.exists() else ""
 
 
 def _csv(p: Path, **kw: Any) -> pd.DataFrame | None:
+    """Read a CSV if it exists, else None."""
     return pd.read_csv(p, **kw) if p.exists() else None
 
 
 @dataclass
 class RuleRow:
+    """One row of the Rules tab: rate key, framework, component, rate or factor, cite and description."""
     key: str
     framework: str
     source: str
@@ -85,6 +102,7 @@ class RuleRow:
 
 @dataclass
 class WorkbookInputs:
+    """Everything the workbook shows for one as-of date, collected before any Excel is written."""
     as_of: str
     firm: FirmConfig
     data_dir: Path
@@ -118,6 +136,7 @@ class WorkbookInputs:
 
 # ----------------------------------------------------------------------------- rules
 def _paragraph(cite: str) -> str:
+    """LCR paragraph of a cite (lcr.paragraph); for example "§249.32(h)(1)(ii)(A)" gives "§249.32(h)"."""
     return lcr.paragraph(cite)
 
 
@@ -153,11 +172,13 @@ def build_rule_rows() -> list[RuleRow]:
 
 
 def _nsfr_key(rule_id: str) -> str:
+    """Rules-tab key of an NSFR rule id: the part before any "+", keeping a "*RT" (rehypothecation) suffix."""
     base = rule_id.split("+")[0].replace("*RT", "")
     return base + "*RT" if rule_id.endswith("*RT") else base
 
 
 def _lcr_key(line_id: str) -> str:
+    """Rules-tab key of an LCR line id: the part after the first "+" (for routed lines), else the id itself."""
     return line_id.split("+", 1)[1] if "+" in line_id else line_id
 
 
@@ -187,18 +208,21 @@ def _resolve_keys(df: pd.DataFrame, rate_col: str, rule_rows: list[RuleRow], fra
 
 # ----------------------------------------------------------------------------- data rows
 def _lcr_rows(res: lcr.LcrResult) -> pd.DataFrame:
+    """LCR match rows of the engine result, as LCR_Data rows."""
     r = res.records.copy()
     r["rate_key"] = r["line_id"].map(_lcr_key)
     return r
 
 
 def _nsfr_rows(res: nsfr.NsfrResult) -> pd.DataFrame:
+    """NSFR match rows of the engine result, as NSFR_Data rows."""
     r = res.records.copy()
     r["rate_key"] = r["rule_id"].map(_nsfr_key)
     return r
 
 
 def _deriv_rows(res: nsfr.NsfrResult, snapshot: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """The derivative records behind the NSFR §249.107 terms, as Deriv_Data rows."""
     d = res.derivative_records.copy() if res.derivative_records is not None else pd.DataFrame()
     d["key"] = d["rule_id"]
     if res.options.excess_vm_provided:
@@ -250,6 +274,7 @@ def _records(snapshot: dict[str, pd.DataFrame], ev: rules.EvaluationResult, used
 
 # ----------------------------------------------------------------------------- ILST parameters
 def _flatten_ilst(cfg_dir: Path) -> pd.DataFrame:
+    """All ILST scenario parameters from config/ilst/*.yaml as one long table (file, path, value) for the ILST tab."""
     rows = []
     for p in sorted(cfg_dir.glob("*.yaml")):
         y = yaml.safe_load(p.read_text())
