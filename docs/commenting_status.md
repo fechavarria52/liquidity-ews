@@ -1,0 +1,18 @@
+# Commenting status (branch `learning-comments`)
+
+Comments and docstrings only, written for a regulation SME learning to read Python.
+House style: see `CLAUDE.md`. Each touched file is checked with an AST comparison against `main`
+(docstrings stripped, comments ignored): the code must be identical.
+
+## Done
+
+- src/liquidity_ews/lcr.py
+
+## Remaining
+
+1. Regulatory core: lcr.py, nsfr.py, stwf.py, rules.py, buckets.py, config.py, vocab.py, schema.py, common.py
+2. forecast/, ilst/
+3. controls/, validation/, ews/, explain/, review/
+4. synth.py, storage.py, history.py, report_tables.py, workbook/, cli.py, remaining modules
+5. tests/
+6. docs/reading_the_code.md, CLAUDE.md, README links
