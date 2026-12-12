@@ -1,6 +1,30 @@
-"""ILST scenario engine: waterfall, survival horizon, PRE and POST management actions.
+"""Run one ILST scenario: the daily cash-flow waterfall, the survival horizon, and the PRE / POST management-action layers.
 
-For one scenario and one layer:
+Plain-English summary:
+    For a scenario (idiosyncratic, market-wide or combined) this module adds
+    up, day by day for a year, the contractual flows, each behavioural shock
+    and (POST only) management actions, then lets the funding step sell HQLA
+    (and in POST, use repo, FHLB, asset sales) to cover any shortfall. The
+    first day the position stays negative is the "wall"; the survival
+    horizon is the number of days before it.
+
+    What goes in: ILST inputs (inputs.py), the configuration (schema.py), the
+    scenario id, the layer and an optional shock multiplier (used by the
+    reverse stress). What comes out: a ``ScenarioRun`` with daily
+    cumulative arrays and methods for the daily table, the waterfall at each
+    horizon and a summary.
+
+Regulatory basis:
+    12 CFR 252.35(a) (BHC) / 252.157 (IHC) internal liquidity stress test,
+    scenarios of 252.35(a)(3), horizons overnight / 30 days / 90 days / 1 year
+    (``config/ilst/settings.yaml``). Decisions D-81 (record ownership), D-83
+    (funding), D-87 (open deposits on day 0), D-88 (management actions as a
+    separate layer, reported PRE and POST, never blended).
+
+How it fits:
+    Called by ilst/run.py, buffer.py and reverse.py.
+
+Steps, for one scenario and one layer:
 
 1. contractual flows of the baseline ladder (unchanged, :mod:`.inputs`);
 2. each behavioural shock module's adjustment (:mod:`.modules`), in registry order;
@@ -28,11 +52,17 @@ from .inputs import NDAYS, IlstInputs
 from .modules import MODULES, ShockModule
 from .schema import IlstConfig
 
+# The two layers: PRE = before management actions (HQLA monetisation only), POST = with actions.
 PRE, POST = "PRE", "POST"
 
 
+# Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
+# behaviour) making the class a dataclass (a simple named container for related
+# fields). ``np.ndarray`` is a numpy array: here one number per day 0..365.
 @dataclass
 class ScenarioRun:
+    """One scenario in one layer: cumulative contractual, per-module and per-action arrays, funding result, horizons."""
+
     scenario_id: str
     layer: str
     multiplier: float
@@ -55,12 +85,15 @@ class ScenarioRun:
             out = out + v
         return out
 
+    # Reading tip: ``@property`` lets a method be read like a field (``run.wall_day``, no brackets).
     @property
     def wall_day(self) -> int | None:
+        """First day the position stays negative after all funding, or None if it never does."""
         return self.funding.wall_day
 
     @property
     def survival(self) -> str:
+        """Survival horizon as text, e.g. "36" or ">365"."""
         return self.funding.survival_label
 
     def daily(self) -> pd.DataFrame:
@@ -105,6 +138,7 @@ class ScenarioRun:
         return pd.DataFrame(rows)
 
     def summary(self) -> dict[str, Any]:
+        """Headline numbers: survival, wall day, and per horizon the net stressed outflow, closing position and amount monetised."""
         sc = self.stressed_cum
         out: dict[str, Any] = {"scenario": self.scenario_id, "layer": self.layer, "multiplier": self.multiplier, "opening_liquidity": self.cash0,
                                "survival_horizon": self.survival, "wall_day": self.wall_day}
@@ -117,14 +151,24 @@ class ScenarioRun:
 
 
 def _scenario_actions(cfg: IlstConfig, scenario_id: str) -> list[dict[str, Any]]:
+    """Enabled management actions (``config/ilst/actions.yaml``) that apply to this scenario."""
     return [a for a in cfg.actions.data["actions"] if a["enabled"] and ("ALL" in a["scenarios"] or scenario_id in a["scenarios"])]
 
 
 def build_modules(inputs: IlstInputs, scenario: dict[str, Any]) -> list[ShockModule]:
+    """Create the behavioural shock modules the scenario configures, in registry order (modules.MODULES)."""
     return [MODULES[name](scenario["modules"][name], inputs, scenario) for name in MODULES if name in scenario["modules"]]
 
 
 def channels(inputs: IlstInputs, cfg: IlstConfig, scenario: dict[str, Any], layer: str) -> tuple[list[Channel], dict[str, float]]:
+    """Funding channels and the pools they draw on, for one scenario and layer.
+
+    PRE: one sale channel per HQLA asset class, with the scenario's haircut,
+    daily cap and settlement lag. POST: the same sales, ranked after the
+    actions (``hqla_sale_priority_post_action``), plus repo, secured
+    borrowing (FHLB / discount window capacity) and non-HQLA sales from
+    ``config/ilst/actions.yaml``. All parameters are illustrative (Decision D-80).
+    """
     st = cfg.settings.data
     classes = list(st["asset_classes"])
     mon = scenario["hqla_monetisation"]["classes"]
@@ -153,13 +197,20 @@ def channels(inputs: IlstInputs, cfg: IlstConfig, scenario: dict[str, Any], laye
 
 def run_scenario(inputs: IlstInputs, cfg: IlstConfig, scenario_id: str, layer: str = PRE, multiplier: float = 1.0,
                  detail: bool = False, scenario_data: dict[str, Any] | None = None) -> ScenarioRun:
-    """Run one scenario in one layer (``PRE`` or ``POST`` management actions)."""
+    """Run one scenario in one layer (``PRE`` or ``POST`` management actions).
+
+    ``multiplier`` scales the behavioural shocks (1.0 = as configured; used by
+    the reverse stress). ``detail=True`` also returns per-record amounts at
+    each horizon (for lineage).
+    """
     if layer not in (PRE, POST):
         raise ValueError(f"layer must be PRE or POST, got {layer!r}")
     scen = scenario_data if scenario_data is not None else cfg.scenario(scenario_id).data
     hz = {k: int(v) for k, v in cfg.settings.data["horizons"].items()}
     hlist = tuple(sorted(set(hz.values())))
+    # Step 1: contractual flows, cumulative by day (unchanged in every scenario).
     contractual = np.cumsum(inputs.contractual_daily())
+    # Step 2: each behavioural shock module's adjustment, cumulative by day.
     mods: dict[str, np.ndarray] = {}
     details = []
     built = build_modules(inputs, scen)
@@ -168,6 +219,7 @@ def run_scenario(inputs: IlstInputs, cfg: IlstConfig, scenario_id: str, layer: s
         mods[m.name] = out.cumulative
         if detail and out.detail is not None and not out.detail.empty:
             details.append(out.detail)
+    # Step 3 (POST only): non-funding actions, e.g. curtailing re-lending, measured as POST minus PRE inflows.
     fixed: dict[str, np.ndarray] = {}
     if layer == POST:
         inflow = next((m for m in built if m.name == "inflow_rollover"), None)
@@ -176,9 +228,11 @@ def run_scenario(inputs: IlstInputs, cfg: IlstConfig, scenario_id: str, layer: s
                 base = mods["inflow_rollover"]
                 post = inflow.run(multiplier, (), {"curtail": [a]})
                 fixed[a["id"]] = post.cumulative - base
+    # Step 4: stressed path, then counterbalancing capacity (funding.fund) gives the closing position and the wall.
     stressed = contractual + sum(mods.values()) + (sum(fixed.values()) if fixed else 0.0)
     ch, pools = channels(inputs, cfg, scen, layer)
     fr = fund(inputs.cash0, stressed, ch, pools)
+    # Step 5 (optional): per-record detail for lineage.
     det = None
     if detail:
         p = inputs.pieces

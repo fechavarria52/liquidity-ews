@@ -23,6 +23,10 @@ House style: see `CLAUDE.md`. Each touched file is checked with an AST compariso
 - src/liquidity_ews/forecast/backtest.py
 - src/liquidity_ews/forecast/band_calibration.py
 - src/liquidity_ews/forecast/__init__.py
+- src/liquidity_ews/ilst/engine.py
+- src/liquidity_ews/ilst/funding.py
+- src/liquidity_ews/ilst/buffer.py
+- src/liquidity_ews/ilst/reverse.py
 ## Remaining
 
 1. Regulatory core: lcr.py, nsfr.py, stwf.py, rules.py, buckets.py, config.py, vocab.py, schema.py, common.py

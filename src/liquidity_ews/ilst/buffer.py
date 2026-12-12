@@ -1,6 +1,25 @@
-"""Regulation YY liquidity buffer requirement - 12 CFR 252.35(b) (BHC) and 252.157(c)(2) (U.S. IHC).
+"""Compute the Regulation YY liquidity buffer requirement: need, buffer, surplus and binding scenario (12 CFR 252.35(b) BHC, 252.157(c)(2) U.S. IHC).
 
-Text relied on (eCFR, "up to date as of 12/09/2026", fetched 2026-12-11; see docs/decisions.md D-84):
+Plain-English summary:
+    Reg YY requires a buffer of highly liquid assets large enough to meet the
+    net stressed cash-flow need over 30 days under every stress scenario.
+    This module measures, per scenario: the need (stressed outflows minus
+    stressed inflows through day 30, before any HQLA is sold and without
+    management actions), the buffer (cash plus HQLA at the scenario's
+    haircuts), the surplus (buffer minus need), and which scenario binds
+    (smallest surplus). For an IHC it splits the need into external and
+    internal (intragroup) parts.
+
+    What goes in: the ILST inputs, the ILST configuration (YAML) and,
+    optionally, the scenario runs already done. What comes out: a dictionary
+    with the per-scenario table, the asset table, the binding scenario, need,
+    buffer, surplus, status and findings.
+
+    Example: need 40bn, cash 10bn, Level 1 securities 50bn at a 2% haircut
+    (49bn): buffer 59bn, surplus 19bn, status SURPLUS.
+
+Regulatory basis:
+    Text relied on (eCFR, "up to date as of 12/09/2026", fetched 2026-12-11; see docs/decisions.md D-84):
 
 * 252.35(b)(1)-(2): the buffer must be sufficient to meet the projected **net
   stressed cash-flow need** over the 30-day planning horizon under each scenario
@@ -36,6 +55,14 @@ Implementation:
   scenario's monetisation haircut); the part monetisable within 30 days under the
   scenario's daily caps and settlement lags is reported beside it;
 * binding scenario = the one with the smallest surplus (buffer - need).
+
+    Decisions D-84 (text and need measure), D-85 (IHC variant), D-80 (all
+    haircuts, caps and the concentration limit in ``config/ilst/*.yaml`` are
+    illustrative and need firm approval).
+
+How it fits:
+    Called by ilst/run.py; its output feeds the ILST report, the
+    early-warning indicators EWI-07 / EWI-20 and the workbook.
 """
 
 from __future__ import annotations
@@ -50,14 +77,25 @@ from .engine import PRE, run_scenario
 from .inputs import IlstInputs
 from .schema import IlstConfig
 
+# HQLA levels that count as "highly liquid assets" for the IHC intragroup exclusion (252.157(c)(2)(iv)(D)).
 HLA_LEVELS = ("L1", "L2A", "L2B")
 
 
 def regime(inputs: IlstInputs) -> str:
+    """Which rule applies: 252.157(c)(2) for a U.S. IHC, 252.35(b) for a BHC (``entity_type`` in config/firm.yaml)."""
     return "252.157(c)(2) U.S. IHC" if inputs.firm.entity_type == "IHC" else "252.35(b) BHC"
 
 
 def buffer_assets(inputs: IlstInputs, cfg: IlstConfig, scenario: dict[str, Any]) -> pd.DataFrame:
+    """The buffer by asset class: market value, haircut, buffer value, the part monetisable within 30 days.
+
+    Why: 252.35(b)(3)(iii) discounts fair value for credit risk and price
+    volatility; (b)(3)(iv) requires the assets to be monetisable under the
+    scenario. Haircuts, daily caps and settlement lags come from the scenario
+    YAML (``config/ilst/``, illustrative, Decision D-80).
+    Example: 20bn of Level 2A, haircut 15%, daily cap 1bn, settlement lag 2
+    days: buffer value 17bn; monetisable in 30 days = min(20, 1 x 29) x 0.85 = 17bn.
+    """
     mon = scenario["hqla_monetisation"]["classes"]
     st = cfg.settings.data
     rows = [{"asset_class": "CASH", "level": "cash", "diversification_exempt": True, "market_value": inputs.cash0, "haircut": 0.0,
@@ -78,6 +116,11 @@ def buffer_assets(inputs: IlstInputs, cfg: IlstConfig, scenario: dict[str, Any])
 
 
 def _need(cum: np.ndarray) -> tuple[float, float, int]:
+    """(need at day 30, peak need over days 0..30, day of the peak) from a cumulative net cash-flow path.
+
+    A negative cumulative cash flow is a need, so need = max(0, -cumulative).
+    Example: cumulative path ... -50 on day 12, -30 on day 30: day-30 need 30, peak need 50 on day 12.
+    """
     w = cum[:31]
     day30 = max(0.0, float(-w[30]))
     peak = max(0.0, float(-w.min()))
@@ -85,7 +128,11 @@ def _need(cum: np.ndarray) -> tuple[float, float, int]:
 
 
 def buffer_requirement(inputs: IlstInputs, cfg: IlstConfig, runs: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Need, buffer, surplus per scenario and the binding scenario (PRE-action, as the rule requires)."""
+    """Need, buffer, surplus per scenario and the binding scenario (PRE-action, as the rule requires).
+
+    ``need_measure`` ("day30" or "peak") and ``concentration_limit`` come from
+    ``config/ilst/settings.yaml`` (Decision D-84).
+    """
     st = cfg.settings.data["buffer"]
     measure = st["need_measure"]
     rg = regime(inputs)
@@ -95,6 +142,9 @@ def buffer_requirement(inputs: IlstInputs, cfg: IlstConfig, runs: dict[str, Any]
         run = runs[sid] if runs and sid in runs else run_scenario(inputs, cfg, sid, PRE)
         scen = cfg.scenario(sid).data
         cum = run.stressed_cum
+        # Step 1 (IHC, 252.157(c)(2)): external need from non-affiliate flows, plus internal need =
+        # max(0, worst cumulative intragroup need); intragroup flows secured by highly liquid
+        # assets count in neither (Decision D-85). ``np.add.at`` sums amounts into their day slots.
         if inputs.firm.entity_type == "IHC":
             aff = p[p["affiliate"]]
             hla = aff["collateral"].isin(HLA_LEVELS)
@@ -112,9 +162,11 @@ def buffer_requirement(inputs: IlstInputs, cfg: IlstConfig, runs: dict[str, Any]
             if aff.empty:
                 findings.append(Finding("info", "IHC_NO_INTRAGROUP_DATA", f"{sid}: no affiliate (Internal = Y, outside the consolidation scope) flows in the data: internal need = 0", 0.0, "12 CFR 252.157(c)(2)(iv)"))
         else:
+            # Step 1 (BHC, 252.35(b)(2)): need from the whole PRE-action stressed path.
             n30, npk, peak_day = _need(cum)
             need = n30 if measure == "day30" else npk
             external, internal = need, 0.0
+        # Step 2: buffer, surplus and status for this scenario.
         ba = buffer_assets(inputs, cfg, scen).assign(scenario=sid)
         assets.append(ba)
         buf = float(ba["buffer_value"].sum())
@@ -122,6 +174,7 @@ def buffer_requirement(inputs: IlstInputs, cfg: IlstConfig, runs: dict[str, Any]
         rows.append({"scenario": sid, "regime": rg, "need_measure": measure, "net_stressed_need_day30": n30, "net_stressed_need_peak": npk,
                      "peak_day": peak_day, "external_need": external, "internal_need": internal, "need": need, "buffer": buf,
                      "buffer_monetisable_30d": mon30, "surplus": buf - need, "status": "SURPLUS" if buf >= need else "SHORTFALL"})
+        # Step 3: warnings: peak need above day-30 need; buffer not monetisable in time; concentration (252.35(b)(3)(v)).
         if npk > n30 + 1e-6:
             findings.append(Finding("warning", "BUFFER_PEAK_ABOVE_DAY30", f"{sid}: peak 30-day need {npk:,.1f} (day {peak_day}) exceeds the day-30 need {n30:,.1f}", npk - n30, "12 CFR 252.35(b)(2)"))
         if mon30 < need:
@@ -131,6 +184,7 @@ def buffer_requirement(inputs: IlstInputs, cfg: IlstConfig, runs: dict[str, Any]
         for r in conc.itertuples(index=False):
             findings.append(Finding("warning", "BUFFER_CONCENTRATION", f"{sid}: non-exempt securities of {r.asset_class} are {r.non_exempt_share_of_buffer:.1%} of the buffer "
                                     f"(limit {lim:.0%})", r.non_exempt_value, "12 CFR 252.35(b)(3)(v)"))
+    # Step 4: the binding scenario is the one with the smallest surplus.
     t = pd.DataFrame(rows)
     b = t.loc[t["surplus"].idxmin()]
     findings.append(Finding("info", "BUFFER_DIVERSIFICATION", "cash and securities issued or guaranteed by the U.S., a U.S. agency or a U.S. GSE (Appendix III A-1-Q..A-5-Q, G-1-Q..G-3-Q) "
