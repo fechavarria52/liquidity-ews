@@ -1,5 +1,28 @@
 """Deterministic synthetic FR 2052a data for a fictional ~$300bn Category III bank.
 
+Plain-English summary:
+    Makes up a realistic but entirely fictional bank and produces its daily FR
+    2052a report for about a year of business days, ending in a stress episode.
+    "Deterministic" means the same seed (a starting number for the random number
+    generator) always produces byte-identical files, so results can be
+    reproduced. Output: one dict of tables per date (written by storage.py).
+
+    All numbers in this file (balances, drifts, volatilities, run-off and
+    non-roll rates, reserve target, pool sizes, FX rates) are synthetic-data
+    settings chosen to make the test bank behave plausibly. They are not
+    supervisory parameters and do not feed any regulatory factor: the engines take
+    factors only from the reference CSVs and config files.
+
+How it fits:
+    storage.generate() runs :class:`SyntheticBank` and writes the snapshots; the
+    seed and stress settings come from the ``synthetic:`` section of
+    config/firm.yaml (:func:`load_synth_config`).
+
+Run it:
+    ``PYTHONPATH=src python -m liquidity_ews generate --overwrite``
+
+Details:
+
 Everything here is SYNTHETIC. The firm, its counterparties and all balances are
 invented; no real institution is represented.
 
@@ -47,9 +70,13 @@ import pandas as pd
 from . import bizdays, buckets, schema, vocab
 from .config import ConfigError, FirmConfig
 
+# Version of the generator, recorded in the manifest so data can be traced to the code that made it.
 GENERATOR_VERSION = "2.0.0"
 
 #: Fixed synthetic FX rates (USD per unit) used for the rough ratio checks only.
+# Note: Decision D-41 records that these same fixed rates are also used by every
+# engine, the ladder and the projection (one dictionary, so a production run would
+# change one line), so the comment above is narrower than current use.
 FX_RATES_USD: dict[str, float] = {"USD": 1.0, "EUR": 1.08, "GBP": 1.27, "CHF": 1.12, "JPY": 0.0067, "AUD": 0.66, "CAD": 0.73}
 
 #: Products intentionally not generated, with the reason (reported in the manifest and README).
@@ -70,6 +97,8 @@ class SynthError(RuntimeError):
     """Raised when the generator's internal consistency checks fail."""
 
 
+# Reading tip: ``@dataclass(frozen=True)`` makes a dataclass (a simple named
+# container for related fields) that cannot be changed after creation.
 @dataclass(frozen=True)
 class SynthConfig:
     """Generator parameters (``synthetic:`` section of the YAML)."""
@@ -82,6 +111,7 @@ class SynthConfig:
     output_dir: Path = Path("data")
 
     def __post_init__(self) -> None:
+        """Check the settings as soon as the object is created (history >= 2 days, severity 0 to 3, window shorter than history)."""
         if self.history_business_days < 2:
             raise ConfigError("history_business_days must be >= 2")
         if self.stress_severity < 0 or self.stress_severity > 3:
@@ -93,10 +123,14 @@ class SynthConfig:
 
     @property
     def effective_severity(self) -> float:
+        """The stress severity in use: 0 when stress is switched off."""
         return self.stress_severity if self.stress_enabled else 0.0
 
+    # Reading tip: ``@classmethod`` marks a method that builds a new object of the
+    # class (here from the YAML section); it is called as ``SynthConfig.from_dict(...)``.
     @classmethod
     def from_dict(cls, d: dict[str, Any] | None) -> "SynthConfig":
+        """Build the settings from the ``synthetic:`` YAML section; unknown keys are refused, not ignored."""
         d = dict(d or {})
         stress = dict(d.pop("stress", {}) or {})
         unknown = set(d) - {"seed", "history_business_days", "output_dir"}
@@ -141,8 +175,11 @@ class Pos:
     k0: int = 0  # business-day index at origination
     smult: float = 1.0  # cumulative stress multiplier (run-off / non-roll), persists after the shock
 
+    # Reading tip: ``@property`` lets ``pos.table`` be read like a field although it
+    # is computed (here from the product id, for example "O.D.6" is in table "O.D").
     @property
     def table(self) -> str:
+        """The FR 2052a table of this position's product."""
         return vocab.table_of_pid()[self.pid]
 
 
@@ -162,6 +199,10 @@ class Seg:
     draw: float = 0.0  # commitment daily draw rate at full stress intensity
 
 
+# Behaviour of each synthetic segment. Example: "dep_retail_unins" drifts up
+# 0.006% a day in normal times and loses 8% cumulatively over the stress window at
+# severity 1. These describe the made-up bank only; the LCR run-off rates applied
+# to the same deposits come from reference/lcr_mapping.csv (Appendix VI).
 SEGMENTS: dict[str, Seg] = {
     # deposits (O.D) - open balances
     "dep_retail_ins": Seg("deposit", drift=0.00008, vol=0.0012, ivol=0.0006, season="retail", runoff=0.01),
@@ -228,6 +269,7 @@ RETAIL_TYPES = ("Retail", "Small Business")
 
 
 def _business_line(pid: str, attrs: dict[str, Any]) -> str:
+    """Business line label of a synthetic record (Treasury, Markets, Consumer Banking or Commercial Banking), chosen by product and counterparty."""
     t = pid.split(".")[0] + "." + pid.split(".")[1]
     cp = attrs.get("counterparty")
     if t in ("I.A",) or pid in ("I.U.1", "I.U.2", "I.U.3", "I.U.4", "I.U.8", "O.W.9", "O.W.10", "O.S.5", "O.S.6", "O.W.11", "O.W.12", "O.W.14", "O.W.8", "O.W.16"):
@@ -243,6 +285,11 @@ class SyntheticBank:
     """The fictional bank's position book and its daily evolution."""
 
     def __init__(self, firm: FirmConfig, synth: SynthConfig) -> None:
+        """Set up the dates, the stress window and the random number generator, then build the opening balance sheet.
+
+        The reserve target and pledge pool sizes below are synthetic settings
+        (USD millions) for the made-up bank.
+        """
         self.firm = firm
         self.cfg = synth
         self.rng = np.random.default_rng(synth.seed)
@@ -263,6 +310,7 @@ class SyntheticBank:
 
     # ------------------------------------------------------------------ utils
     def _cp_ids(self, cp: str | None, n: int) -> list[str | None]:
+        """Draw ``n`` synthetic counterparty ids for a counterparty type, a few names being much more frequent than others (so concentration is realistic). None for retail."""
         if cp is None or cp in RETAIL_TYPES or cp not in CP_POOLS:
             return [None] * n
         prefix, size = CP_POOLS[cp]
@@ -273,13 +321,16 @@ class SyntheticBank:
         return [f"{prefix}-{int(i) + 1:04d}" for i in draws]
 
     def _weights(self, n: int, sigma: float = 0.6) -> np.ndarray:
+        """Random positive weights summing to 1, used to split a total balance into ``n`` positions of uneven size."""
         w = self.rng.lognormal(0.0, sigma, size=n)
         return w / w.sum()
 
     def _mat(self, days: int) -> dt.date:
+        """Maturity date ``days`` calendar days from today, rolled to the next business day."""
         return bizdays.next_business_day(self.day + dt.timedelta(days=max(1, int(days))))
 
     def _draw_tenor(self, lo: int, hi: int, shorten: float = 0.0) -> int:
+        """Draw a tenor (original term in days) between ``lo`` and ``hi``; in stress, ``shorten`` cuts it (0.5 halves it)."""
         if hi <= lo:
             t = lo
         elif hi / max(lo, 1) > 8:
@@ -381,6 +432,7 @@ class SyntheticBank:
 
         # ---------------- I.U: unsecured loans and placements (Risk Weight decimal)
         def loan(pid: str, total: float, n: int, cp: str, rw: float, tenor: tuple[int, int], seg: str = "loan", **kw: Any) -> list[Pos]:
+            """Add ``n`` loan positions totalling ``total`` (an asset; growth costs cash)."""
             return add(pid, total, n, D(counterparty=cp, risk_weight=rw, **kw), seg, tenor, A)
 
         self.cards = loan("I.U.5", 12000, 1, "Retail", 1.0, (1, 1))
@@ -456,6 +508,7 @@ class SyntheticBank:
 
         # ---------------- O.D: deposits
         def dep(pid: str, total: float, n: int, cp: str, insured: str, seg: str, mat: Any = "open", side: str = L, **kw: Any) -> list[Pos]:
+            """Add ``n`` deposit positions (O.D) totalling ``total`` (a liability; growth brings cash)."""
             sigma = kw.pop("sigma", 0.6)
             return add(pid, total, n, D(counterparty=cp, insured=insured, trigger=kw.pop("trigger", N), **kw), seg, mat, side, sigma=sigma)
 
@@ -501,6 +554,7 @@ class SyntheticBank:
 
         # ---------------- O.W: wholesale funding
         def wf(pid: str, total: float, n: int, cp: str | None, seg: str, tenor: Any, side: str | None = L, **kw: Any) -> list[Pos]:
+            """Add ``n`` unsecured wholesale funding positions (O.W)."""
             a = D(**kw)
             if cp is not None:
                 a["counterparty"] = cp
@@ -534,6 +588,7 @@ class SyntheticBank:
 
         # ---------------- O.S: secured funding
         def sf(pid: str, total: float, n: int, cp: str | None, cc: str, seg: str, tenor: Any, cv: float, side: str | None = L, **kw: Any) -> list[Pos]:
+            """Add ``n`` secured funding positions (O.S) with collateral class ``cc`` and collateral value ratio ``cv``."""
             a = D(collateral_class=cc, treasury_control=kw.pop("tc", Y), settlement=kw.pop("settlement", "Bilateral"), rehypothecated=kw.pop("rehyp", N), **kw)
             if cp is not None:
                 a["counterparty"] = cp
@@ -557,6 +612,7 @@ class SyntheticBank:
 
         # ---------------- O.O: other outflows (commitments, collateral, interest)
         def oo(pid: str, total: float, n: int, cp: str | None, seg: str, mat: Any, **kw: Any) -> list[Pos]:
+            """Add ``n`` other outflow positions (O.O, for example commitments and collateral)."""
             a = D(**kw)
             if cp is not None:
                 a["counterparty"] = cp
@@ -595,6 +651,7 @@ class SyntheticBank:
 
         # ---------------- S.DC: derivatives and collateral stocks
         def dc(pid: str, total: float, n: int, seg: str, **kw: Any) -> list[Pos]:
+            """Add ``n`` derivatives and collateral positions (S.DC); no cash effect."""
             return add(pid, total, n, D(**kw), seg, "open", None)
 
         otc, cleared = "OTC - Bilateral", "OTC - Centralized (Principal)"
@@ -691,6 +748,7 @@ class SyntheticBank:
 
     @staticmethod
     def _usd(p: Pos) -> float:
+        """USD rate of the position's currency (fixed synthetic rate)."""
         return FX_RATES_USD[p.attrs.get("currency", "USD")]
 
     # ------------------------------------------------------------------ dynamics
@@ -702,6 +760,7 @@ class SyntheticBank:
         return self.cfg.effective_severity * min(1.0, k / 5.0)
 
     def _season(self, kind: str, d: dt.date) -> float:
+        """Day-of-week and month-end seasonal factor for retail or corporate balances (1.0 = no effect)."""
         if kind == "none":
             return 1.0
         wd = d.weekday()
@@ -902,12 +961,14 @@ class SyntheticBank:
         return out
 
     def _claims_by_class(self) -> dict[str, float]:
+        """Total claims on owned securities (encumbrance) by collateral class."""
         agg: dict[str, float] = {}
         for cc, v, _, _ in self._claims():
             agg[cc] = agg.get(cc, 0.0) + v
         return agg
 
     def _bucket(self, mat: dt.date) -> str:
+        """FR 2052a maturity bucket label of a maturity date, counted from today."""
         days = (mat - self.day).days
         return buckets.bucket_for_days(days) if days >= 1 else buckets.DAY_BUCKETS[0]
 
@@ -956,6 +1017,7 @@ class SyntheticBank:
         self.cap_dw.amount = max(0.0, self.dw_pool - dw_out * 1.50)
 
         def base_row(p: Pos) -> dict[str, Any]:
+            """The common fields of one output record (entity, product, attributes)."""
             r: dict[str, Any] = {"reporting_entity": ent, "product": p.pid}
             r.update({k: v for k, v in p.attrs.items() if v is not None})
             t = p.table
@@ -1042,10 +1104,12 @@ class SyntheticBank:
         return out
 
     def _longest_bucket(self, pid: str) -> str | None:
+        """Maturity bucket of the longest-dated live position of a product."""
         mats = [p.mat for p in self.positions if p.pid == pid and p.amount > 0 and p.mat is not None]
         return self._bucket(max(mats)) if mats else None
 
     def _mat_label(self, p: Pos) -> str:
+        """Maturity bucket label of a position (Open, Perpetual or the bucket of its maturity date)."""
         if p.mode == "open":
             return buckets.OPEN
         if p.mode == "perpetual":
@@ -1060,7 +1124,12 @@ class SyntheticBank:
 
     # ------------------------------------------------------------------ run
     def run(self) -> Iterator[tuple[dt.date, dict[str, pd.DataFrame]]]:
-        """Yield (date, snapshot) for every business day of the history, oldest first."""
+        """Yield (date, snapshot) for every business day of the history, oldest first.
+
+        Reading tip: ``yield`` makes this a generator (it hands back one date's
+        snapshot at a time as the caller loops, instead of building all of them in
+        memory first).
+        """
         for k, d in enumerate(self.dates):
             if k > 0:
                 self.k = k
@@ -1123,6 +1192,7 @@ def _finalize(table: str, rows: list[dict[str, Any]]) -> pd.DataFrame:
         recs = [r for r in recs if max(abs(r[c]) if r[c] is not None else 0.0 for c in amount_cols) >= 0.01]
 
     def sort_key(r: dict[str, Any]) -> tuple[Any, ...]:
+        """Sort order of records: product number, then maturity bucket, then the key fields (fixed order gives identical files)."""
         b = r.get("maturity_bucket")
         return (
             int(r["product"].split(".")[2]),
@@ -1142,6 +1212,7 @@ def _finalize(table: str, rows: list[dict[str, Any]]) -> pd.DataFrame:
 
 
 def products_generated(snapshots: list[dict[str, pd.DataFrame]]) -> list[str]:
+    """FR 2052a products that appear in any of the snapshots, in product-id order."""
     seen: set[str] = set()
     for snap in snapshots:
         for t, df in snap.items():
