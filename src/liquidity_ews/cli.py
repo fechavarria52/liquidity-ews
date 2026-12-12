@@ -422,6 +422,13 @@ def cmd_backtest(args: argparse.Namespace) -> int:
     with pd.option_context("display.width", 250):
         cols = ["sample", "horizon", "n_forecasts", "mape", "bias", "n_banded", "coverage", "exceed_rate", "kupiec_lr", "kupiec_pvalue", "escalate"]
         print(m[m["segment"] == "ALL"][cols].round(4).to_string(index=False))
+    if getattr(args, "compare_bands", False) and stress.get("enabled"):
+        from .forecast import band_calibration as bc
+
+        cmp_ = bc.comparison(panel, settings, stress["start"])
+        cmp_.to_csv(out / "band_comparison.csv", index=False)
+        print("band widening (interim compensating control IC-01), before / after:")
+        print(cmp_[cmp_["sample"] != "all"][["parameterisation", "sample", "horizon", "coverage", "exceed_rate", "kupiec_pvalue", "median_rel_band_width_pre_stress"]].round(4).to_string(index=False))
     mon = b["baseline_monitor"]
     print(f"2-day band flags: {int(mon['flag'].sum())} segment-days; first flag date {mon.loc[mon['flag'], 'date'].min() if mon['flag'].any() else None}")
     from .controls.audit import hash_frames
@@ -624,6 +631,7 @@ def build_parser() -> argparse.ArgumentParser:
     _common(b)
     b.add_argument("--settings", type=Path, default=None, help="forecast settings YAML (default: config/forecast.yaml)")
     b.add_argument("--out-dir", type=Path, help="default: <data>/results/backtest")
+    b.add_argument("--compare-bands", action="store_true", help="also write band_comparison.csv: before (band_inflation 1.0) / after (configured) coverage and Kupiec")
     b.set_defaults(func=cmd_backtest)
     i = sub.add_parser("ilst", help="internal liquidity stress test (Reg YY): survival horizon, waterfall, buffer, reverse stress, PRE/POST actions")
     _common(i)

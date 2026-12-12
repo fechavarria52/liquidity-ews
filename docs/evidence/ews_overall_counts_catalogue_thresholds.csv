@@ -1,0 +1,5 @@
+window,overall_state,0
+pre-stress,AMBER,81
+pre-stress,RED,144
+stress,BREACH,2
+stress,RED,23

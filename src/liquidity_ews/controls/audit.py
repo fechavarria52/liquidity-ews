@@ -40,7 +40,14 @@ Event types (:data:`EVENT_TYPES`) and when they are written automatically:
 * ``RECONCILIATION`` / ``PUBLICATION`` - reconciliation result and whether the
   ratios were published, blocked or published under an override;
 * ``VALIDATION_RUN`` - an independent validation report was produced;
-* ``REVIEW_DECISION`` - reserved for step 4 (reviewer sign-off).
+* ``REVIEW_DECISION`` / ``REVIEW_APPROVAL`` - step 4 reviewer sign-off (spec 04 B.3.4 / B.3.5):
+  a 1LoD decision (acknowledge / edit / escalate / override / rerun) and the 2LoD approval or
+  rejection of an override or a red flag (:mod:`liquidity_ews.review`);
+* ``EXPLANATION_DRAFT`` - an explanation draft (AI or template) with model id, prompt template
+  version, payload and output hashes and the C3 check results (:mod:`liquidity_ews.explain`);
+* ``EWS_RUN`` is not a separate type: an EWS run is an ``ENGINE_RUN`` with engine ``ews``.
+
+:meth:`AuditLog.append_many` appends a batch under one lock (one chain, same record format).
 """
 
 from __future__ import annotations
@@ -64,7 +71,7 @@ LOG_NAME = "audit_log.jsonl"
 HEAD_NAME = "audit_head.json"
 
 EVENT_TYPES = ("ENGINE_RUN", "ASSUMPTION_REGISTERED", "ASSUMPTION_CHANGE", "OVERRIDE", "OVERRIDE_REVOKED", "THRESHOLD_BREACH",
-               "RECONCILIATION", "PUBLICATION", "VALIDATION_RUN", "REVIEW_DECISION")
+               "RECONCILIATION", "PUBLICATION", "VALIDATION_RUN", "REVIEW_DECISION", "REVIEW_APPROVAL", "EXPLANATION_DRAFT")
 REASON_CODES = ("DATA_ERROR", "TIMING_ONE_OFF", "KNOWN_EVENT", "THRESHOLD_CALIBRATION", "OTHER")  # spec 04 B.3.4
 
 #: Every record has all of these keys (``None`` when not applicable). Spec 04 B.3.5 fields included for step 4.
@@ -179,34 +186,46 @@ class AuditLog:
 
     def append(self, event_type: str, summary: str, **fields: Any) -> dict[str, Any]:
         """Append one record (unknown field names are an error; event-specific data go in ``details``)."""
-        if event_type not in EVENT_TYPES:
-            raise AuditError(f"unknown event type {event_type!r}")
-        bad = set(fields) - set(FIELDS)
-        if bad:
-            raise AuditError(f"unknown audit fields {sorted(bad)} (put event-specific data in details=...)")
+        return self.append_many([(event_type, summary, fields)])[0]
+
+    def append_many(self, items: list[tuple[str, str, Mapping[str, Any]]]) -> list[dict[str, Any]]:
+        """Append ``(event_type, summary, fields)`` records in order under one lock (same chain and checks as :meth:`append`)."""
+        for event_type, _, fields in items:
+            if event_type not in EVENT_TYPES:
+                raise AuditError(f"unknown event type {event_type!r}")
+            bad = set(fields) - set(FIELDS)
+            if bad:
+                raise AuditError(f"unknown audit fields {sorted(bad)} (put event-specific data in details=...)")
+        if not items:
+            return []
         with self._locked():
             seq, prev = self._tail()
             if self.head_path.exists():
                 head = json.loads(self.head_path.read_text())
                 if int(head["seq"]) != seq or head["record_hash"] != prev:
                     raise AuditError(f"audit log tail (seq {seq}) does not match the head anchor (seq {head['seq']}): log truncated or edited; run `audit verify`")
-            rec: dict[str, Any] = {k: None for k in FIELDS}
-            rec.update(fields)
-            rec.update(schema_version=SCHEMA_VERSION, seq=seq + 1, log_id=str(uuid.uuid4()),
-                       timestamp_utc=dt.datetime.now(dt.timezone.utc).isoformat(timespec="microseconds"), event_type=event_type,
-                       summary=summary, prev_hash=prev)
-            if rec["actor"] is None:
-                rec["actor"] = default_actor()
-            rec = json.loads(canonical(rec))  # normalise types (dates, numpy) exactly as hashed
-            rec["record_hash"] = record_hash(rec)
+            out, lines = [], []
+            for event_type, summary, fields in items:
+                rec: dict[str, Any] = {k: None for k in FIELDS}
+                rec.update(fields)
+                rec.update(schema_version=SCHEMA_VERSION, seq=seq + 1, log_id=str(uuid.uuid4()),
+                           timestamp_utc=dt.datetime.now(dt.timezone.utc).isoformat(timespec="microseconds"), event_type=event_type,
+                           summary=summary, prev_hash=prev)
+                if rec["actor"] is None:
+                    rec["actor"] = default_actor()
+                rec = json.loads(canonical(rec))  # normalise types (dates, numpy) exactly as hashed
+                rec["record_hash"] = record_hash(rec)
+                seq, prev = rec["seq"], rec["record_hash"]
+                out.append(rec)
+                lines.append(canonical(rec) + b"\n")
             with open(self.path, "ab") as fh:
-                fh.write(canonical(rec) + b"\n")
+                fh.write(b"".join(lines))
                 fh.flush()
                 os.fsync(fh.fileno())
             tmp = self.head_path.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"seq": rec["seq"], "record_hash": rec["record_hash"]}))
+            tmp.write_text(json.dumps({"seq": seq, "record_hash": prev}))
             os.replace(tmp, self.head_path)
-            return rec
+            return out
 
     def put_blob(self, content: str | bytes) -> str:
         b = content.encode() if isinstance(content, str) else content

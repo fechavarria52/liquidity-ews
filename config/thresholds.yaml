@@ -1,0 +1,278 @@
+# EWS threshold set (spec 04 B.1 / indicators.csv). ILLUSTRATIVE AND UNCALIBRATED.
+#
+# Every value below is a placeholder taken from the catalogue (indicators.csv) or, where the catalogue
+# leaves a limit to the firm ("approved limit", "$ limit", "target"), set from the synthetic history and
+# marked "placeholder". None has been calibrated against the firm's risk tolerance, stress-test results
+# or history, and none is approved. Senior management sets the limits (252.34(c)(5)); the ALCO / risk
+# committee approves the tolerance-linked levels (spec 04 B.1, B.4 item 1). Changes to this file are
+# detected and logged (ASSUMPTION_CHANGE with diff) at every `ews` / `daily-run`.
+#
+# Units: ratios and shares as decimals (1.15 = 115%), changes in percentage points as decimals
+# (-0.05 = -5pp), percentage changes as decimals (-0.02 = -2%), USD millions, days.
+# Rule kinds: level (value of the day) / trend (change, z-score, consecutive days, baseline band).
+#
+# TUNING NOTE (step 4, D-103). A first run with the catalogue values left the synthetic firm AMBER or RED on
+# every business-as-usual day (overall RED on 144 of 225 pre-stress days; EWI-15/16/18/20/25 amber or red on
+# almost every day; docs/evidence/ews_status_counts_catalogue_thresholds.csv). Only the rules marked
+# "TUNED" below were moved, and only where the synthetic BAU distribution sat inside the catalogue's amber /
+# red band; the data were not changed. Tuned values are placed just outside the observed BAU range - a fit to
+# synthetic data, NOT a calibration to the firm's risk tolerance.
+version: "EWS-2026.12-v1"
+owner: "Liquidity Risk Management (synthetic placeholder owner)"
+approval_status: "DRAFT - not approved"
+calibration_status: "ILLUSTRATIVE - UNCALIBRATED"
+settings:
+  z_window: 60                       # robust z-score window (business days)
+  z_min_obs: 20
+  min_share_counterparty_type: 0.05  # EWI-11: a counterparty type must be >= 5% of the balance to trigger the single-type rule
+  min_share_draw_concentration: 0.10 # EWI-24: same for undrawn commitments
+  fx_significance: 0.05              # EWI-22: significant currency = >= 5% of outflow-table maturity amounts
+  fx_include_reporting_currency: false  # EWI-22: USD coverage is the LCR (EWI-01); kept as information only (D-102)
+  ewi19_exclude_non_maturity_deposits: true   # EWI-19: Open-maturity O.D excluded (monitored by EWI-09..12), D-101
+  three_amber_same_category_is_red: true      # B.3.6
+  disputes_materiality_ratio: 0.001 # EWI-23: rising disputes count only when disputes >= 0.1% of HQLA (TUNED, D-103)
+  peak_doubling_min_ratio: 0.01      # EWI-21: the doubling rule needs a peak of at least 1% of HQLA (TUNED, D-103)
+  projection:
+    scenario: BAU                    # forecast roll-forward (B.2.3) used for the "projected" LCR / NSFR / surplus
+    days: [30]                       # projected days evaluated in a daily run (day 0 = actual is always included)
+    in_history: false                # BAU roll-forward is flat by construction (D-75): not re-run for every history date (D-105)
+indicators:
+  EWI-01:
+    primary_metric: lcr
+    display: pct
+    rules:
+      - {id: EWI-01.R1, status: RED, kind: level, metric: lcr, op: "<", value: 1.05, text: "LCR below the early-warning floor (105%)"}
+      - {id: EWI-01.A1, status: AMBER, kind: level, metric: lcr, op: "<", value: 1.10, text: "LCR below the internal target (110%; TUNED from 115%, = forecast.yaml internal target)"}
+    breach:
+      - {id: EWI-01.B1, kind: level, metric: lcr, op: "<", value: 1.00, requires: lcr_subject, text: "LCR below the 100% minimum (12 CFR 249.10; notification 249.40(a))"}
+      - {id: EWI-01.B2, kind: level, metric: lcr_projected_min, op: "<", value: 1.00, requires: lcr_subject, text: "projected LCR below 100% within 30 days (BAU roll-forward)"}
+  EWI-02:
+    primary_metric: dlcr_5d
+    display: pp
+    rules:
+      - {id: EWI-02.R1, status: RED, kind: trend, metric: dlcr_5d, op: "<=", value: -0.10, text: "LCR down 10pp or more in 5 days"}
+      - {id: EWI-02.R2, status: RED, kind: trend, metric: z_lcr, op: "<=", value: -4.0, text: "LCR robust z-score <= -4 (60 days; TUNED from -3)"}
+      - {id: EWI-02.A1, status: AMBER, kind: trend, metric: dlcr_5d, op: "<=", value: -0.05, text: "LCR down 5pp or more in 5 days"}
+      - {id: EWI-02.A2, status: AMBER, kind: trend, metric: dlcr_1d, op: "<=", value: -0.03, text: "LCR down 3pp or more in 1 day"}
+      - {id: EWI-02.A3, status: AMBER, kind: trend, metric: z_lcr, op: "<=", value: -3.0, text: "LCR robust z-score <= -3 (60 days; TUNED from -2: month-end noise)"}
+  EWI-03:
+    primary_metric: nsfr
+    display: pct
+    rules:
+      - {id: EWI-03.R1, status: RED, kind: level, metric: nsfr, op: "<", value: 1.03, text: "NSFR below the floor (103%)"}
+      - {id: EWI-03.A1, status: AMBER, kind: level, metric: nsfr, op: "<", value: 1.10, text: "NSFR below the internal target (110%)"}
+    breach:
+      - {id: EWI-03.B1, kind: level, metric: nsfr, op: "<", value: 1.00, requires: nsfr_subject, text: "NSFR below the 100% minimum (12 CFR 249.100; notification 249.110)"}
+      - {id: EWI-03.B2, kind: level, metric: nsfr_projected_min, op: "<", value: 1.00, requires: nsfr_subject, text: "projected NSFR below 100% within 30 days (BAU roll-forward)"}
+  EWI-04:
+    primary_metric: dnsfr_20d
+    display: pp
+    rules:
+      - {id: EWI-04.R1, status: RED, kind: trend, metric: dnsfr_20d, op: "<=", value: -0.06, text: "NSFR down 6pp or more in 20 days"}
+      - {id: EWI-04.A1, status: AMBER, kind: trend, metric: dnsfr_20d, op: "<=", value: -0.03, text: "NSFR down 3pp or more in 20 days"}
+  EWI-05:
+    primary_metric: surplus_pct
+    display: pct
+    rules:
+      - {id: EWI-05.R1, status: RED, kind: level, metric: surplus_projected_min_usd, op: "<", value: 0.0, text: "projected HQLA surplus negative within 30 days"}
+      - {id: EWI-05.R2, status: RED, kind: level, metric: surplus_usd, op: "<", value: 0.0, text: "HQLA surplus negative"}
+      - {id: EWI-05.A1, status: AMBER, kind: level, metric: surplus_pct, op: "<", value: 0.10, text: "HQLA surplus below the target of 10% of TNCO (TUNED from 15%, consistent with EWI-01)"}
+      - {id: EWI-05.A2, status: AMBER, kind: level, metric: surplus_projected_min_pct, op: "<", value: 0.10, text: "projected minimum surplus below 10% of TNCO (TUNED from 15%)"}
+  EWI-06:
+    primary_metric: l1_share
+    display: pct
+    rules:
+      - {id: EWI-06.R1, status: RED, kind: level, metric: l1_share, op: "<", value: 0.50, text: "Level 1 share below 50%"}
+      - {id: EWI-06.R2, status: RED, kind: level, metric: cap_use_max, op: ">=", value: 0.95, text: "Level 2 / 2B cap use 95% or more (cap excess imminent)"}
+      - {id: EWI-06.A1, status: AMBER, kind: level, metric: l1_share, op: "<", value: 0.70, text: "Level 1 share below 70%"}
+      - {id: EWI-06.A2, status: AMBER, kind: level, metric: cap_use_max, op: ">=", value: 0.80, text: "Level 2 / 2B cap use 80% or more"}
+      - {id: EWI-06.A3, status: AMBER, kind: level, metric: max_non_l1_class_share, op: ">", value: 0.25, text: "a single non-Level-1 collateral class above 25% of HQLA"}
+  EWI-07:
+    primary_metric: ula_coverage
+    display: pct
+    rules:
+      - {id: EWI-07.R1, status: RED, kind: level, metric: ula_coverage, op: "<", value: 1.00, text: "Reg YY buffer below the 30-day net stressed need"}
+      - {id: EWI-07.A1, status: AMBER, kind: level, metric: ula_coverage, op: "<", value: 1.10, text: "Reg YY buffer below 110% of the 30-day net stressed need"}
+  EWI-08:
+    primary_metric: enc_ratio
+    display: pct
+    rules:
+      - {id: EWI-08.R1, status: RED, kind: level, metric: enc_ratio, op: ">=", value: 0.40, text: "encumbrance 40% or more"}
+      - {id: EWI-08.R2, status: RED, kind: trend, metric: d_enc_5d, op: ">=", value: 0.06, text: "encumbrance up 6pp or more in 5 days"}
+      - {id: EWI-08.A1, status: AMBER, kind: level, metric: enc_ratio, op: ">=", value: 0.30, text: "encumbrance 30% or more"}
+      - {id: EWI-08.A2, status: AMBER, kind: trend, metric: d_enc_5d, op: ">=", value: 0.03, text: "encumbrance up 3pp or more in 5 days"}
+  EWI-09:
+    primary_metric: d5d_pct
+    display: pct_change
+    rules:
+      - {id: EWI-09.R1, status: RED, kind: trend, metric: d5d_pct, op: "<=", value: -0.05, text: "retail / small business deposits down 5% or more in 5 days"}
+      - {id: EWI-09.R2, status: RED, kind: trend, metric: d1d_pct, op: "<=", value: -0.02, text: "retail / small business deposits down 2% or more in 1 day"}
+      - {id: EWI-09.R3, status: RED, kind: trend, metric: band_breach_extreme, op: ">=", value: 1, text: "balance below the baseline 1% band"}
+      - {id: EWI-09.A1, status: AMBER, kind: trend, metric: band_flag, op: ">=", value: 1, text: "balance below the baseline 5% band 2 days running"}
+      - {id: EWI-09.A2, status: AMBER, kind: trend, metric: d5d_pct, op: "<=", value: -0.02, text: "retail / small business deposits down 2% or more in 5 days"}
+  EWI-10:
+    primary_metric: d5d_pct
+    display: pct_change
+    rules:
+      - {id: EWI-10.R1, status: RED, kind: trend, metric: d5d_pct, op: "<=", value: -0.07, text: "uninsured deposits down 7% or more in 5 days"}
+      - {id: EWI-10.R2, status: RED, kind: trend, metric: d1d_pct, op: "<=", value: -0.03, text: "uninsured deposits down 3% or more in 1 day"}
+      - {id: EWI-10.A1, status: AMBER, kind: trend, metric: d5d_pct, op: "<=", value: -0.03, text: "uninsured deposits down 3% or more in 5 days"}
+      - {id: EWI-10.A2, status: AMBER, kind: trend, metric: d_share_20d, op: ">=", value: 0.03, text: "uninsured share up 3pp or more in 20 days"}
+  EWI-11:
+    primary_metric: d5d_pct
+    display: pct_change
+    rules:
+      - {id: EWI-11.R1, status: RED, kind: trend, metric: d5d_pct, op: "<=", value: -0.10, text: "wholesale deposits down 10% or more in 5 days"}
+      - {id: EWI-11.R2, status: RED, kind: trend, metric: max_cp_drop_5d, op: ">=", value: 0.15, text: "a single counterparty type (>= 5% of balances) down 15% or more in 5 days"}
+      - {id: EWI-11.R3, status: RED, kind: trend, metric: band_breach_extreme, op: ">=", value: 1, text: "balance below the baseline 1% band"}
+      - {id: EWI-11.A1, status: AMBER, kind: trend, metric: band_flag, op: ">=", value: 1, text: "balance below the baseline 5% band 2 days running"}
+      - {id: EWI-11.A2, status: AMBER, kind: trend, metric: d5d_pct, op: "<=", value: -0.05, text: "wholesale deposits down 5% or more in 5 days"}
+  EWI-12:
+    primary_metric: share
+    display: pct
+    rules:
+      - {id: EWI-12.R1, status: RED, kind: level, metric: share, op: ">", value: 0.25, text: "share above the approved limit (25%, placeholder)"}
+      - {id: EWI-12.R2, status: RED, kind: trend, metric: d5d_pct, op: "<", value: -0.10, text: "down more than 10% in 5 days"}
+      - {id: EWI-12.A1, status: AMBER, kind: level, metric: share, op: ">", value: 0.225, text: "share above 90% of the approved limit"}
+      - {id: EWI-12.A2, status: AMBER, kind: trend, metric: d20d_pct, op: ">", value: 0.10, text: "growth above 10% in 20 days (reliance on less stable funding)"}
+      - {id: EWI-12.A3, status: AMBER, kind: trend, metric: d20d_pct, op: "<", value: -0.10, text: "decline beyond 10% in 20 days"}
+  EWI-13:
+    primary_metric: trigger_ratio
+    display: pct
+    rules:
+      - {id: EWI-13.R1, status: RED, kind: level, metric: trigger_ratio, op: ">", value: 0.10, text: "trigger-bearing deposits above 10% of HQLA"}
+      - {id: EWI-13.R2, status: RED, kind: level, metric: rating_watch, op: ">=", value: 1, text: "trigger event approaching (negative rating watch, manual input EWI-X3)"}
+      - {id: EWI-13.A1, status: AMBER, kind: level, metric: trigger_ratio, op: ">=", value: 0.05, text: "trigger-bearing deposits 5% of HQLA or more"}
+  EWI-14:
+    primary_metric: proxy_ratio
+    display: pct
+    rules:
+      - {id: EWI-14.R1, status: RED, kind: level, metric: proxy_ratio, op: ">=", value: 1.00, text: "daily wSTWF at or above the next category threshold"}
+      - {id: EWI-14.A1, status: AMBER, kind: level, metric: proxy_ratio, op: ">=", value: 0.95, text: "daily wSTWF within 95-100% of the next category threshold (TUNED from 85%: the synthetic firm runs at 85-95% of $75bn)"}
+  EWI-15:
+    primary_metric: hhi
+    display: ratio
+    rules:
+      - {id: EWI-15.R1, status: RED, kind: level, metric: hhi, op: ">", value: 0.27, text: "HHI across counterparty types above 0.27 (TUNED from 0.25)"}
+      - {id: EWI-15.R2, status: RED, kind: level, metric: top1_share, op: ">", value: 0.20, text: "top single name above the limit (20% of funding, placeholder)"}
+      - {id: EWI-15.A1, status: AMBER, kind: level, metric: hhi, op: ">=", value: 0.245, text: "HHI across counterparty types 0.245 or more (TUNED from 0.20: BAU HHI 0.231-0.239)"}
+      - {id: EWI-15.A2, status: AMBER, kind: level, metric: top1_share, op: ">", value: 0.16, text: "top single name above 80% of the limit"}
+  EWI-16:
+    primary_metric: m30_share
+    display: pct
+    rules:
+      - {id: EWI-16.R1, status: RED, kind: level, metric: m30_share, op: ">", value: 0.40, text: "more than 40% of wholesale funding matures within 30 days (TUNED from 35%)"}
+      - {id: EWI-16.R2, status: RED, kind: level, metric: m30_usd, op: ">", value: 40000, text: "wholesale funding maturing within 30 days above the $ limit (USD 40bn, placeholder)"}
+      - {id: EWI-16.A1, status: AMBER, kind: level, metric: m30_share, op: ">=", value: 0.35, text: "35% or more of wholesale funding matures within 30 days (TUNED from 25%: BAU 25-36%)"}
+      - {id: EWI-16.A2, status: AMBER, kind: level, metric: m30_usd, op: ">", value: 32000, text: "above 80% of the $ limit"}
+  EWI-17:
+    primary_metric: wam_days
+    display: days
+    rules:
+      - {id: EWI-17.R1, status: RED, kind: trend, metric: d20d_pct, op: "<=", value: -0.20, text: "WAM down 20% or more in 20 days"}
+      - {id: EWI-17.R2, status: RED, kind: level, metric: wam_days, op: "<", value: 270, text: "WAM below the floor (270 days, placeholder)"}
+      - {id: EWI-17.A1, status: AMBER, kind: trend, metric: d20d_pct, op: "<=", value: -0.10, text: "WAM down 10% or more in 20 days"}
+      - {id: EWI-17.A2, status: AMBER, kind: level, metric: wam_days, op: "<", value: 365, text: "WAM below the target (365 days, placeholder)"}
+  EWI-18:
+    primary_metric: nonhqla_share
+    display: pct
+    rules:
+      - {id: EWI-18.R1, status: RED, kind: level, metric: nonhqla_share, op: ">", value: 0.55, text: "more than 55% of short-term secured funding against non-HQLA (TUNED from 30%)"}
+      - {id: EWI-18.R2, status: RED, kind: trend, metric: os30_d5d_pct, op: "<", value: -0.30, text: "rollover failure: short-term secured funding down more than 30% in 5 days (TUNED from 15%: BAU swings to -29%)"}
+      - {id: EWI-18.A1, status: AMBER, kind: level, metric: nonhqla_share, op: ">=", value: 0.48, text: "48% or more of short-term secured funding against non-HQLA (TUNED from 20%: BAU 16-47%, FHLB advances)"}
+      - {id: EWI-18.A2, status: AMBER, kind: trend, metric: d_share_5d, op: ">=", value: 0.15, text: "non-HQLA share up 15pp or more in 5 days (TUNED from 5pp)"}
+      - {id: EWI-18.A3, status: AMBER, kind: trend, metric: os30_d5d_pct, op: "<", value: -0.15, text: "short-term secured funding down more than 15% in 5 days (catalogue rollover-failure level, kept as AMBER)"}
+  EWI-19:
+    primary_metric: max_gap_ratio
+    display: pct
+    rules:
+      - {id: EWI-19.R1, status: RED, kind: level, metric: max_gap_ratio, op: ">", value: 0.80, text: "negative cumulative contractual gap above 80% of ULA at some horizon"}
+      - {id: EWI-19.A1, status: AMBER, kind: level, metric: max_gap_ratio, op: ">=", value: 0.50, text: "negative cumulative contractual gap 50% of ULA or more at some horizon"}
+  EWI-20:
+    primary_metric: min_survival_days
+    display: days
+    rules:
+      - {id: EWI-20.R1, status: RED, kind: level, metric: min_survival_days, op: "<", value: 30, text: "ILST survival horizon below 30 days in some scenario (PRE actions)"}
+      - {id: EWI-20.A1, status: AMBER, kind: level, metric: min_survival_days, op: "<", value: 50, text: "ILST survival horizon below 50 days in some scenario (PRE actions; TUNED from 90: illustrative COMBINED scenario gives 54-83 days in BAU)"}
+  EWI-21:
+    primary_metric: peak_ratio
+    display: pct
+    rules:
+      - {id: EWI-21.R1, status: RED, kind: level, metric: peak_ratio, op: ">", value: 0.10, text: "peak-day cumulative outflow above day 30 more than 10% of HQLA"}
+      - {id: EWI-21.A1, status: AMBER, kind: level, metric: peak_ratio, op: ">=", value: 0.05, text: "peak-day cumulative outflow 5% of HQLA or more"}
+      - {id: EWI-21.A2, status: AMBER, kind: trend, metric: doubling_5d, op: ">=", value: 1, text: "peak-day outflow doubled in 5 days"}
+  EWI-22:
+    primary_metric: min_fx_coverage
+    display: pct
+    available_metrics: [n_significant_currencies]   # no significant foreign currency -> GREEN (no rule can fire), D-102
+    rules:
+      - {id: EWI-22.R1, status: RED, kind: level, metric: min_fx_coverage, op: "<", value: 0.80, text: "FX coverage below 80% for a significant currency"}
+      - {id: EWI-22.A1, status: AMBER, kind: level, metric: min_fx_coverage, op: "<", value: 1.00, text: "FX coverage 80-100% for a significant currency"}
+  EWI-23:
+    primary_metric: contingent_collateral_ratio
+    display: pct
+    rules:
+      - {id: EWI-23.R1, status: RED, kind: level, metric: netcall_ratio, op: ">", value: 0.20, text: "net collateral called above 20% of HQLA"}
+      - {id: EWI-23.R2, status: RED, kind: level, metric: downgrade3_ratio, op: ">", value: 0.20, text: "3-notch downgrade collateral above 20% of HQLA"}
+      - {id: EWI-23.R3, status: RED, kind: trend, metric: disputes_rising_days, op: ">=", value: 3, text: "collateral disputes rising 3 days running (counted only above 0.1% of HQLA: TUNED materiality)"}
+      - {id: EWI-23.A1, status: AMBER, kind: level, metric: netcall_ratio, op: ">=", value: 0.10, text: "net collateral called 10% of HQLA or more"}
+      - {id: EWI-23.A2, status: AMBER, kind: level, metric: downgrade3_ratio, op: ">=", value: 0.10, text: "3-notch downgrade collateral 10% of HQLA or more"}
+      - {id: EWI-23.A3, status: AMBER, kind: trend, metric: vm_net_d5_usd, op: ">", value: 500, text: "net variation margin posted up more than USD 500mn in 5 days (placeholder)"}
+  EWI-24:
+    primary_metric: draw_rate_5d
+    display: pct
+    rules:
+      - {id: EWI-24.R1, status: RED, kind: trend, metric: draw_rate_5d, op: ">", value: 0.05, text: "5-day draw rate on committed facilities above 5%"}
+      - {id: EWI-24.R2, status: RED, kind: trend, metric: max_cp_draw_rate_5d, op: ">", value: 0.05, text: "draws concentrated: one counterparty type (>= 10% of undrawn) drew more than 5% in 5 days"}
+      - {id: EWI-24.A1, status: AMBER, kind: trend, metric: draw_rate_5d, op: ">=", value: 0.02, text: "5-day draw rate on committed facilities 2% or more"}
+  EWI-25:
+    primary_metric: intraday_cover
+    display: ratio
+    rules:
+      - {id: EWI-25.R1, status: RED, kind: level, metric: intraday_cover, op: "<", value: 0.25, text: "intraday cover below 0.25x"}
+      - {id: EWI-25.R2, status: RED, kind: level, metric: trapped_share, op: ">", value: 0.40, text: "trapped legal-entity liquidity above 40% (TUNED from 30%)"}
+      - {id: EWI-25.R3, status: RED, kind: trend, metric: reserves_d1d_pct, op: "<", value: -0.25, text: "reserves down more than 25% day over day"}
+      - {id: EWI-25.A1, status: AMBER, kind: level, metric: intraday_cover, op: "<", value: 0.50, text: "intraday cover below 0.5x"}
+      - {id: EWI-25.A2, status: AMBER, kind: level, metric: trapped_share, op: ">=", value: 0.30, text: "trapped legal-entity liquidity 30% or more (TUNED from 20%: constant 28.6% in the synthetic data)"}
+  # ---- market-based indicators: MANUAL INPUT ONLY (data/inputs/market_indicators.csv); absent = NOT_PROVIDED, never green
+  EWI-X1:
+    name: "CDS spread (5-year senior, bp)"
+    category: "Market (manual input)"
+    source: manual
+    primary_metric: cds_5y_bp
+    display: bp
+    rules:
+      - {id: EWI-X1.R1, status: RED, kind: level, metric: cds_5y_bp, op: ">", value: 250, text: "5y CDS above 250bp (placeholder)"}
+      - {id: EWI-X1.R2, status: RED, kind: trend, metric: d_cds_5d_bp, op: ">", value: 75, text: "5y CDS up more than 75bp in 5 days (placeholder)"}
+      - {id: EWI-X1.A1, status: AMBER, kind: level, metric: cds_5y_bp, op: ">", value: 150, text: "5y CDS above 150bp (placeholder)"}
+      - {id: EWI-X1.A2, status: AMBER, kind: trend, metric: d_cds_5d_bp, op: ">", value: 30, text: "5y CDS up more than 30bp in 5 days (placeholder)"}
+  EWI-X2:
+    name: "Share price change"
+    category: "Market (manual input)"
+    source: manual
+    primary_metric: share_price_d5d_pct
+    display: pct_change
+    rules:
+      - {id: EWI-X2.R1, status: RED, kind: trend, metric: share_price_d5d_pct, op: "<=", value: -0.25, text: "share price down 25% or more in 5 days (placeholder)"}
+      - {id: EWI-X2.A1, status: AMBER, kind: trend, metric: share_price_d5d_pct, op: "<=", value: -0.10, text: "share price down 10% or more in 5 days (placeholder)"}
+      - {id: EWI-X2.A2, status: AMBER, kind: trend, metric: share_price_d20d_pct, op: "<=", value: -0.20, text: "share price down 20% or more in 20 days (placeholder)"}
+  EWI-X3:
+    name: "Credit rating and outlook"
+    category: "Market (manual input)"
+    source: manual
+    primary_metric: notches_downgraded_90d
+    display: count
+    rules:
+      - {id: EWI-X3.R1, status: RED, kind: level, metric: notches_downgraded_90d, op: ">=", value: 2, text: "downgraded 2 or more notches in 90 days"}
+      - {id: EWI-X3.R2, status: RED, kind: level, metric: watch_negative, op: ">=", value: 1, text: "on negative rating watch"}
+      - {id: EWI-X3.A1, status: AMBER, kind: level, metric: notches_downgraded_90d, op: ">=", value: 1, text: "downgraded 1 notch in 90 days"}
+      - {id: EWI-X3.A2, status: AMBER, kind: level, metric: outlook_negative, op: ">=", value: 1, text: "negative outlook"}
+  EWI-X4:
+    name: "Negative press"
+    category: "Market (manual input)"
+    source: manual
+    primary_metric: negative_press_score
+    display: count
+    rules:
+      - {id: EWI-X4.R1, status: RED, kind: level, metric: negative_press_score, op: ">=", value: 3, text: "sustained national negative coverage (score 3)"}
+      - {id: EWI-X4.A1, status: AMBER, kind: level, metric: negative_press_score, op: ">=", value: 2, text: "material negative coverage (score 2)"}

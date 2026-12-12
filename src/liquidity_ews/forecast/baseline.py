@@ -22,6 +22,14 @@ EXP and one recursive EWMA column):
   ``insufficient_history``;
 * monitoring flag: the actual balance is below the 1-day-ahead 5% band on two
   consecutive business days (feeds EWI-09..11).
+* **band inflation** (``band_inflation`` = m, default 1.0; step 4, interim
+  compensating control, D-104): both band offsets are widened away from the
+  point forecast, lo' = lo - (m - 1)|lo|, hi' = hi + (m - 1)|hi| (in log
+  space), so the band can only get wider. A conservative parameterisation
+  pending empirical backtesting against actual deposit outflow data; see
+  ``docs/model_inventory.md`` and ``docs/issues_log.md``.
+* optional extreme lower band (``extreme_q``, e.g. 1%), inflated the same way:
+  column ``lower_extreme`` and monitor flag ``breach_extreme`` (EWI-09 / 11 red rule).
 """
 
 from __future__ import annotations
@@ -93,6 +101,11 @@ def run_baseline(panel: pd.DataFrame, horizons: Sequence[int] = (1, 5, 20, 30), 
     k, alpha, window = int(s["same_weekday_obs"]), float(s["ewma_alpha"]), int(s["window"])
     min_hist, min_res = int(s["min_history"]), int(s["min_residuals"])
     lq, uq, nflag = float(s["lower_q"]), float(s["upper_q"]), int(s["flag_consecutive_days"])
+    infl = float(s.get("band_inflation", 1.0))
+    if infl < 1.0:
+        raise A.AssumptionError(f"baseline.band_inflation must be >= 1 (it may only widen the band), got {infl}")
+    xq = s.get("extreme_q")
+    xq = float(xq) if xq is not None else None
     hs = sorted(set(int(h) for h in horizons) | {1})
     dates = [pd.Timestamp(d).date() for d in panel.index]
     n = len(dates)
@@ -124,14 +137,19 @@ def run_baseline(panel: pd.DataFrame, horizons: Sequence[int] = (1, 5, 20, 30), 
                 yhat, method = fc[(t, h)]
                 # residuals realised by origin t: origins s with s + h <= t, s >= t - window
                 pool = [r for (s0, r) in resid[h] if s0 >= t - window]
-                lo = hi = np.nan
+                lo = hi = lox = np.nan
                 if method.startswith("seasonal") and len(pool) >= min_res:
                     lo, hi = np.quantile(pool, lq), np.quantile(pool, uq)
+                    lo, hi = lo - (infl - 1.0) * abs(lo), hi + (infl - 1.0) * abs(hi)
+                    if xq is not None:
+                        lox = np.quantile(pool, xq)
+                        lox = lox - (infl - 1.0) * abs(lox)
                 actual = lv[t + h] if t + h < n else np.nan
                 rows.append({"origin_date": dates[t].isoformat(), "segment": seg, "horizon": h, "target_date": targets[(t, h)].isoformat(),
                              "point": float(np.exp(yhat)) if np.isfinite(yhat) else np.nan,
                              "lower": float(np.exp(yhat + lo)) if np.isfinite(lo) else np.nan,
                              "upper": float(np.exp(yhat + hi)) if np.isfinite(hi) else np.nan,
+                             "lower_extreme": float(np.exp(yhat + lox)) if np.isfinite(lox) else np.nan,
                              "method": method, "n_residuals": len(pool), "band": bool(np.isfinite(lo)), "actual": actual})
             # residuals that become known at t (origin s = t - h)
             for h in hs:
@@ -146,9 +164,10 @@ def run_baseline(panel: pd.DataFrame, horizons: Sequence[int] = (1, 5, 20, 30), 
     one = one[one["actual"].notna()]
     one["date"] = one["target_date"]
     one["breach_low"] = one["band"] & (one["actual"] < one["lower"])
+    one["breach_extreme"] = one["band"] & one["lower_extreme"].notna() & (one["actual"] < one["lower_extreme"])
     one = one.sort_values(["segment", "date"])
     one["flag"] = one.groupby("segment")["breach_low"].transform(lambda b: b.astype(int).rolling(nflag).sum() >= nflag).astype(bool)
-    monitor = one[["date", "segment", "actual", "point", "lower", "upper", "band", "breach_low", "flag"]].reset_index(drop=True)
+    monitor = one[["date", "segment", "actual", "point", "lower", "upper", "lower_extreme", "band", "breach_low", "breach_extreme", "flag"]].reset_index(drop=True)
     out_f = fcast[fcast["horizon"].isin(list(horizons))].reset_index(drop=True)
     params = pd.DataFrame([{"parameter": key, "value": val} for key, val in s.items()])
     return {"baseline_forecasts": out_f, "baseline_monitor": monitor, "baseline_params": params}

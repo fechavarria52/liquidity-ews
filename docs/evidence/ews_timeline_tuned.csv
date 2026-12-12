@@ -1,0 +1,59 @@
+indicator_id,name,category,first_amber,first_red,first_breach,days_amber_or_worse,days_red_or_worse,status_last,window
+EWI-02,LCR change (1d/5d),Regulatory ratio - trend,2026-01-26,2026-10-19,,31,9,GREEN,full history
+EWI-18,Secured funding against non-HQLA collateral,Wholesale funding,2026-06-17,,,11,0,GREEN,full history
+EWI-16,Wholesale liabilities maturing within 30 days,Maturity concentration,2026-07-06,,,5,0,GREEN,full history
+EWI-21,Peak-day cumulative outflow (maturity mismatch add-on proxy),Cash-flow gap,2026-07-13,,,10,0,GREEN,full history
+EWI-11,Wholesale operational and non-operational deposit run-off,Deposits,2026-09-01,2026-09-01,,3,2,GREEN,full history
+EWI-09,Retail and small business deposit run-off,Deposits,2026-10-19,2026-10-19,,1,1,GREEN,full history
+EWI-01,LCR level,Regulatory ratio,2026-10-26,2026-11-09,2026-12-07,31,22,RED,full history
+EWI-05,HQLA surplus over net outflows,Liquidity buffer,2026-10-26,2026-12-07,,31,2,AMBER,full history
+EWI-14,wSTWF proxy,Wholesale funding,2026-10-30,,,1,0,GREEN,full history
+EWI-23,Derivatives collateral calls and contingent collateral,Derivatives / collateral,2026-11-06,2026-11-09,,5,2,GREEN,full history
+EWI-07,Unencumbered liquid assets vs buffer target,Liquidity buffer / collateral,2026-11-09,,,22,0,AMBER,full history
+EWI-20,Stressed survival horizon,Cash-flow gap,2026-11-09,,,22,0,AMBER,full history
+EWI-03,NSFR level,Regulatory ratio,2026-11-12,2026-12-09,,20,2,RED,full history
+EWI-24,Off-balance-sheet commitment drawdown,Contingent,2026-11-13,,,16,0,AMBER,full history
+EWI-15,Funding concentration by counterparty type (HHI) and top single name,Concentration,2026-11-16,,,18,0,AMBER,full history
+EWI-10,Uninsured deposit share and run-off,Deposits,2026-11-17,2026-12-01,,11,1,AMBER,full history
+EWI-06,HQLA composition and Level 2 cap utilisation,Liquidity buffer,2026-11-18,,,16,0,AMBER,full history
+EWI-04,NSFR change (20d),Regulatory ratio - trend,2026-11-19,2026-12-01,,15,8,RED,full history
+EWI-08,Encumbrance ratio,Collateral,,,,0,0,GREEN,full history
+EWI-12,"Brokered, sweep and third-party deposit change",Deposits,,,,0,0,GREEN,full history
+EWI-13,Trigger-bearing deposits,Deposits / contingent,,,,0,0,GREEN,full history
+EWI-17,Weighted-average maturity of unsecured wholesale funding,Maturity concentration,,,,0,0,GREEN,full history
+EWI-19,Cumulative contractual net cash-flow gap by bucket,Cash-flow gap,,,,0,0,GREEN,full history
+EWI-22,FX mismatch by significant currency,Currency,,,,0,0,GREEN,full history
+EWI-25,Intraday proxy and trapped legal-entity liquidity,Intraday / legal entity,,,,0,0,GREEN,full history
+EWI-X1,"CDS spread (5-year senior, bp)",Market (manual input),,,,0,0,NOT_PROVIDED,full history
+EWI-X2,Share price change,Market (manual input),,,,0,0,NOT_PROVIDED,full history
+EWI-X3,Credit rating and outlook,Market (manual input),,,,0,0,NOT_PROVIDED,full history
+EWI-X4,Negative press,Market (manual input),,,,0,0,NOT_PROVIDED,full history
+EWI-01,LCR level,Regulatory ratio,2026-11-04,2026-11-09,2026-12-07,25,22,RED,stress window (from 2026-11-04)
+EWI-05,HQLA surplus over net outflows,Liquidity buffer,2026-11-04,2026-12-07,,25,2,AMBER,stress window (from 2026-11-04)
+EWI-02,LCR change (1d/5d),Regulatory ratio - trend,2026-11-06,2026-11-09,,10,2,GREEN,stress window (from 2026-11-04)
+EWI-23,Derivatives collateral calls and contingent collateral,Derivatives / collateral,2026-11-06,2026-11-09,,5,2,GREEN,stress window (from 2026-11-04)
+EWI-07,Unencumbered liquid assets vs buffer target,Liquidity buffer / collateral,2026-11-09,,,22,0,AMBER,stress window (from 2026-11-04)
+EWI-18,Secured funding against non-HQLA collateral,Wholesale funding,2026-11-09,,,2,0,GREEN,stress window (from 2026-11-04)
+EWI-20,Stressed survival horizon,Cash-flow gap,2026-11-09,,,22,0,AMBER,stress window (from 2026-11-04)
+EWI-03,NSFR level,Regulatory ratio,2026-11-12,2026-12-09,,20,2,RED,stress window (from 2026-11-04)
+EWI-24,Off-balance-sheet commitment drawdown,Contingent,2026-11-13,,,16,0,AMBER,stress window (from 2026-11-04)
+EWI-15,Funding concentration by counterparty type (HHI) and top single name,Concentration,2026-11-16,,,18,0,AMBER,stress window (from 2026-11-04)
+EWI-10,Uninsured deposit share and run-off,Deposits,2026-11-17,2026-12-01,,11,1,AMBER,stress window (from 2026-11-04)
+EWI-06,HQLA composition and Level 2 cap utilisation,Liquidity buffer,2026-11-18,,,16,0,AMBER,stress window (from 2026-11-04)
+EWI-04,NSFR change (20d),Regulatory ratio - trend,2026-11-19,2026-12-01,,15,8,RED,stress window (from 2026-11-04)
+EWI-11,Wholesale operational and non-operational deposit run-off,Deposits,2026-12-01,2026-12-01,,2,1,GREEN,stress window (from 2026-11-04)
+EWI-08,Encumbrance ratio,Collateral,,,,0,0,GREEN,stress window (from 2026-11-04)
+EWI-09,Retail and small business deposit run-off,Deposits,,,,0,0,GREEN,stress window (from 2026-11-04)
+EWI-12,"Brokered, sweep and third-party deposit change",Deposits,,,,0,0,GREEN,stress window (from 2026-11-04)
+EWI-13,Trigger-bearing deposits,Deposits / contingent,,,,0,0,GREEN,stress window (from 2026-11-04)
+EWI-14,wSTWF proxy,Wholesale funding,,,,0,0,GREEN,stress window (from 2026-11-04)
+EWI-16,Wholesale liabilities maturing within 30 days,Maturity concentration,,,,0,0,GREEN,stress window (from 2026-11-04)
+EWI-17,Weighted-average maturity of unsecured wholesale funding,Maturity concentration,,,,0,0,GREEN,stress window (from 2026-11-04)
+EWI-19,Cumulative contractual net cash-flow gap by bucket,Cash-flow gap,,,,0,0,GREEN,stress window (from 2026-11-04)
+EWI-21,Peak-day cumulative outflow (maturity mismatch add-on proxy),Cash-flow gap,,,,0,0,GREEN,stress window (from 2026-11-04)
+EWI-22,FX mismatch by significant currency,Currency,,,,0,0,GREEN,stress window (from 2026-11-04)
+EWI-25,Intraday proxy and trapped legal-entity liquidity,Intraday / legal entity,,,,0,0,GREEN,stress window (from 2026-11-04)
+EWI-X1,"CDS spread (5-year senior, bp)",Market (manual input),,,,0,0,NOT_PROVIDED,stress window (from 2026-11-04)
+EWI-X2,Share price change,Market (manual input),,,,0,0,NOT_PROVIDED,stress window (from 2026-11-04)
+EWI-X3,Credit rating and outlook,Market (manual input),,,,0,0,NOT_PROVIDED,stress window (from 2026-11-04)
+EWI-X4,Negative press,Market (manual input),,,,0,0,NOT_PROVIDED,stress window (from 2026-11-04)

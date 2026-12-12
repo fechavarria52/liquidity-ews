@@ -1,0 +1,7 @@
+window,overall_state,days
+pre-stress,AMBER,35
+pre-stress,GREEN,182
+pre-stress,RED,8
+stress,AMBER,3
+stress,BREACH,2
+stress,RED,20
