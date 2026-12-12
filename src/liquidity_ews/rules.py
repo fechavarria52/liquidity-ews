@@ -1,6 +1,26 @@
-"""Generic evaluator for the FR 2052a mapping tables (LCR App VI, NSFR App VIII, STWF App VII).
+"""Match FR 2052a records to the Fed's mapping rules (LCR App VI, NSFR App VIII, STWF App VII).
 
-The three mapping CSVs (``lcr_mapping.csv`` 212 rows, ``nsfr_mapping.csv`` 121,
+Plain-English summary:
+    The Fed's FR 2052a appendices say, row by row, which records feed which
+    line of the LCR, NSFR and wSTWF ("product O.D.1, counterparty Retail,
+    insured FDIC -> §249.32(a)(1), 3%"). Those rows live in three reference
+    CSV files. This module reads every row, turns its filter text into a
+    precise test, applies the tests to a snapshot, and returns one match row
+    per (rule, record) with the amount and the weighted amount.
+
+    What goes in: the mapping CSVs (``reference/lcr_mapping.csv``,
+    ``nsfr_mapping.csv``, ``stwf_mapping.csv``, plus
+    ``supplementary_rules.csv``), a snapshot, and a ``RuleContext`` (the
+    firm-specific facts some rules need, from ``config/firm.yaml``). What
+    comes out: an ``EvaluationResult`` (the match rows and the record list),
+    plus coverage and overlap reports.
+
+    What it deliberately does not do: assemble any ratio (see the
+    "Regulatory basis" paragraphs below and ``lcr.py`` / ``nsfr.py`` /
+    ``stwf.py``). It never edits the Fed-derived CSVs.
+
+Regulatory basis:
+    The three mapping CSVs (``lcr_mapping.csv`` 212 rows, ``nsfr_mapping.csv`` 121,
 ``stwf_mapping.csv`` 125) use two filter dialects, both parsed here exactly as
 the design spec defines them:
 
@@ -32,6 +52,26 @@ ratios, apply the Level 2 caps, the inflow cap, the maturity-mismatch add-on,
 unsecured-excess routing or derivatives netting (step 3). It keeps the inputs
 those steps need on every match row (maturity buckets, collateral, MMA tag,
 NSFR derivative role, STWF item/column, unsecured excess of secured rows).
+
+Judgment calls: Decisions D-30 (fail loudly), D-31 (NULL semantics), D-32
+(config-dependent tokens), D-33 (output shape), D-34 (precedence), D-35
+(coverage reasons), D-50 (supplementary rules).
+
+How it fits:
+    Every ratio engine starts here; the forecast, ILST, reconciliation (which
+    takes only the record-to-rule assignment from this module, Decision D-92)
+    and lineage also use the match rows. The ``coverage`` CLI command
+    (command-line interface) prints the coverage and overlap reports.
+
+Run it:
+    ``PYTHONPATH=src python -m liquidity_ews coverage``
+
+Vocabulary used below:
+    * parse: read text (here, a CSV cell) and turn it into a structured
+      object the program can use; a "parser" does that.
+    * NULL: an empty cell (Decision D-07).
+    * mask: a True/False column with one value per record; ``&`` combines
+      two masks with "and", ``|`` with "or", ``~`` means "not".
 """
 
 from __future__ import annotations
@@ -51,18 +91,31 @@ from .config import FirmConfig
 FRAMEWORKS = ("LCR", "NSFR", "STWF")
 
 
+# Reading tip: ``class RuleParseError(ValueError)`` defines a new kind of error
+# based on Python's ValueError. ``raise RuleParseError("...")`` stops the run
+# with that message, so a bad mapping row can never be skipped quietly (Decision D-30).
 class RuleParseError(ValueError):
     """A mapping-table row could not be parsed. The message names the rule and the cell."""
 
 
 # ===================================================================== sets
 def _collateral_sets() -> dict[str, frozenset[str]]:
-    """Appendix VI collateral-class groups (spec 02 §3.1 table)."""
+    """Appendix VI collateral-class groups (spec 02 §3.1 table).
+
+    Output: a dictionary of set name -> collateral classes, e.g. "L1" -> the
+    12 Level 1 classes from ``reference/asset_categories.csv``.
+    The level counts (12 / 7 / 4) are checked against spec 02 §3.1 so a
+    changed reference file is caught at start-up.
+    """
+    # Reading tip: ``frozenset(c for c, v in lvl.items() if v == "Level 1")`` is a
+    # generator expression (a one-line loop producing values on demand) wrapped in
+    # a frozenset (an unchangeable set): "every class whose level is Level 1".
     lvl = vocab.hqla_level_of()
     l1 = frozenset(c for c, v in lvl.items() if v == "Level 1")
     l2a = frozenset(c for c, v in lvl.items() if v == "Level 2a")
     l2b = frozenset(c for c, v in lvl.items() if v == "Level 2b")
     other = frozenset({"C-1", "P-1", "P-2", "LC-1", "LC-2", "Z-1"})
+    # On sets, ``|`` is union (all members of either) and ``-`` removes members.
     hqla = l1 | l2a | l2b
     non_hqla = frozenset(vocab.collateral_classes()) - hqla - other
     loans = frozenset(f"L-{i}" for i in range(1, 13))
@@ -84,6 +137,10 @@ _TABLE_CODE = re.compile(r"\(([A-Z]{1,2}\.[A-Z]{1,2})\)\s*$")
 
 
 # ===================================================================== model
+# Reading tip: ``@dataclass(frozen=True)`` is a decorator (a line starting with
+# @ that adds behaviour to the definition below) that makes the class a
+# dataclass (a simple named container for related fields) which cannot be
+# changed after creation. Parsed rules are frozen so nothing can alter them.
 @dataclass(frozen=True)
 class Condition:
     """One field filter. NULL handling is explicit: ``include_null`` / ``exclude_null``.
@@ -92,6 +149,10 @@ class Condition:
     from :class:`RuleContext` at evaluation time (added to ``include``).
     ``kind`` is "filter", "scope" (reporting-entity scope token), "entity_type"
     (App VI table 21) or "check" (not a filter; recorded only).
+
+    Example: the LCR cell ``counterparty_filter = "Bank|Broker-Dealer"`` becomes
+    ``Condition(column="counterparty", include={"Bank", "Broker-Dealer"})``;
+    the NSFR cell ``risk_weight = "LE:0.2"`` becomes ``numeric_op=("le", 0.2)``.
     """
 
     column: str
@@ -108,7 +169,12 @@ class Condition:
 
 @dataclass(frozen=True)
 class AmountSpec:
-    """The ``amount_field`` of a rule. kinds: field, min, commitment_net, first_nonnull."""
+    """The ``amount_field`` of a rule. kinds: field, min, commitment_net, first_nonnull.
+
+    Example: "MIN(Maturity Amount, Collateral Value)" (secured transactions)
+    has kind "min" and reads the two columns ``maturity_amount`` and
+    ``collateral_value``.
+    """
 
     expr: str
     kind: str
@@ -117,6 +183,15 @@ class AmountSpec:
 
 @dataclass(frozen=True)
 class Rule:
+    """One parsed mapping row: which records it selects, which amount it reads, its factor and its cite.
+
+    ``factor`` is the run-off / inflow rate, haircut, ASF / RSF factor or
+    wSTWF weight exactly as given in the CSV. It is None only where the spec
+    allows a blank (Decision D-30), with the reason in ``factor_note``.
+    Reading tip: ``str | None = None`` is a type union with a default: text,
+    or None when not given.
+    """
+
     framework: str
     rule_id: str
     component: str
@@ -141,6 +216,11 @@ class Rule:
 
 # ===================================================================== parsing
 def _canon_literal(rule_id: str, column: str, lit: str) -> str:
+    """Return the canonical spelling of a value written in a rule (vocab.py, Decisions D-01 to D-09).
+
+    Reading tip: ``try: ... except X as exc: raise Y from exc`` catches one kind
+    of error and re-raises it as another, keeping the original as the cause.
+    """
     try:
         if column in ("internal_counterparty", "reporting_entity"):
             return lit
@@ -150,6 +230,13 @@ def _canon_literal(rule_id: str, column: str, lit: str) -> str:
 
 
 def _parse_lcr_expr(rule_id: str, column: str, source: str, expr: str) -> Condition | None:
+    """Parse one LCR (App VI dialect) filter cell into a ``Condition``; blank gives None (no filter).
+
+    Grammar (spec 02 §14): ``A|B`` any of; ``X EXCEPT Y``; ``{ANY}`` includes
+    NULL; ``NULL``; set tokens such as ``{L1}`` or ``{LE30}``.
+    Example: ``"{ANY} EXCEPT Retail|Small Business"`` keeps every counterparty
+    (including NULL) except retail and small business (Decision D-31).
+    """
     expr = expr.strip()
     if expr == "":
         return None
@@ -158,6 +245,7 @@ def _parse_lcr_expr(rule_id: str, column: str, source: str, expr: str) -> Condit
         raise RuleParseError(f"{rule_id}: more than one EXCEPT in {source}={expr!r}")
 
     def terms(part: str) -> tuple[frozenset[str] | None, bool, tuple[str, ...]]:
+        """Parse one side of EXCEPT: (values or None for "any", NULL allowed?, config tokens)."""
         vals: set[str] = set()
         anyv = False
         null = False
@@ -204,6 +292,13 @@ def _parse_lcr_expr(rule_id: str, column: str, source: str, expr: str) -> Condit
 
 
 def _parse_nsfr_expr(rule_id: str, column: str, source: str, expr: str) -> Condition | None:
+    """Parse one NSFR / STWF (App VIII / VII dialect) filter cell into a ``Condition``.
+
+    Grammar (spec 03 §12.2): ``IS_NULL``, ``NOT_NULL``, ``IN:a|b``,
+    ``NOT_IN:a|b``, ``LE:x`` / ``GT:x``, maturity tokens such as ``LT_6M``.
+    Example: ``"NOT_IN:Retail|Small Business"`` lets a NULL counterparty
+    through (Decision D-31), so an unreported counterparty counts as wholesale.
+    """
     expr = expr.strip()
     if expr == "":
         return None
@@ -234,6 +329,7 @@ def _parse_nsfr_expr(rule_id: str, column: str, source: str, expr: str) -> Condi
             # NOT_IN lets NULL through (spec 03 §12.2 / §14.D [JUDGMENT]) unless NULL is listed
             return Condition(column, source, expr, include=None, include_null=not null, exclude=frozenset(vals), exclude_null=null)
         return Condition(column, source, expr, include=frozenset(vals), include_null=null)
+    # A regex (regular expression: a compact text pattern) for "LE:0.2" / "GT:0.5".
     m = re.fullmatch(r"(LE|GT):(-?\d+(?:\.\d+)?)", expr)
     if m:
         if column not in NUMERIC_FILTER_COLUMNS:
@@ -257,12 +353,17 @@ def _parse_nsfr_expr(rule_id: str, column: str, source: str, expr: str) -> Condi
     return Condition(column, source, expr, include=frozenset(vals), include_null=null)
 
 
+# CSV amount-field names -> snapshot column names.
 _AMOUNT_COLUMNS = {
     "Maturity Amount": "maturity_amount",
     "Market Value": "market_value",
     "Collateral Value": "collateral_value",
     "Forward Start Amount": "forward_start_amount",
 }
+# The exact amount expression used by App VI for committed facilities secured by
+# HQLA (§249.32(e)): only the undrawn amount not covered by Level 1 (100%) or
+# Level 2A (85%) collateral is an outflow. The 1.00 / 0.85 here are copied from
+# the CSV text, and ``_amount`` below applies them.
 _COMMITMENT_EXPR = (
     "MAX(0,Maturity Amount - SECURING_HQLA) where SECURING_HQLA = Collateral Value x "
     "(1.00 if Collateral Class in {L1}; 0.85 if in {L2A}; else 0)"
@@ -270,6 +371,7 @@ _COMMITMENT_EXPR = (
 
 
 def _parse_amount(rule_id: str, expr: str) -> AmountSpec:
+    """Turn a rule's ``amount_field`` text into an ``AmountSpec``; unknown text raises (Decision D-30)."""
     e = expr.strip()
     if e in _AMOUNT_COLUMNS:
         return AmountSpec(e, "field", (_AMOUNT_COLUMNS[e],))
@@ -283,6 +385,7 @@ def _parse_amount(rule_id: str, expr: str) -> AmountSpec:
 
 
 def _table_code(rule_id: str, raw: str) -> str:
+    """Table code from a CSV cell, e.g. "Outflows-Secured (O.S)" -> "O.S"."""
     raw = raw.strip()
     if raw in vocab.tables():
         return raw
@@ -293,6 +396,11 @@ def _table_code(rule_id: str, raw: str) -> str:
 
 
 def _parse_pids(rule_id: str, table: str, pid_filter: str, product_filter: str, framework: str) -> tuple[str, ...]:
+    """Product ids (PIDs, e.g. "O.D.1") of a rule, checked to exist and to belong to the rule's table.
+
+    For the LCR the product names in the CSV must also match the PIDs' names,
+    a cross-check against typos in the mapping.
+    """
     pids = tuple(p.strip() for p in pid_filter.split("|") if p.strip())
     if not pids:
         raise RuleParseError(f"{rule_id}: empty pid_filter")
@@ -313,6 +421,12 @@ def _parse_pids(rule_id: str, table: str, pid_filter: str, product_filter: str, 
 
 
 def _parse_factor(rule_id: str, framework: str, component: str, raw: str) -> tuple[float | None, str | None]:
+    """The rule's factor as a number, or (None, reason) for the blanks the spec allows (Decision D-30).
+
+    Allowed blanks: LCR171-173 (§249.32(k) foreign central bank, rate set in
+    config), NSFR DERIVATIVES rows (inputs to §249.107) and NSFR ADJUSTMENT
+    rows (§249.102 routing). Any other blank raises.
+    """
     raw = raw.strip()
     if raw != "":
         try:
@@ -332,6 +446,11 @@ _MMA = re.compile(r"MMA=(Y|N)(\(([^)]*)\))?")
 
 
 def _parse_mma(rule_id: str, notes: str) -> str:
+    """Read the maturity mismatch add-on tag (§249.30(b)) from an LCR row's notes.
+
+    Example: notes containing "MMA=Y(open = day 1)" give "Y_OPEN_DAY1";
+    "MMA=N" gives "N". A missing tag raises (spec 02 §10).
+    """
     m = _MMA.search(notes)
     if not m:
         raise RuleParseError(f"{rule_id}: LCR notes lack the MMA= tag (spec 02 §10)")
@@ -346,6 +465,7 @@ def _parse_mma(rule_id: str, notes: str) -> str:
 
 
 def _field_column(rule_id: str, key: str) -> str:
+    """Snapshot column for a field name used in ``other_field_filters`` (e.g. "Insured" -> "insured")."""
     key = key.strip()
     if key == "reporting_entity_type":
         return "reporting_entity"
@@ -358,6 +478,13 @@ def _field_column(rule_id: str, key: str) -> str:
 
 
 def _parse_row(framework: str, row: Mapping[str, str]) -> Rule:
+    """Parse one CSV row into a ``Rule``, checking every field against the table's schema.
+
+    Steps: table and PIDs; the four standard filters; the free-form
+    ``other_field_filters``; sub-product literals valid for the PIDs
+    (Appendix II-a); amount field; factor; LCR add-on tag; NSFR derivative
+    role; STWF item and column.
+    """
     rid = row["rule_id"].strip()
     component = (row.get("lcr_component") or row.get("nsfr_component") or row.get("component") or "").strip()
     if not component:
@@ -367,6 +494,7 @@ def _parse_row(framework: str, row: Mapping[str, str]) -> Rule:
     parse = _parse_lcr_expr if framework == "LCR" else _parse_nsfr_expr
     conds: list[Condition] = []
     table_cols = set(schema.table_columns(table))
+    # Step 1: the four standard filter columns of the CSV.
     for col_name, column in (
         ("sub_product_filter", "sub_product"),
         ("counterparty_filter", "counterparty"),
@@ -378,6 +506,7 @@ def _parse_row(framework: str, row: Mapping[str, str]) -> Rule:
             if column not in table_cols:
                 raise RuleParseError(f"{rid}: {col_name} set but table {table} has no {column} field")
             conds.append(c)
+    # Step 2: other_field_filters, written "Field=expr; Field=expr".
     for kv in (x for x in row["other_field_filters"].split(";") if x.strip()):
         if "=" not in kv:
             raise RuleParseError(f"{rid}: malformed other_field_filters item {kv!r}")
@@ -393,13 +522,14 @@ def _parse_row(framework: str, row: Mapping[str, str]) -> Rule:
         c = parse(rid, column, key, expr)
         if c is not None:
             conds.append(c)
-    # every sub-product literal must be valid for at least one product the rule applies to (App II-a)
+    # Step 3: every sub-product literal must be valid for at least one product the rule applies to (App II-a)
     for c in conds:
         if c.column == "sub_product":
             allowed = set().union(*(vocab.sub_products(p) for p in pids))
             for lit in c.include or frozenset():  # EXCEPT literals that cannot occur are harmless (e.g. LCR001)
                 if lit not in allowed:
                     raise RuleParseError(f"{rid}: sub-product {lit!r} is not a sub-product of {list(pids)}")
+    # Step 4: amount field, factor and the framework-specific tags.
     amount = _parse_amount(rid, row["amount_field"])
     for c in amount.columns:
         if c not in table_cols:
@@ -433,9 +563,14 @@ def _parse_row(framework: str, row: Mapping[str, str]) -> Rule:
     )
 
 
+# Reading tip: ``@lru_cache`` is a decorator that remembers the result of the
+# first call, so the CSV is parsed once per run and later calls are instant.
 @lru_cache(maxsize=None)
 def load_rules(framework: str) -> tuple[Rule, ...]:
-    """Parse every row of the framework's mapping CSV; raises RuleParseError on the first bad row."""
+    """Parse every row of the framework's mapping CSV; raises RuleParseError on the first bad row.
+
+    Example: ``load_rules("LCR")`` returns the 212 App VI rules.
+    """
     framework = framework.upper()
     if framework not in FRAMEWORKS:
         raise RuleParseError(f"unknown framework {framework!r}")
@@ -448,6 +583,7 @@ def load_rules(framework: str) -> tuple[Rule, ...]:
 
 
 def load_all_rules() -> dict[str, tuple[Rule, ...]]:
+    """All 458 Fed-derived rules, keyed by framework."""
     return {fw: load_rules(fw) for fw in FRAMEWORKS}
 
 
@@ -496,15 +632,23 @@ def load_supplementary_rules(framework: str) -> tuple[Rule, ...]:
 # ===================================================================== context
 @dataclass(frozen=True)
 class RuleContext:
-    """Firm-specific resolution of scope and config tokens."""
+    """Firm-specific resolution of scope and config tokens (Decision D-32).
+
+    Some App VI / VIII rows depend on facts about the firm, e.g. "Internal
+    Counterparty is a U.S. depository institution affiliate subject to the
+    LCR". Those facts come from the legal-entity master in ``config/firm.yaml``.
+    """
 
     scope_entities: frozenset[str]
     entity_types: Mapping[str, str] = field(default_factory=dict)
     affil_us_di_subject_to_lcr: frozenset[str] = frozenset()
     affil_bank_not_us_or_not_lcr: frozenset[str] = frozenset()
 
+    # Reading tip: ``@classmethod`` marks an alternative way to build the object;
+    # call it as ``RuleContext.from_config(firm)``.
     @classmethod
     def from_config(cls, cfg: FirmConfig) -> "RuleContext":
+        """Build the context from the firm configuration."""
         types = {e.name: e.entity_type for e in cfg.legal_entities}
         types.setdefault(cfg.reporting_entity, cfg.reporting_entity_type)
         return cls(
@@ -515,6 +659,7 @@ class RuleContext:
         )
 
     def resolve(self, token: str) -> frozenset[str]:
+        """The set of entity names a config or scope token stands for."""
         if token == "AFFIL_US_DI_SUBJECT_TO_LCR":
             return self.affil_us_di_subject_to_lcr
         if token == "AFFIL_BANK_NOT_US_OR_NOT_SUBJECT_TO_LCR":
@@ -526,13 +671,20 @@ class RuleContext:
 
 # ===================================================================== evaluation
 def _isnull(s: pd.Series) -> np.ndarray:
+    """True where a column is NULL: missing, or text that is empty after trimming (Decision D-07)."""
+    # ``dtype.kind in "fiu"`` means the column holds numbers (float, int, unsigned).
     if s.dtype.kind in "fiu":
         return s.isna().to_numpy()
     return (s.isna() | (s.astype(str).str.strip() == "")).to_numpy()
 
 
 class _Frame:
-    """A snapshot table prepared for repeated rule evaluation (null masks cached)."""
+    """A snapshot table prepared for repeated rule evaluation (null masks cached).
+
+    Hundreds of rules test the same columns, so each column's NULL mask and
+    numeric version are computed once and remembered (cached).
+    Reading tip: ``__init__`` is the method that runs when the object is created.
+    """
 
     def __init__(self, table: str, df: pd.DataFrame) -> None:
         self.table = table
@@ -543,11 +695,13 @@ class _Frame:
         self._num: dict[str, np.ndarray] = {}
 
     def null(self, col: str) -> np.ndarray:
+        """NULL mask of a column (a missing column counts as all NULL)."""
         if col not in self._null:
             self._null[col] = _isnull(self.df[col]) if col in self.df.columns else np.ones(len(self.df), bool)
         return self._null[col]
 
     def num(self, col: str) -> np.ndarray:
+        """A column as numbers; text that is not a number becomes NaN ("not a number", i.e. missing)."""
         if col not in self._num:
             if col in self.df.columns:
                 self._num[col] = pd.to_numeric(self.df[col], errors="coerce").to_numpy(dtype=float)
@@ -556,12 +710,18 @@ class _Frame:
         return self._num[col]
 
     def values(self, col: str) -> pd.Series:
+        """A column's raw values (all None if the table has no such column)."""
         if col not in self.df.columns:
             return pd.Series([None] * len(self.df), dtype="object")
         return self.df[col]
 
 
 def _cond_mask(c: Condition, fr: _Frame, ctx: RuleContext) -> np.ndarray:
+    """Apply one condition to a whole table at once: True for each record that passes.
+
+    NULL handling follows Decision D-31: a NULL value passes only if the
+    condition explicitly allows NULL; numeric tests never pass NULL.
+    """
     n = len(fr.df)
     if c.kind == "check":
         return np.ones(n, bool)
@@ -575,16 +735,20 @@ def _cond_mask(c: Condition, fr: _Frame, ctx: RuleContext) -> np.ndarray:
     if c.numeric_op is not None:
         v = fr.num(c.column)
         op, x = c.numeric_op
+        # Reading tip: ``with ...:`` opens a context manager (a setting that applies
+        # only inside the indented block); here it silences numpy warnings about NaN.
         with np.errstate(invalid="ignore"):
             res = (v <= x) if op == "le" else (v > x)
         return res & ~np.isnan(v)
     vals = fr.values(c.column)
     include = c.include
+    # Config tokens (e.g. AFFIL_US_DI_SUBJECT_TO_LCR) add the firm's entity names to the allowed values.
     if c.context_tokens:
         extra: set[str] = set()
         for t in c.context_tokens:
             extra |= ctx.resolve(t)
         include = frozenset(extra) | (include or frozenset()) if include is not None else None
+    # Non-NULL rows pass if included and not excluded; NULL rows pass only if NULL is allowed.
     inc = np.ones(n, bool) if include is None else vals.isin(include).to_numpy()
     exc = vals.isin(c.exclude).to_numpy() if c.exclude else np.zeros(n, bool)
     nonnull_ok = ~null & inc & ~exc
@@ -593,7 +757,12 @@ def _cond_mask(c: Condition, fr: _Frame, ctx: RuleContext) -> np.ndarray:
 
 
 def _amount(rule: Rule, fr: _Frame, idx: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Amounts for matched rows and a missing-amount flag."""
+    """Amounts for matched rows and a missing-amount flag.
+
+    Example ("min" kind, secured funding): maturity amount 100, collateral
+    value 80 gives 80. Example ("commitment_net", §249.32(e)): undrawn 100
+    secured by Level 2A collateral worth 40 gives max(0, 100 - 0.85 x 40) = 66.
+    """
     a = rule.amount
     if a.kind == "field":
         v = fr.num(a.columns[0])[idx]
@@ -604,6 +773,7 @@ def _amount(rule: Rule, fr: _Frame, idx: np.ndarray) -> tuple[np.ndarray, np.nda
         v = np.fmin(ma, cv)
         v = np.where(np.isnan(ma) | np.isnan(cv), np.nan, v)
         return v, np.isnan(v)
+    # The 1.0 / 0.85 weights mirror the App VI amount expression ``_COMMITMENT_EXPR`` above.
     if a.kind == "commitment_net":
         cv = np.nan_to_num(fr.num("collateral_value")[idx], nan=0.0)
         cc = fr.values("collateral_class").iloc[idx]
@@ -614,6 +784,8 @@ def _amount(rule: Rule, fr: _Frame, idx: np.ndarray) -> tuple[np.ndarray, np.nda
         mv = fr.num("market_value")[idx]
         v = np.where(np.isnan(mv), ma, mv)
         return v, np.isnan(v)
+    # Cannot happen (the parser only creates the four kinds above); "pragma: no cover"
+    # tells the test-coverage tool not to count this line.
     raise AssertionError(a.kind)  # pragma: no cover
 
 
@@ -623,6 +795,7 @@ MATCH_ATTRS = (
     "effective_maturity_bucket", "forward_start_bucket", "currency", "insured", "internal", "internal_counterparty",
     "counterparty_id",
 )
+# Columns of the match table. ``*MATCH_ATTRS`` unpacks (inserts) the tuple's items here.
 MATCH_COLUMNS = (
     "framework", "rule_id", "component", "table", "record_id", *MATCH_ATTRS, "amount_field", "amount", "factor",
     "weighted_amount", "amount_missing", "unsecured_excess", "mma", "role", "sign", "stwf_item", "stwf_column",
@@ -654,7 +827,10 @@ class EvaluationResult:
     rules: dict[str, tuple[Rule, ...]]
 
     def rule_summary(self, framework: str | None = None) -> pd.DataFrame:
-        """Per rule: matched record count, amount and weighted amount (active matches only)."""
+        """Per rule: matched record count, amount and weighted amount (active matches only).
+
+        Every rule appears, including rules that matched nothing (zero rows).
+        """
         out = []
         for fw, rules in self.rules.items():
             if framework and fw != framework:
@@ -680,11 +856,13 @@ class EvaluationResult:
         return m.groupby("component")["weighted_amount"].sum(min_count=1)
 
     def matched_ids(self, rule_id: str) -> list[str]:
+        """Record ids actively matched by one rule (used in tests and lineage)."""
         m = self.matches[(self.matches["rule_id"] == rule_id) & self.matches["active"]]
         return list(m["record_id"])
 
 
 def _primary_amount(table: str, df: pd.DataFrame) -> pd.Series:
+    """The main amount of each record, for coverage totals: maturity amount, else market value."""
     for c in ("maturity_amount", "market_value", "maturity_amount_currency1"):
         if c in df.columns:
             v = pd.to_numeric(df[c], errors="coerce")
@@ -710,6 +888,7 @@ def evaluate(
     carry ``source = SUPPLEMENTARY``.
     """
     fws = tuple(f.upper() for f in frameworks)
+    # Fed-derived rules, plus the engine-added supplementary rules when asked (Decision D-50).
     rules = {fw: load_rules(fw) + (load_supplementary_rules(fw) if supplementary else ()) for fw in fws}
     return evaluate_rules(snapshot, context, rules)
 
@@ -729,6 +908,8 @@ def evaluate_rules(
             fr = frames.get(r.table)
             if fr is None or fr.df.empty:
                 continue
+            # Step 1: start with records of the rule's products (PIDs), then
+            # narrow by each condition in turn (stop early if nothing is left).
             mask = fr.values("product").isin(r.pids).to_numpy().copy()
             for c in r.conditions:
                 if not mask.any():
@@ -737,6 +918,7 @@ def evaluate_rules(
             idx = np.flatnonzero(mask)
             if idx.size == 0:
                 continue
+            # Step 2: amounts and weighted amounts (amount x factor) for the matched records.
             amt, missing = _amount(r, fr, idx)
             sub = fr.df.iloc[idx]
             data = {"framework": fw, "rule_id": r.rule_id, "component": r.component, "table": r.table, "record_id": sub["record_id"].to_numpy()}
@@ -747,6 +929,8 @@ def evaluate_rules(
             data["factor"] = np.nan if r.factor is None else r.factor
             data["weighted_amount"] = amt * r.factor if r.factor is not None else np.full(idx.size, np.nan)
             data["amount_missing"] = missing
+            # Step 3: for secured rows, keep the uncovered part (maturity amount minus
+            # collateral value) so lcr.py can route it (Decision D-44).
             if r.amount.kind == "min":
                 ma, cv = fr.num("maturity_amount")[idx], fr.num("collateral_value")[idx]
                 data["unsecured_excess"] = np.maximum(0.0, np.nan_to_num(ma) - np.nan_to_num(cv))
@@ -761,11 +945,14 @@ def evaluate_rules(
             data["superseded_by"] = None
             data["source"] = r.source
             chunks.append(pd.DataFrame(data))
+    # Step 4: stack all rules' matches into one table (``pd.concat`` appends tables
+    # under each other) and apply precedence (Decision D-34).
     matches = pd.concat(chunks, ignore_index=True) if chunks else pd.DataFrame(columns=list(MATCH_COLUMNS))
     matches = matches.reindex(columns=list(MATCH_COLUMNS))
     matches["active"] = matches["active"].astype(bool)  # also for an empty frame (boolean indexing must keep the columns)
     if not matches.empty:
         _apply_precedence(matches)
+    # Step 5: the full record list, so coverage can find records no rule matched.
     rec_chunks = []
     for t, fr in frames.items():
         d = fr.df
@@ -786,6 +973,13 @@ def evaluate_rules(
 
 
 def _apply_precedence(matches: pd.DataFrame) -> None:
+    """Mark a losing match inactive where a winning rule matched the same record (Decision D-34).
+
+    Example: an O.W.11 capital instrument matched by both NSFR-002 (capital)
+    and NSFR-024 keeps NSFR-002; the NSFR-024 row stays in the table with
+    ``active = False`` and ``superseded_by = "NSFR-002"``.
+    The table is changed in place (nothing is returned).
+    """
     for fw, table in PRECEDENCE.items():
         for loser, winners in table.items():
             lm = (matches["framework"] == fw) & (matches["rule_id"] == loser)
@@ -801,7 +995,9 @@ def _apply_precedence(matches: pd.DataFrame) -> None:
 
 
 # ===================================================================== coverage & overlap
+# Inflow and outflow tables (the "flow" tables, as opposed to stock tables such as I.A).
 FLOW_TABLES = ("I.U", "I.S", "I.O", "O.W", "O.S", "O.D", "O.O")
+# Every reason a record may legitimately match no rule, with the cite (Decision D-35).
 COVERAGE_REASONS: dict[str, str] = {
     "table_not_mapped": "no rule of this framework reads this table",
     "product_not_mapped": "no rule of this framework lists this product (PID)",
@@ -824,7 +1020,9 @@ def _reasons(fw: str, rec: pd.DataFrame, mapped_tables: set[str], mapped_pids: s
     cp = rec["counterparty"].astype(object).to_numpy()
     cc = rec["collateral_class"].astype(object).to_numpy()
     et = rec["encumbrance_type"].astype(object).to_numpy() if "encumbrance_type" in rec.columns else np.full(len(rec), None)
+    # Reading tip: ``lambda a, s: ...`` is a small unnamed function; "# noqa" silences a style-checker warning.
     isin = lambda a, s: np.isin(a, list(s)) if s else np.zeros(len(a), bool)  # noqa: E731
+    # One condition per reason, in priority order; ``np.select`` picks the first True one.
     conds = [
         ~isin(t, mapped_tables),
         ~isin(p, mapped_pids),
@@ -886,7 +1084,7 @@ def coverage_report(result: EvaluationResult, framework: str, detail: bool = Fal
 
 
 def coverage_summary(result: EvaluationResult, framework: str) -> dict[str, object]:
-    """Counts: total records, matched, unmatched by reason."""
+    """Counts: total records, matched, unmatched by reason, and the unexplained count and amount (target: 0)."""
     fw = framework.upper()
     rep = coverage_report(result, fw)
     m = result.matches[(result.matches["framework"] == fw) & result.matches["active"]]
@@ -950,6 +1148,7 @@ def overlap_report(result: EvaluationResult, framework: str) -> pd.DataFrame:
 
 
 def overlap_summary(result: EvaluationResult, framework: str) -> pd.DataFrame:
+    """The overlap report counted by rule combination and resolution."""
     rep = overlap_report(result, framework)
     if rep.empty:
         return pd.DataFrame(columns=["framework", "component", "rule_ids", "resolution", "n_records"])
