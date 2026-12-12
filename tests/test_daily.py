@@ -1,4 +1,11 @@
-"""Step 4 daily run: gate order, stop at a failed gate, outputs, audit; report tables; CLI wiring."""
+"""Step 4 daily run: gate order, stop at a failed gate, outputs, audit; report tables; CLI wiring.
+
+Why it matters to a reviewer:
+    The daily run must stop at the first failed gate and publish nothing after it.
+    These tests run it clean, then inject a failure before each gate in turn, and
+    check that later gates are skipped, no outputs are written, the gate report is
+    still logged, and the CLI returns a failure exit code.
+"""
 
 from __future__ import annotations
 
@@ -16,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_daily_run_passes_all_gates(generated, firm, ews_history, tmp_path):
+    """Proves that a clean day passes all nine gates in order and writes its outputs and audit record."""
     data, _ = generated
     _, hist_dir = ews_history
     a = AuditLog(tmp_path / "audit")
@@ -35,6 +43,7 @@ def test_daily_run_passes_all_gates(generated, firm, ews_history, tmp_path):
 
 
 def test_daily_run_stops_at_failed_input_gate(generated, firm, tmp_path):
+    """Proves that a tampered snapshot file fails the input gate and every later gate is skipped."""
     data, _ = generated
     copy = tmp_path / "data"
     shutil.copytree(data, copy)
@@ -54,6 +63,7 @@ def test_daily_run_stops_at_failed_input_gate(generated, firm, tmp_path):
 
 @pytest.mark.parametrize("gate", ["reconciliation", "ilst", "attribution"])
 def test_daily_run_stops_at_any_failed_gate(generated, firm, tmp_path, gate):
+    """Proves, for each gate, that an injected failure stops the run there and nothing is published."""
     data, _ = generated
 
     def boom(ctx):
@@ -67,6 +77,7 @@ def test_daily_run_stops_at_any_failed_gate(generated, firm, tmp_path, gate):
 
 
 def test_cli_daily_run_exit_code_on_failed_gate(generated, tmp_path):
+    """Proves that the daily-run command returns exit code 3 when a gate fails."""
     data, _ = generated
     copy = tmp_path / "data"
     shutil.copytree(data, copy)
@@ -78,6 +89,7 @@ def test_cli_daily_run_exit_code_on_failed_gate(generated, tmp_path):
 
 
 def test_build_report_tables_returns_every_documented_table(generated, ews_history, tmp_path):
+    """Proves that the report tables include every table listed in report_tables.TABLES."""
     from liquidity_ews.ews import run as R
 
     data, _ = generated

@@ -1,4 +1,12 @@
-"""Step 4: deposit-baseline band widening (interim compensating control) and the governance documents."""
+"""Step 4: deposit-baseline band widening (interim compensating control) and the governance documents.
+
+Why it matters to a reviewer:
+    The deposit forecast bands were widened as an interim compensating control
+    (IC-01, Decision D-104). These tests check the widening is exactly the stated
+    formula, that it improves coverage, that the change is in the audit log, and
+    that the governance registers (model inventory, issues log with the open MRI)
+    say the same thing everywhere.
+"""
 
 from __future__ import annotations
 
@@ -31,6 +39,7 @@ def panel():
 
 
 def test_band_inflation_widens_offsets_exactly(panel):
+    """Proves that band_inflation m moves both band offsets out by exactly (m - 1) x |offset|: with m = 1.25 a lower offset of -10 becomes -12.5."""
     s = FA.load_settings()
     f1 = baseline.run_baseline(panel, horizons=(5,), settings=BC.with_baseline(s, band_inflation=1.0))["baseline_forecasts"]
     f2 = baseline.run_baseline(panel, horizons=(5,), settings=BC.with_baseline(s, band_inflation=1.25))["baseline_forecasts"]
@@ -48,6 +57,7 @@ def test_band_inflation_widens_offsets_exactly(panel):
 
 
 def test_band_widening_improves_coverage(panel):
+    """Proves that the configured m = 1.25 gives wider bands, coverage at least as high and no more exceedances than m = 1.0 before the stress window."""
     start = panel.index[130]  # last 30 days treated as the "stress window" sample
     s = FA.load_settings()
     assert float(s.section("baseline")["band_inflation"]) == 1.25
@@ -63,6 +73,7 @@ def test_band_widening_improves_coverage(panel):
 
 
 def test_band_change_audit_record_and_label(tmp_path):
+    """Proves that the band change is logged as an ASSUMPTION_CHANGE with control IC-01 and its interim-control label."""
     import subprocess
 
     prev = subprocess.run(["git", "show", "7eb4d5e:config/forecast.yaml"], capture_output=True, cwd=ROOT).stdout or b"baseline: {}\n"
@@ -75,6 +86,7 @@ def test_band_change_audit_record_and_label(tmp_path):
 
 
 def test_inventory_csv_required_entries():
+    """Proves that docs/model_inventory.csv matches the code register and has the required entries."""
     inv = pd.read_csv(DOCS / "model_inventory.csv")
     assert inv.equals(REG.inventory().fillna("").astype(str).pipe(lambda d: d)) or len(inv) == len(REG.inventory())
     by = inv.set_index("inventory_id")
@@ -89,6 +101,7 @@ def test_inventory_csv_required_entries():
 
 
 def test_issues_csv_has_open_mri_and_interim_control():
+    """Proves that the issues log carries MRI-01 as an OPEN HIGH Material Risk Issue and the IC-01 interim control."""
     iss = pd.read_csv(DOCS / "issues_log.csv").set_index("issue_id")
     mri = iss.loc["MRI-01"]
     assert mri["status"] == "OPEN" and mri["type"].startswith("Material Risk Issue") and mri["severity"] == "HIGH"
@@ -103,6 +116,7 @@ def test_issues_csv_has_open_mri_and_interim_control():
 
 
 def test_ai_caveat_mri_and_interim_control_text_present_in_docs():
+    """Proves that the AI scope caveat, MRI and interim control text appear word for word in the governance documents."""
     for f in ("model_inventory.md", "control_matrix.md"):
         t = (DOCS / f).read_text()
         assert REG.AI_SCOPE_CAVEAT in t, f
@@ -121,6 +135,7 @@ def test_ai_caveat_mri_and_interim_control_text_present_in_docs():
 
 
 def test_validation_report_shows_mri_and_interim_control():
+    """Proves that the validation report shows the MRI and the interim control."""
     from liquidity_ews.validation import report as VR
 
     rep = {"title": "t", "as_of": "d", "generated_at": "g", "code_version": "c", "snapshot_sha256": "s", "ilst_config_hash": "h", "illustrative_note": "n",

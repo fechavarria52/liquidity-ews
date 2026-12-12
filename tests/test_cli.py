@@ -1,4 +1,9 @@
-"""CLI smoke test: generate -> validate -> coverage on a tiny history."""
+"""CLI smoke test: generate -> validate -> coverage on a tiny history.
+
+Why it matters to a reviewer:
+    A quick end-to-end check that the basic commands run and that errors are
+    reported with exit code 2 rather than a crash.
+"""
 
 from __future__ import annotations
 
@@ -7,6 +12,7 @@ from conftest import CONFIG
 
 
 def test_cli_roundtrip(tmp_path, capsys) -> None:
+    """Proves that generate, validate and coverage run end to end on a 4-day history."""
     out = tmp_path / "data"
     assert cli.main(["generate", "--config", str(CONFIG), "--days", "4", "--stress-days", "2", "--out", str(out), "--quiet"]) == 0
     assert "generated 4 snapshots" in capsys.readouterr().out
@@ -19,5 +25,6 @@ def test_cli_roundtrip(tmp_path, capsys) -> None:
 
 
 def test_cli_errors(tmp_path, capsys) -> None:
+    """Proves that pointing a command at a missing data folder gives exit code 2 and an error message."""
     assert cli.main(["validate", "--config", str(CONFIG), "--data", str(tmp_path / "nothing")]) == 2
     assert "error:" in capsys.readouterr().err

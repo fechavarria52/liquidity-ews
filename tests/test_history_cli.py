@@ -1,4 +1,10 @@
-"""History runner and the step-3 CLI commands (ratios, forecast, backtest) on the generated test history."""
+"""History runner and the step-3 CLI commands (ratios, forecast, backtest) on the generated test history.
+
+Why it matters to a reviewer:
+    Shows that running many dates in parallel gives exactly the same numbers as
+    running each date alone, and that the ratios, forecast and backtest commands
+    produce their files.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +16,7 @@ from conftest import CONFIG
 
 
 def test_run_history_matches_single_date(generated, firm) -> None:
+    """Proves that the parallel history run gives the same ratios as computing each date on its own."""
     out, man = generated
     dates = storage.list_dates(out)[-3:]
     fr = history.run_history(out, firm, dates=dates, workers=2)
@@ -27,6 +34,7 @@ def test_run_history_matches_single_date(generated, firm) -> None:
 
 
 def test_cli_ratios_forecast_backtest(generated, tmp_path, capsys) -> None:
+    """Proves that the ratios, forecast and backtest commands run and write their outputs."""
     out, _ = generated
     d = storage.list_dates(out)[-1]
     res = tmp_path / "res"

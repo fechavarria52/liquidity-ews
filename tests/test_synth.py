@@ -1,4 +1,11 @@
-"""Synthetic generator: determinism, validity, coverage of products, coherence, rough ratios."""
+"""Synthetic generator: determinism, validity, coverage of products, coherence, rough ratios.
+
+Why it matters to a reviewer:
+    All results rest on the synthetic data. These tests show it is reproducible
+    (same seed, same file hashes), valid against the FR 2052a schema, covers the
+    products, behaves like a real balance sheet day to day, and gives plausible
+    rough ratios that worsen in the stress window.
+"""
 
 from __future__ import annotations
 
@@ -14,6 +21,7 @@ from conftest import TEST_DAYS, TEST_WINDOW
 
 
 def test_manifest_and_hashes(generated) -> None:
+    """Proves that the manifest lists every date with file hashes that match the stored files."""
     out, man = generated
     assert len(man["snapshots"]) == TEST_DAYS
     assert man["stress"]["window_business_days"] == TEST_WINDOW
@@ -26,6 +34,7 @@ def test_manifest_and_hashes(generated) -> None:
 
 
 def test_determinism(tmp_path, firm, synth_cfg) -> None:
+    """Proves that two runs with the same seed give byte-identical files (same hashes)."""
     cfg = dataclasses.replace(synth_cfg, history_business_days=6, stress_window_business_days=3)
     a = storage.generate(firm, cfg, tmp_path / "a")
     b = storage.generate(firm, cfg, tmp_path / "b")
@@ -35,6 +44,7 @@ def test_determinism(tmp_path, firm, synth_cfg) -> None:
 
 
 def test_overwrite_protection(tmp_path, firm, synth_cfg) -> None:
+    """Proves that generating into a non-empty folder is refused unless overwrite is asked for."""
     cfg = dataclasses.replace(synth_cfg, history_business_days=3, stress_window_business_days=1)
     storage.generate(firm, cfg, tmp_path)
     with pytest.raises(storage.StorageError):
@@ -42,6 +52,7 @@ def test_overwrite_protection(tmp_path, firm, synth_cfg) -> None:
 
 
 def test_generated_snapshots_validate_without_errors(generated, firm) -> None:
+    """Proves that every generated snapshot passes the FR 2052a schema checks with no errors."""
     out, man = generated
     errors = []
     for d in [s["date"] for s in man["snapshots"]]:
@@ -51,6 +62,7 @@ def test_generated_snapshots_validate_without_errors(generated, firm) -> None:
 
 
 def test_all_tables_present_and_counterparty_id(generated) -> None:
+    """Proves that every FR 2052a table is present and non-retail records carry a synthetic counterparty_id."""
     out, man = generated
     snap = storage.read_snapshot(out, man["snapshots"][-1]["date"])
     for t in vocab.tables():
@@ -74,6 +86,7 @@ def test_day_over_day_coherence(generated) -> None:
 
 
 def test_maturities_roll_down(generated) -> None:
+    """Proves that long-term debt (O.W.11) changes by less than 5% from one day to the next: it is rolled, not redrawn."""
     out, man = generated
     d0, d1 = man["snapshots"][0]["date"], man["snapshots"][1]["date"]
     ow0 = storage.read_snapshot(out, d0, ["O.W"])["O.W"]
@@ -102,6 +115,7 @@ def test_rough_ratios_bau_vs_stress(generated, firm, synth_cfg) -> None:
 
 
 def test_coverage_and_overlaps_on_generated(generated, firm) -> None:
+    """Proves that the mapping rules cover the generated records without unexplained gaps or overlaps."""
     out, man = generated
     snap = storage.read_snapshot(out, man["snapshots"][-1]["date"])
     res = rules.evaluate(snap, rules.RuleContext.from_config(firm))

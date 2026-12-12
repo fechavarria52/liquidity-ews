@@ -99,6 +99,11 @@ Groups 1 to 4 (all of src/liquidity_ews):
 - tests/test_ews.py
 - tests/test_explain.py
 - tests/test_review.py
+- tests/test_band_governance.py
+- tests/test_daily.py
+- tests/test_cli.py
+- tests/test_history_cli.py
+- tests/test_synth.py
 ## Remaining
 
 - Group 5: tests/ (module docstring per file, one-line "Proves that ..." docstring per test).
