@@ -1,0 +1,197 @@
+"""Cell styles of the workbook (EUC legend) and a small writer helper.
+
+Kinds (shown in the legend on the README tab):
+
+* ``input``   - a value a reviewer may change (what-if); blue on pale yellow; the only unlocked cells.
+* ``formula`` - a live formula computed in this workbook; black.
+* ``link``    - a live formula that only pulls a result from another tab; green.
+* ``engine``  - a value written by the Python engine (system of record), pasted as a value; purple on lavender.
+* ``label``   - text, headings, cites and row labels (including numeric row labels such as days or factors).
+* ``check``   - a PASS / FAIL control formula (conditional colours).
+"""
+
+from __future__ import annotations
+
+from typing import Any, Iterable
+
+import pandas as pd
+from openpyxl.formatting.rule import CellIsRule, FormulaRule
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Protection, Side
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.worksheet import Worksheet
+
+FONT = "Arial"
+NAVY = "1F3864"
+
+F_USD = '#,##0.00;(#,##0.00);"-"'
+F_USD0 = '#,##0;(#,##0);"-"'
+F_PCT = "0.00%"
+F_PCT1 = "0.0%"
+F_RATE = "0.00%"
+F_INT = "0"
+F_SCI = "0.0E+00"
+F_NUM4 = "0.0000"
+F_DATE = "yyyy-mm-dd"
+
+_thin = Side(style="thin", color="BFBFBF")
+BORDER = Border(left=_thin, right=_thin, top=_thin, bottom=_thin)
+
+KINDS: dict[str, dict[str, Any]] = {
+    "input": {"font": Font(name=FONT, size=10, color="0000FF"), "fill": PatternFill("solid", fgColor="FFF2CC"), "locked": False, "border": True},
+    "formula": {"font": Font(name=FONT, size=10, color="000000"), "fill": None, "locked": True, "border": True},
+    "link": {"font": Font(name=FONT, size=10, color="008000"), "fill": None, "locked": True, "border": True},
+    "engine": {"font": Font(name=FONT, size=10, color="5B2C83"), "fill": PatternFill("solid", fgColor="EDE7F6"), "locked": True, "border": True},
+    "label": {"font": Font(name=FONT, size=10, color="000000"), "fill": None, "locked": True, "border": False},
+    "label_b": {"font": Font(name=FONT, size=10, bold=True, color="000000"), "fill": None, "locked": True, "border": False},
+    "check": {"font": Font(name=FONT, size=10, bold=True, color="000000"), "fill": None, "locked": True, "border": True},
+    "header": {"font": Font(name=FONT, size=10, bold=True, color="FFFFFF"), "fill": PatternFill("solid", fgColor=NAVY), "locked": True, "border": True},
+    "section": {"font": Font(name=FONT, size=11, bold=True, color=NAVY), "fill": PatternFill("solid", fgColor="D9E1F2"), "locked": True, "border": False},
+    "title": {"font": Font(name=FONT, size=14, bold=True, color=NAVY), "fill": None, "locked": True, "border": False},
+    "note": {"font": Font(name=FONT, size=9, italic=True, color="595959"), "fill": None, "locked": True, "border": False},
+    "warn": {"font": Font(name=FONT, size=10, bold=True, color="9C0006"), "fill": PatternFill("solid", fgColor="FFC7CE"), "locked": True, "border": False},
+    "total": {"font": Font(name=FONT, size=10, bold=True, color="000000"), "fill": PatternFill("solid", fgColor="F2F2F2"), "locked": True, "border": True},
+}
+
+#: Legend rows (kind, sample text, meaning) for the README tab.
+LEGEND = [
+    ("input", "1.00", "Input / assumption a reviewer may change for a what-if (unlocked). Changing it recalculates the dependent formulas."),
+    ("formula", "=SUMIFS(...)", "Live formula computed inside this workbook (locked)."),
+    ("link", "=LCR!D60", "Live formula that pulls a result from another tab (locked)."),
+    ("engine", "1,234.56", "Engine output: value written by the Python engine (system of record), pasted as a value (locked). Never edit."),
+    ("label", "§249.21(a)", "Label, heading, regulatory cite or row key (including numeric row keys such as day numbers or factor buckets)."),
+    ("check", "PASS", "Control formula returning PASS / FAIL (green / red)."),
+]
+
+PASS_FILL = PatternFill("solid", fgColor="C6EFCE")
+FAIL_FILL = PatternFill("solid", fgColor="FFC7CE")
+STATUS_FILLS = {
+    "GREEN": ("C6EFCE", "006100"), "AMBER": ("FFEB9C", "9C5700"), "RED": ("FFC7CE", "9C0006"), "BREACH": ("7F0000", "FFFFFF"),
+    "N/A": ("D9D9D9", "404040"), "NOT_PROVIDED": ("D9D9D9", "404040"), "SURPLUS": ("C6EFCE", "006100"), "SHORTFALL": ("FFC7CE", "9C0006"),
+}
+
+
+def _clean(v: Any) -> Any:
+    if v is None:
+        return None
+    try:
+        if pd.isna(v):
+            return None
+    except (TypeError, ValueError):
+        pass
+    if hasattr(v, "item") and not isinstance(v, (str, bytes)):
+        try:
+            return v.item()
+        except Exception:  # noqa: BLE001
+            return v
+    return v
+
+
+class Writer:
+    """Thin helper around an openpyxl worksheet: styled cells by kind."""
+
+    def __init__(self, ws: Worksheet):
+        self.ws = ws
+
+    def put(self, r: int, c: int, v: Any, kind: str = "label", fmt: str | None = None, wrap: bool = False, bold: bool = False,
+            align: str | None = None, font_color: str | None = None):
+        cell = self.ws.cell(row=r, column=c)
+        cell.value = _clean(v)
+        k = KINDS[kind]
+        font = k["font"]
+        if bold or font_color:
+            font = Font(name=font.name, size=font.size, bold=bold or font.bold, italic=font.italic, color=font_color or font.color)
+        cell.font = font
+        if k["fill"] is not None:
+            cell.fill = k["fill"]
+        if k["border"]:
+            cell.border = BORDER
+        if not k["locked"]:
+            cell.protection = Protection(locked=False)
+        if fmt:
+            cell.number_format = fmt
+        if wrap or align:
+            cell.alignment = Alignment(wrap_text=wrap, vertical="top", horizontal=align)
+        return cell
+
+    def row(self, r: int, c0: int, values: Iterable[Any], kind: str = "label", fmt: str | None = None, wrap: bool = False):
+        for i, v in enumerate(values):
+            self.put(r, c0 + i, v, kind, fmt, wrap=wrap)
+
+    def header(self, r: int, c0: int, names: Iterable[str]):
+        for i, n in enumerate(names):
+            self.put(r, c0 + i, n, "header", wrap=True, align="center")
+
+    def title(self, text: str, subtitle: str | None = None, note: str | None = None):
+        self.put(1, 1, text, "title")
+        if subtitle:
+            self.put(2, 1, subtitle, "label_b")
+        if note:
+            self.put(3, 1, note, "note")
+
+    def section(self, r: int, text: str, ncols: int = 6, c0: int = 1):
+        for c in range(c0, c0 + ncols):
+            self.put(r, c, text if c == c0 else None, "section")
+
+    def widths(self, widths: dict[str, float] | list[float]):
+        if isinstance(widths, dict):
+            for k, w in widths.items():
+                self.ws.column_dimensions[k].width = w
+        else:
+            for i, w in enumerate(widths, start=1):
+                self.ws.column_dimensions[get_column_letter(i)].width = w
+
+
+def df_table(w: Writer, r0: int, c0: int, df: pd.DataFrame, kind: str = "engine", formats: dict[str, str] | None = None,
+             headers: dict[str, str] | None = None, wrap_cols: Iterable[str] = (), kinds: dict[str, str] | None = None) -> int:
+    """Write a DataFrame as a table (header at r0); returns the last row written."""
+    formats = formats or {}
+    headers = headers or {}
+    kinds = kinds or {}
+    wrap_cols = set(wrap_cols)
+    w.header(r0, c0, [headers.get(c, c) for c in df.columns])
+    for i, rec in enumerate(df.itertuples(index=False), start=1):
+        for j, (col, v) in enumerate(zip(df.columns, rec)):
+            w.put(r0 + i, c0 + j, v, kinds.get(col, kind), formats.get(col), wrap=col in wrap_cols)
+    return r0 + len(df)
+
+
+def protect(ws: Worksheet) -> None:
+    """Lock the sheet without a password; unlocked (input) cells stay editable; column widths, rows and filters stay usable."""
+    p = ws.protection
+    p.sheet = True
+    p.formatColumns = False
+    p.formatRows = False
+    p.autoFilter = False
+    p.selectLockedCells = False
+    p.selectUnlockedCells = False
+
+
+def status_colours(ws: Worksheet, rng: str) -> None:
+    """Conditional fills for EWS status words and PASS / FAIL in a range."""
+    for word, (bg, fg) in STATUS_FILLS.items():
+        ws.conditional_formatting.add(rng, CellIsRule(operator="equal", formula=[f'"{word}"'], fill=PatternFill("solid", fgColor=bg),
+                                                      font=Font(name=FONT, color=fg, bold=True)))
+    pass_fail(ws, rng)
+
+
+def pass_fail(ws: Worksheet, rng: str) -> None:
+    ws.conditional_formatting.add(rng, CellIsRule(operator="equal", formula=['"PASS"'], fill=PASS_FILL, font=Font(name=FONT, color="006100", bold=True)))
+    ws.conditional_formatting.add(rng, CellIsRule(operator="equal", formula=['"FAIL"'], fill=FAIL_FILL, font=Font(name=FONT, color="9C0006", bold=True)))
+
+
+def print_setup(ws: Worksheet, landscape: bool = True, title_rows: str | None = None) -> None:
+    ws.page_setup.orientation = "landscape" if landscape else "portrait"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.print_options.gridLines = False
+    ws.page_margins.left = ws.page_margins.right = 0.4
+    ws.page_margins.top = ws.page_margins.bottom = 0.5
+    ws.oddFooter.center.text = "&A - page &P of &N - SYNTHETIC DATA - NOT FOR REGULATORY REPORTING"
+    ws.oddFooter.center.size = 8
+    if title_rows:
+        ws.print_title_rows = title_rows
+
+
+__all__ = ["Writer", "df_table", "protect", "status_colours", "pass_fail", "print_setup", "LEGEND", "KINDS", "FormulaRule", "get_column_letter"]

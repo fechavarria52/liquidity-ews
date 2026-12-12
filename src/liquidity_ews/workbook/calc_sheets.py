@@ -1,0 +1,842 @@
+"""Calculation tabs: Config, Rules, FR2052a, the match-row data tabs, LCR, NSFR, wSTWF.
+
+Every number on the LCR / NSFR / wSTWF tabs is a live formula over the data tabs
+and the Rules / Config inputs. Data tabs hold the FR 2052a records and the
+engine's match rows (rule id, component, amount the rule weights); their
+USD amounts, rates and weighted amounts are formulas (FX from Config, rate from
+Rules). Each calculation line registers its engine counterpart for the
+Reconciliation tab (``ctx.recon``).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+import pandas as pd
+from openpyxl.workbook.workbook import Workbook
+from openpyxl.worksheet.datavalidation import DataValidation
+from openpyxl.worksheet.hyperlink import Hyperlink
+
+from .. import lcr as lcr_mod
+from ..stwf import CATEGORY_OF_ITEM, COLUMNS, WEIGHTS
+from .inputs import WorkbookInputs
+from .styles import (F_INT, F_NUM4, F_PCT, F_RATE, F_USD, Writer, get_column_letter, print_setup, protect)
+
+
+@dataclass
+class ReconRow:
+    area: str
+    item: str
+    cite: str
+    excel: str  # formula reference, e.g. "LCR!$D$10"
+    engine: Any
+    kind: str  # usd | ratio | count | text | rate
+
+
+@dataclass
+class Ctx:
+    wb: Workbook
+    inp: WorkbookInputs
+    refs: dict[str, str] = field(default_factory=dict)
+    names: dict[str, str] = field(default_factory=dict)
+    recon: list[ReconRow] = field(default_factory=list)
+    ranges: dict[str, str] = field(default_factory=dict)
+
+    def rec(self, area: str, item: str, cite: str, ref: str, engine: Any, kind: str = "usd") -> None:
+        self.recon.append(ReconRow(area, item, cite, ref, engine, kind))
+
+
+def A(sheet: str, col: str, row: int) -> str:
+    return f"{sheet}!${col}${row}"
+
+
+def rng(sheet: str, col: str, r0: int, r1: int) -> str:
+    return f"{sheet}!${col}${r0}:${col}${r1}"
+
+
+def _fx_cur(c: Any) -> str:
+    return c if isinstance(c, str) and c else "USD"
+
+
+# ============================================================================ Config
+CATEGORY_TABLE = [
+    # key, description, OAP (249.30(c)), RSF adj (249.105(b)), subject
+    ("I", "Category I (U.S. G-SIB BHC)", 1.00, 1.00, "Y"),
+    ("II", "Category II", 1.00, 1.00, "Y"),
+    ("III>=75", "Category III, average wSTWF >= $75bn (or consolidated subsidiary of such a firm)", 1.00, 1.00, "Y"),
+    ("III<75", "Category III, average wSTWF < $75bn", 0.85, 0.85, "Y"),
+    ("IV>=50", "Category IV, average wSTWF >= $50bn", 0.70, 0.70, "Y"),
+    ("IV<50", "Category IV, average wSTWF < $50bn: not subject (§249.1(b)(1)(i)(E)); internal LCR/NSFR-equivalent at 100% (D-45)", 1.00, 1.00, "N"),
+]
+
+
+def sheet_config(ctx: Ctx) -> None:
+    inp = ctx.inp
+    f = inp.firm
+    ws = ctx.wb.create_sheet("Config")
+    w = Writer(ws)
+    w.title("Config - firm parameters and category lookups", f"As of {inp.as_of} - {f.name}",
+            "Yellow cells are inputs. Changing the category, average wSTWF or reserve requirement flows through the LCR / NSFR formulas. "
+            "The engine's config/firm.yaml stays the system of record; edits here are what-ifs.")
+    w.header(5, 2, ["Parameter", "Value", "Unit / note", "Cite"])
+    rows = [
+        ("name", "Firm", f.name, "engine", None, "synthetic firm", ""),
+        ("category", "Category", f.category, "input", None, "I, II, III or IV", "12 CFR 252.5 / 238.10"),
+        ("entity", "Entity type", f.entity_type, "input", None, "BHC or IHC (ILST: 252.35 / 252.157)", ""),
+        ("wstwf", "Average weighted short-term wholesale funding", f.avg_wstwf_bn, "input", "#,##0.0", "USD billions (four-quarter average, FR Y-15)", "§249.3"),
+        ("sub75", "Consolidated subsidiary of a Category III firm with wSTWF >= $75bn", "Y" if f.is_consolidated_sub_of_cat3_ge75 else "N", "input", None, "Y / N", "§249.30(c); §249.105(b)"),
+        ("rbr", "Reserve balance requirement", f.reserve_balance_requirement_mn, "input", F_USD, "USD millions; deducted from Level 1", "§249.21(b)(1); Reg D §204.5"),
+        ("lcr_target", "Internal LCR target", inp.targets["lcr"], "input", F_PCT, "config/forecast.yaml internal_targets (illustrative)", "internal"),
+        ("nsfr_target", "Internal NSFR target", inp.targets["nsfr"], "input", F_PCT, "illustrative", "internal"),
+    ]
+    r = 6
+    pos: dict[str, int] = {}
+    for key, label, val, kind, fmt, note, cite in rows:
+        w.put(r, 2, label)
+        w.put(r, 3, val, kind, fmt)
+        w.put(r, 4, note, "note")
+        w.put(r, 5, cite)
+        pos[key] = r
+        r += 1
+    t0 = r + 10  # category table start (header)
+    tk, td, toap, trsf, tsub = (rng("Config", c, t0 + 1, t0 + len(CATEGORY_TABLE)) for c in "BCDEF")
+    for j, k in enumerate(("key", "oap", "rsfadj", "subject", "label", "freq")):
+        pos[k] = r + 2 + j
+    C = lambda k: f"$C${pos[k]}"  # noqa: E731
+    derived = [
+        ("key", "Category lookup key", f'=IF(OR({C("category")}="I",{C("category")}="II"),{C("category")},IF({C("category")}="III",'
+                                         f'IF(OR({C("wstwf")}>=75,{C("sub75")}="Y"),"III>=75","III<75"),IF({C("wstwf")}>=50,"IV>=50","IV<50")))', None,
+         "thresholds: >= $75bn / >= $50bn (D-11)", "§249.30(c); §249.105(b)"),
+        ("oap", "LCR outflow adjustment percentage (OAP)", f"=INDEX({toap},MATCH({C('key')},{tk},0))", F_PCT, "from the lookup table below", "§249.30(c) Table 1"),
+        ("rsfadj", "NSFR RSF adjustment percentage", f"=INDEX({trsf},MATCH({C('key')},{tk},0))", F_PCT, "from the lookup table below", "§249.105(b) Table 1"),
+        ("subject", "Subject to the LCR / NSFR (Y/N)", f"=INDEX({tsub},MATCH({C('key')},{tk},0))", None, "N: internal LCR/NSFR-equivalent at 100% (D-45)", "§249.1(b)(1)(i)"),
+        ("label", "Ratio label", f'=IF({C("subject")}="Y","Regulatory LCR / NSFR","Internal LCR-/NSFR-equivalent (firm not subject)")', None, "", ""),
+        ("freq", "LCR calculation frequency", f'=IF({C("subject")}="N","n/a",IF({C("category")}="IV","last business day of each month","each business day"))', None, "", "§249.10(a)"),
+    ]
+    w.section(r + 1, "Derived from the category (formulas)", 4, 2)
+    r += 2
+    for key, label, formula, fmt, note, cite in derived:
+        w.put(r, 2, label)
+        w.put(r, 3, formula, "formula", fmt)
+        w.put(r, 4, note, "note")
+        w.put(r, 5, cite)
+        assert pos[key] == r
+        r += 1
+    assert r <= t0 - 1, (r, t0)
+    w.section(t0 - 1, "Adjustment percentage lookup (12 CFR 249.30(c) Table 1 and 249.105(b) Table 1)", 5, 2)
+    w.header(t0, 2, ["Key", "Description", "LCR OAP", "NSFR RSF adjustment", "Subject (Y/N)"])
+    for i, (k, d, o, s, sub) in enumerate(CATEGORY_TABLE, start=1):
+        w.put(t0 + i, 2, k)
+        w.put(t0 + i, 3, d, wrap=True)
+        w.put(t0 + i, 4, o, "input", F_PCT)
+        w.put(t0 + i, 5, s, "input", F_PCT)
+        w.put(t0 + i, 6, sub, "input")
+    fx0 = t0 + len(CATEGORY_TABLE) + 3
+    w.section(fx0 - 1, "FX rates to USD (synthetic fixed rates, synth.FX_RATES_USD; D-29 / D-41)", 4, 2)
+    w.header(fx0, 2, ["Currency", "USD per unit", "Note"])
+    for i, (cur, rate) in enumerate(sorted(inp.fx_rates.items()), start=1):
+        w.put(fx0 + i, 2, cur)
+        w.put(fx0 + i, 3, rate, "input", "0.0000")
+        w.put(fx0 + i, 4, "used for LCR / NSFR / derivatives rows (wSTWF rows carry engine USD amounts)", "note")
+    nfx = len(inp.fx_rates)
+    ctx.ranges["fx_cur"] = rng("Config", "B", fx0 + 1, fx0 + nfx)
+    ctx.ranges["fx_rate"] = rng("Config", "C", fx0 + 1, fx0 + nfx)
+    op0 = fx0 + nfx + 3
+    w.section(op0 - 1, "Engine options (fixed; the workbook formulas implement these defaults)", 4, 2)
+    from dataclasses import asdict
+
+    for i, (k, v) in enumerate(asdict(inp.nsfr.options).items()):
+        w.put(op0 + i, 2, f"NsfrOptions.{k}")
+        w.put(op0 + i, 3, str(v), "engine")
+    w.put(op0 + 5, 2, "LcrOptions.route_unsecured_excess")
+    w.put(op0 + 6 - 1, 3, "True", "engine")
+    dv = DataValidation(type="list", formula1='"I,II,III,IV"', allow_blank=False)
+    ws.add_data_validation(dv)
+    dv.add(f"C{pos['category']}")
+    dv2 = DataValidation(type="list", formula1='"BHC,IHC"', allow_blank=False)
+    ws.add_data_validation(dv2)
+    dv2.add(f"C{pos['entity']}")
+    dv3 = DataValidation(type="list", formula1='"Y,N"', allow_blank=False)
+    ws.add_data_validation(dv3)
+    dv3.add(f"C{pos['sub75']}")
+    for k, nm in (("oap", "OAP"), ("rsfadj", "RSF_ADJ"), ("rbr", "RBR"), ("category", "CATEGORY"), ("lcr_target", "LCR_TARGET"), ("nsfr_target", "NSFR_TARGET"),
+                  ("label", "RATIO_LABEL"), ("wstwf", "AVG_WSTWF_BN")):
+        ctx.names[nm] = A("Config", "C", pos[k])
+        ctx.refs[f"config.{k}"] = A("Config", "C", pos[k])
+    ctx.rec("Config", "LCR outflow adjustment percentage", "§249.30(c)", ctx.names["OAP"], inp.lcr.oap, "rate")
+    ctx.rec("Config", "NSFR RSF adjustment percentage", "§249.105(b)", ctx.names["RSF_ADJ"], inp.nsfr.rsf_adjustment, "rate")
+    w.widths({"A": 2, "B": 52, "C": 34, "D": 44, "E": 26, "F": 14})
+    ws.freeze_panes = "A6"
+    print_setup(ws, landscape=False)
+    protect(ws)
+
+
+# ============================================================================ Rules
+RULE_HDR = ["Rate key", "Framework", "Source", "Rule id", "Component", "Rate / factor / weight", "CFR cite", "§249.32/.33 paragraph",
+            "Description", "MMA tag (§249.30(b))", "STWF item", "STWF column", "Amount field", "Note"]
+
+
+def sheet_rules(ctx: Ctx) -> None:
+    inp = ctx.inp
+    ws = ctx.wb.create_sheet("Rules")
+    w = Writer(ws)
+    w.title("Rules - LCR, NSFR, wSTWF and supplementary rules: the single source of every rate the formulas use",
+            "Rates / factors (column F) and the constants / weights to the right are inputs: shock one and the ratios move.",
+            "Sources: App VI / VII / VIII mapping CSVs (Fed-derived), supplementary_rules.csv (explicit treatment of unmapped records), ENGINE = lines the engine "
+            "derives (unsecured-excess routing D-44, interest rule text D-64). INFO rules carry no rate (informational, not an LCR/NSFR item).")
+    hr = 5
+    w.header(hr, 1, RULE_HDR)
+    rules_ = inp.rules
+    r0 = hr + 1
+    r1 = r0 + len(rules_) - 1
+    # right-hand blocks
+    P, Q, R_, S_, T_ = 16, 17, 18, 19, 20  # columns P..T
+    w.section(hr - 1, "Regulatory constants (rule text)", 3, P)
+    w.header(hr, P, ["Constant", "Value", "Cite"])
+    consts = [
+        ("L2_CAP", "Level 2 cap factor", lcr_mod.L2_CAP_FACTOR, "§249.21(d)"),
+        ("L2B_CAP", "Level 2B cap factor", lcr_mod.L2B_CAP_FACTOR, "§249.21(e)"),
+        ("INFLOW_CAP", "Inflow cap (share of outflows)", lcr_mod.INFLOW_CAP, "§249.30(a)(2)"),
+        ("DERIV_PVC", "Derivatives: potential valuation changes", 0.05, "§249.107(b)(5)"),
+        ("DERIV_DFC_IM", "Derivatives: DFC and IM provided", 0.85, "§249.107(b)(6)-(7)"),
+        ("DERIV_TOPUP", "Derivatives: top-up on 100%-RSF assets pledged as IM", 0.15, "§249.107(b)(7)"),
+        ("ILST_EPS", "ILST wall tolerance (USD mn; one dollar)", 1e-6, "ilst.funding.EPS"),
+    ]
+    for i, (nm, label, v, cite) in enumerate(consts, start=1):
+        w.put(hr + i, P, label)
+        w.put(hr + i, Q, v, "input", "0.0000" if v >= 1e-4 else "0.0E+00")
+        w.put(hr + i, R_, cite)
+        ctx.names[nm] = A("Rules", "Q", hr + i)
+    g0 = hr + len(consts) + 3
+    w.section(g0 - 1, "wSTWF weights (§217.406 Table 1 / FR Y-15 Schedule G)", 5, P)
+    w.header(g0, P, ["Key (item|column)", "Weight", "Item", "Column", "Category"])
+    grid = [(i, c, WEIGHTS[CATEGORY_OF_ITEM[i]][k]) for i in CATEGORY_OF_ITEM for k, c in enumerate(COLUMNS)] + [("1.d", "GT1Y", 0.0)]
+    for j, (item, col, wt) in enumerate(grid, start=1):
+        w.put(g0 + j, P, f"{item}|{col}")
+        w.put(g0 + j, Q, wt, "input", F_RATE)
+        w.put(g0 + j, R_, item)
+        w.put(g0 + j, S_, col)
+        w.put(g0 + j, T_, CATEGORY_OF_ITEM[item] if col != "GT1Y" else "beyond one year: no weight (§217.406(a))")
+    ctx.ranges["stwf_key"] = rng("Rules", "P", g0 + 1, g0 + len(grid))
+    ctx.ranges["stwf_w"] = rng("Rules", "Q", g0 + 1, g0 + len(grid))
+    ctx.refs["stwf_grid_row0"] = str(g0 + 1)
+    a0 = g0 + len(grid) + 3
+    w.section(a0 - 1, "Asset RSF factor by collateral class (excess VM provided, §249.107(b)(3); D-61)", 3, P)
+    w.header(a0, P, ["Collateral class", "RSF factor", "Cite"])
+    for j, rr in enumerate(inp.asset_rsf.itertuples(index=False), start=1):
+        w.put(a0 + j, P, rr.collateral_class)
+        w.put(a0 + j, Q, rr.factor, "input", F_RATE)
+        w.put(a0 + j, R_, "§249.106 by collateral class (nsfr.asset_rsf_factor)")
+    ctx.ranges["asset_cc"] = rng("Rules", "P", a0 + 1, a0 + len(inp.asset_rsf))
+    ctx.ranges["asset_f"] = rng("Rules", "Q", a0 + 1, a0 + len(inp.asset_rsf))
+    # main rule table
+    for i, rr in enumerate(rules_):
+        r = r0 + i
+        w.put(r, 1, rr.key)
+        w.put(r, 2, rr.framework)
+        w.put(r, 3, rr.source)
+        w.put(r, 4, rr.rule_id)
+        w.put(r, 5, rr.component)
+        if rr.framework == "STWF" and rr.component == "STWF" and rr.stwf_column:
+            w.put(r, 6, f'=INDEX({ctx.ranges["stwf_w"]},MATCH(K{r}&"|"&L{r},{ctx.ranges["stwf_key"]},0))', "formula", F_RATE)
+        elif rr.rate is not None and rr.component not in ("INFO",):
+            w.put(r, 6, float(rr.rate), "input", F_RATE)
+        else:
+            w.put(r, 6, None, "label")
+        w.put(r, 7, rr.cite)
+        w.put(r, 8, rr.paragraph)
+        w.put(r, 9, rr.description)
+        w.put(r, 10, rr.mma)
+        w.put(r, 11, rr.stwf_item)
+        w.put(r, 12, rr.stwf_column)
+        w.put(r, 13, rr.amount_field)
+        w.put(r, 14, rr.note, "note")
+    ctx.ranges["rule_key"] = rng("Rules", "A", r0, r1)
+    ctx.ranges["rule_rate"] = rng("Rules", "F", r0, r1)
+    ctx.ranges["rule_cite"] = rng("Rules", "G", r0, r1)
+    ws.auto_filter.ref = f"A{hr}:N{r1}"
+    w.widths({"A": 16, "B": 9, "C": 14, "D": 14, "E": 14, "F": 11, "G": 28, "H": 12, "I": 60, "J": 16, "K": 8, "L": 8, "M": 28, "N": 50, "O": 3,
+              "P": 44, "Q": 11, "R": 40, "S": 8, "T": 12})
+    ws.freeze_panes = "B6"
+    print_setup(ws)
+    protect(ws)
+
+
+# ============================================================================ FR2052a records
+REC_FIRST = ["table", "record_id", "product"]
+
+
+def sheet_records(ctx: Ctx) -> None:
+    inp = ctx.inp
+    ws = ctx.wb.create_sheet("FR2052a")
+    w = Writer(ws)
+    recs = inp.records.sort_values(["table", "record_id"]).reset_index(drop=True)
+    raw_cols = [c for c in recs.columns if c not in REC_FIRST + ["other_treatment"]]
+    w.title(f"FR2052a - every FR 2052a record of {inp.as_of} (synthetic; Comments table not shown)",
+            "USD / native-currency millions. record_id and counterparty_id are synthetic extensions, not FR 2052a fields.",
+            "Columns D-F count the engine match rows of each record on the data tabs (formulas); G is the engine's other treatment "
+            "(INFO rules, derivatives inputs, routed S.B adjustments, intragroup exclusions); H flags a record with no treatment at all.")
+    hr = 5
+    hdr = ["Table", "Record id", "Product", "# LCR rows", "# NSFR rows (incl. derivatives)", "# wSTWF rows", "Other treatment (engine)", "Unexplained (1 = no treatment)"] + raw_cols
+    w.header(hr, 1, hdr)
+    n = len(recs)
+    r0, r1 = hr + 1, hr + n
+    ctx.ranges["rec_table"] = rng("FR2052a", "A", r0, r1)
+    ctx.ranges["rec_id"] = rng("FR2052a", "B", r0, r1)
+    ctx.refs["rec_r0"] = str(r0)
+    lr, nr, dr, sr = (ctx.ranges[k] for k in ("lcr_id", "nsfr_id", "deriv_id", "stwf_id"))
+    for i, rec in enumerate(recs.itertuples(index=False)):
+        r = r0 + i
+        d = rec._asdict()
+        w.put(r, 1, d["table"])
+        w.put(r, 2, d["record_id"])
+        w.put(r, 3, d["product"])
+        w.put(r, 4, f"=COUNTIF({lr},B{r})", "formula", F_INT)
+        w.put(r, 5, f"=COUNTIF({nr},B{r})+COUNTIF({dr},B{r})", "formula", F_INT)
+        w.put(r, 6, f"=COUNTIF({sr},B{r})", "formula", F_INT)
+        w.put(r, 7, d["other_treatment"] or None, "engine")
+        w.put(r, 8, f'=IF(AND(D{r}+E{r}+F{r}=0,G{r}=""),1,0)', "formula", F_INT)
+        for j, c in enumerate(raw_cols):
+            v = d[c]
+            w.put(r, 9 + j, v, "label", F_USD if isinstance(v, float) and c not in ("risk_weight",) else None)
+    ctx.refs["rec_unexplained"] = f"SUM({rng('FR2052a', 'H', r0, r1)})"
+    ctx.refs["rec_r1"] = str(r1)
+    ws.auto_filter.ref = f"A{hr}:{get_column_letter(len(hdr))}{r1}"
+    w.widths([9, 14, 9, 8, 10, 8, 40, 11] + [13] * len(raw_cols))
+    ws.freeze_panes = "D6"
+    print_setup(ws)
+    protect(ws)
+
+
+def _record_rows(inp: WorkbookInputs) -> dict[str, int]:
+    recs = inp.records.sort_values(["table", "record_id"]).reset_index(drop=True)
+    return {rid: 6 + i for i, rid in enumerate(recs["record_id"])}
+
+
+def _link(ws, r: int, c: int, rid: str, rows: dict[str, int]) -> None:
+    rr = rows.get(rid)
+    if rr is not None:
+        cell = ws.cell(row=r, column=c)
+        cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"FR2052a!B{rr}", display=str(rid))
+
+
+# ============================================================================ data tabs
+def _plan_data_ranges(ctx: Ctx) -> None:
+    """Record-id ranges of the data tabs (needed by FR2052a before the data tabs are written)."""
+    inp = ctx.inp
+    for key, sheet, n in (("lcr", "LCR_Data", len(inp.lcr_rows)), ("nsfr", "NSFR_Data", len(inp.nsfr_rows)),
+                          ("deriv", "Deriv_Data", len(inp.deriv_rows)), ("stwf", "STWF_Data", len(inp.stwf_rows))):
+        r0, r1 = 6, 6 + max(n, 1) - 1
+        ctx.ranges[f"{key}_id"] = rng(sheet, "C", r0, r1)
+        ctx.refs[f"{key}_r1"] = str(r1)
+
+
+def _fx_formula(ctx: Ctx, cur_cell: str) -> str:
+    return f"INDEX({ctx.ranges['fx_rate']},MATCH({cur_cell},{ctx.ranges['fx_cur']},0))"
+
+
+def _rate_formula(ctx: Ctx, key_cell: str) -> str:
+    return f"INDEX({ctx.ranges['rule_rate']},MATCH({key_cell},{ctx.ranges['rule_key']},0))"
+
+
+def sheet_lcr_data(ctx: Ctx, rows: dict[str, int]) -> None:
+    inp = ctx.inp
+    ws = ctx.wb.create_sheet("LCR_Data")
+    w = Writer(ws)
+    df = inp.lcr_rows.sort_values(["component", "line_id", "table", "record_id"]).reset_index(drop=True)
+    w.title(f"LCR_Data - LCR match rows of {inp.as_of}: one row per record x LCR rule line",
+            "Purple = engine-assigned (matched rule line, rate key, component, paragraph, cite, amount field and the amount the rule weights, MMA day). "
+            "Black = formulas: FX from Config, rate from Rules, weighted = USD amount x rate.",
+            "Amount = the rule's amount field in native millions (e.g. MIN(Maturity Amount, Collateral Value)); intragroup rows (§249.32(m)) are excluded by the engine. "
+            "MMA day = maturity day used in the §249.30(b) add-on (blank = outside the add-on).")
+    hdr = ["#", "Table", "Record id", "Product", "Sub-product", "Counterparty", "Collateral class", "Maturity bucket", "Effective maturity bucket", "Insured",
+           "Currency", "Rule line (engine)", "Rate key (engine)", "Component (engine)", "Paragraph (engine)", "CFR cite (engine)", "Amount field (engine)",
+           "Amount, native mn (engine)", "FX to USD", "Amount USD mn", "Rate (Rules)", "Weighted USD mn", "MMA tag (engine)", "MMA day (engine)"]
+    w.header(5, 1, hdr)
+    for i, d in enumerate(df.to_dict("records")):
+        r = 6 + i
+        w.put(r, 1, i + 1, "label", F_INT)
+        for c, k in enumerate(["table", "record_id", "product", "sub_product", "counterparty", "collateral_class", "maturity_bucket", "effective_maturity_bucket", "insured"], start=2):
+            w.put(r, c, d[k])
+        w.put(r, 11, _fx_cur(d["currency"]))
+        w.put(r, 12, d["line_id"], "engine")
+        w.put(r, 13, d["rate_key"], "engine")
+        w.put(r, 14, d["component"], "engine")
+        w.put(r, 15, d["paragraph"] or None, "engine")
+        w.put(r, 16, d["cfr_cite"], "engine")
+        w.put(r, 17, d["amount_field"], "engine")
+        w.put(r, 18, float(d["amount"]), "engine", F_USD)
+        w.put(r, 19, f"={_fx_formula(ctx, f'K{r}')}", "formula", "0.0000")
+        w.put(r, 20, f"=R{r}*S{r}", "formula", F_USD)
+        w.put(r, 21, f"={_rate_formula(ctx, f'M{r}')}", "formula", F_RATE)
+        w.put(r, 22, f"=T{r}*U{r}", "formula", F_USD)
+        w.put(r, 23, d["mma"], "engine")
+        md = d["mma_day"]
+        w.put(r, 24, None if md is None or (isinstance(md, float) and np.isnan(md)) else int(md), "engine", F_INT)
+        _link(ws, r, 3, d["record_id"], rows)
+    n = len(df)
+    r1 = 5 + n
+    for k, col in (("line", "L"), ("comp", "N"), ("para", "O"), ("usd", "T"), ("rate", "U"), ("w", "V"), ("day", "X")):
+        ctx.ranges[f"lcr_{k}"] = rng("LCR_Data", col, 6, r1)
+    ws.auto_filter.ref = f"A5:X{r1}"
+    w.widths([6, 7, 13, 9, 26, 22, 11, 14, 12, 10, 8, 16, 11, 13, 12, 26, 26, 14, 8, 14, 9, 14, 16, 8])
+    ws.freeze_panes = "D6"
+    print_setup(ws)
+    protect(ws)
+
+
+def sheet_nsfr_data(ctx: Ctx, rows: dict[str, int]) -> None:
+    inp = ctx.inp
+    ws = ctx.wb.create_sheet("NSFR_Data")
+    w = Writer(ws)
+    df = inp.nsfr_rows.sort_values(["component", "rule_id", "table", "record_id"]).reset_index(drop=True)
+    w.title(f"NSFR_Data - NSFR ASF / RSF match rows of {inp.as_of}: one row per record x NSFR rule line",
+            "Purple = engine-assigned (rule line, rate key, component, encumbrance class, cite, amount). Black = formulas (FX, factor from Rules, weighted).",
+            "Segregation-only encumbrance treated as unencumbered (§249.106(c)(3), D-63); S.B.5 / S.B.6 adjustments routed via their reference fields (§249.102) "
+            "carry the referenced line's factor; interest rows follow the rule text (D-64, key *RT). Derivatives inputs are on Deriv_Data.")
+    hdr = ["#", "Table", "Record id", "Product", "Sub-product", "Counterparty", "Collateral class", "Maturity bucket", "Effective maturity bucket", "Currency",
+           "Rule line (engine)", "Rate key (engine)", "Component (engine)", "Encumbrance class (engine)", "CFR cite (engine)", "Amount field (engine)",
+           "Amount, native mn (engine)", "FX to USD", "Amount USD mn", "Factor (Rules)", "Weighted USD mn"]
+    w.header(5, 1, hdr)
+    for i, d in enumerate(df.to_dict("records")):
+        r = 6 + i
+        w.put(r, 1, i + 1, "label", F_INT)
+        for c, k in enumerate(["table", "record_id", "product", "sub_product", "counterparty", "collateral_class", "maturity_bucket", "effective_maturity_bucket"], start=2):
+            w.put(r, c, d[k])
+        w.put(r, 10, _fx_cur(d["currency"]))
+        w.put(r, 11, d["rule_id"], "engine")
+        w.put(r, 12, d["rate_key"], "engine")
+        w.put(r, 13, d["component"], "engine")
+        w.put(r, 14, d["encumbrance_class"] or None, "engine")
+        w.put(r, 15, d["cfr_cite"], "engine")
+        w.put(r, 16, d["amount_field"], "engine")
+        w.put(r, 17, float(d["amount"]), "engine", F_USD)
+        w.put(r, 18, f"={_fx_formula(ctx, f'J{r}')}", "formula", "0.0000")
+        w.put(r, 19, f"=Q{r}*R{r}", "formula", F_USD)
+        w.put(r, 20, f"={_rate_formula(ctx, f'L{r}')}", "formula", F_RATE)
+        w.put(r, 21, f"=S{r}*T{r}", "formula", F_USD)
+        _link(ws, r, 3, d["record_id"], rows)
+    r1 = 5 + len(df)
+    for k, col in (("line", "K"), ("comp", "M"), ("usd", "S"), ("f", "T"), ("w", "U")):
+        ctx.ranges[f"nsfr_{k}"] = rng("NSFR_Data", col, 6, r1)
+    ws.auto_filter.ref = f"A5:U{r1}"
+    w.widths([6, 7, 13, 9, 22, 22, 11, 14, 12, 8, 18, 14, 11, 30, 30, 26, 14, 8, 14, 9, 14])
+    ws.freeze_panes = "D6"
+    print_setup(ws)
+    protect(ws)
+
+
+def sheet_deriv_data(ctx: Ctx, rows: dict[str, int]) -> None:
+    inp = ctx.inp
+    ws = ctx.wb.create_sheet("Deriv_Data")
+    w = Writer(ws)
+    df = inp.deriv_rows.sort_values(["key", "table", "record_id"]).reset_index(drop=True)
+    w.title(f"Deriv_Data - inputs of the NSFR derivatives formula (§249.107) on {inp.as_of}",
+            "App VIII derivatives rows NSFR-102..113 (S.DC) and, when present, VM provided in excess of the liability (EXCESS-VM, §249.107(b)(3)).",
+            "Purple = engine-assigned; black = formulas. The asset RSF factor (EXCESS-VM rows only) comes from the collateral-class table on Rules.")
+    hdr = ["#", "Table", "Record id", "Product", "Collateral class", "Currency", "Rule id (engine)", "Formula input key (engine)", "Amount field (engine)",
+           "Amount, native mn (engine)", "FX to USD", "Amount USD mn", "Asset RSF factor (Rules)", "RSF USD mn (excess VM)"]
+    w.header(5, 1, hdr)
+    for i, d in enumerate(df.to_dict("records")):
+        r = 6 + i
+        w.put(r, 1, i + 1, "label", F_INT)
+        for c, k in enumerate(["table", "record_id", "product", "collateral_class"], start=2):
+            w.put(r, c, d[k])
+        w.put(r, 6, _fx_cur(d["currency"]))
+        w.put(r, 7, d["rule_id"], "engine")
+        w.put(r, 8, d["key"], "engine")
+        w.put(r, 9, d["amount_field"], "engine")
+        w.put(r, 10, float(d["amount"]), "engine", F_USD)
+        w.put(r, 11, f"={_fx_formula(ctx, f'F{r}')}", "formula", "0.0000")
+        w.put(r, 12, f"=J{r}*K{r}", "formula", F_USD)
+        if d["key"] == "EXCESS-VM":
+            cc = d["collateral_class"] if isinstance(d["collateral_class"], str) and d["collateral_class"] else "(none)"
+            w.put(r, 5, cc)
+            w.put(r, 13, f"=INDEX({ctx.ranges['asset_f']},MATCH(E{r},{ctx.ranges['asset_cc']},0))", "formula", F_RATE)
+            w.put(r, 14, f"=L{r}*M{r}", "formula", F_USD)
+        _link(ws, r, 3, d["record_id"], rows)
+    r1 = 5 + max(len(df), 1)
+    for k, col in (("key", "H"), ("usd", "L"), ("w", "N")):
+        ctx.ranges[f"deriv_{k}"] = rng("Deriv_Data", col, 6, r1)
+    ws.auto_filter.ref = f"A5:N{r1}"
+    w.widths([6, 7, 13, 9, 12, 8, 12, 12, 20, 14, 8, 14, 12, 14])
+    ws.freeze_panes = "D6"
+    print_setup(ws)
+    protect(ws)
+
+
+def sheet_stwf_data(ctx: Ctx, rows: dict[str, int]) -> None:
+    inp = ctx.inp
+    ws = ctx.wb.create_sheet("STWF_Data")
+    w = Writer(ws)
+    df = inp.stwf_rows.sort_values(["stwf_item", "stwf_column", "rule_id", "record_id"]).reset_index(drop=True)
+    w.title(f"STWF_Data - weighted short-term wholesale funding match rows of {inp.as_of}",
+            "Purple = engine-assigned (rule, Y-15 item and column, USD amount: the wSTWF engine keeps USD only). Black = formulas (weight from the Rules grid).",
+            "Item 1.d (firm short positions) takes the column of the record's own maturity (D-58); 'GT1Y' = beyond one year, no weight. Intragroup funding excluded.")
+    hdr = ["#", "Table", "Record id", "Product", "Counterparty", "Collateral class", "Maturity bucket", "Currency", "Rule id (engine)", "Y-15 item (engine)",
+           "Y-15 column (engine)", "Amount USD mn (engine)", "Weight key", "Weight (Rules)", "Weighted USD mn"]
+    w.header(5, 1, hdr)
+    for i, d in enumerate(df.to_dict("records")):
+        r = 6 + i
+        w.put(r, 1, i + 1, "label", F_INT)
+        for c, k in enumerate(["table", "record_id", "product", "counterparty", "collateral_class", "maturity_bucket"], start=2):
+            w.put(r, c, d[k])
+        w.put(r, 8, _fx_cur(d["currency"]))
+        w.put(r, 9, d["rule_id"], "engine")
+        w.put(r, 10, d["stwf_item"], "engine")
+        w.put(r, 11, d["stwf_column"], "engine")
+        w.put(r, 12, float(d["amount_usd"]), "engine", F_USD)
+        w.put(r, 13, f'=J{r}&"|"&K{r}', "formula")
+        w.put(r, 14, f"=INDEX({ctx.ranges['stwf_w']},MATCH(M{r},{ctx.ranges['stwf_key']},0))", "formula", F_RATE)
+        w.put(r, 15, f"=L{r}*N{r}", "formula", F_USD)
+        _link(ws, r, 3, d["record_id"], rows)
+    r1 = 5 + len(df)
+    for k, col in (("item", "J"), ("col", "K"), ("usd", "L"), ("dw", "O")):
+        ctx.ranges[f"stwf_{k}"] = rng("STWF_Data", col, 6, r1)
+    ws.auto_filter.ref = f"A5:O{r1}"
+    w.widths([6, 7, 13, 9, 22, 11, 14, 8, 12, 8, 8, 14, 9, 9, 14])
+    ws.freeze_panes = "D6"
+    print_setup(ws)
+    protect(ws)
+
+
+# ============================================================================ LCR
+class Calc:
+    """Row-by-row writer for a formula tab: A ref | B item | C cite | D value | E basis."""
+
+    def __init__(self, ctx: Ctx, ws, sheet: str):
+        self.ctx, self.ws, self.sheet, self.w = ctx, ws, sheet, Writer(ws)
+        self.r = 6
+        self.n = 0
+
+    def section(self, text: str) -> None:
+        self.r += 1
+        self.w.section(self.r, text, 5)
+        self.r += 1
+
+    def line(self, key: str, item: str, cite: str, formula: str, fmt: str = F_USD, basis: str = "", engine: Any = None, kind: str = "usd",
+             recon_item: str | None = None, style: str = "formula") -> str:
+        self.n += 1
+        r = self.r
+        self.w.put(r, 1, f"{self.sheet}-{self.n:02d}", "label")
+        self.w.put(r, 2, item, "total" if style == "total" else "label")
+        self.w.put(r, 3, cite, "label")
+        self.w.put(r, 4, formula, "total" if style == "total" else ("link" if style == "link" else "formula"), fmt)
+        if style == "total":
+            self.ws.cell(row=r, column=4).number_format = fmt
+        self.w.put(r, 5, basis, "note")
+        ref = A(self.sheet, "D", r)
+        self.ctx.refs[key] = ref
+        if engine is not None:
+            self.ctx.rec(self.sheet, recon_item or item, cite, ref, engine, kind)
+        self.r += 1
+        return f"$D${r}"
+
+
+def sheet_lcr(ctx: Ctx) -> None:
+    inp = ctx.inp
+    L = inp.lcr
+    h = L.hqla
+    ws = ctx.wb.create_sheet("LCR")
+    c = Calc(ctx, ws, "LCR")
+    w = c.w
+    w.title(f"LCR - liquidity coverage ratio, 12 CFR part 249 subparts B-D, as of {inp.as_of} (formulas only)",
+            f"{inp.firm.name} - USD millions - SYNTHETIC DATA - not for regulatory reporting",
+            "Every value is a live formula over LCR_Data (record match rows) x Rules (rates) x Config (OAP, reserve requirement). "
+            "Click a cell and follow its references down to the FR 2052a record (LCR_Data column C links to FR2052a).")
+    w.header(5, 1, ["Ref", "Item", "CFR cite", "USD mn / ratio", "Basis"])
+    R = ctx.ranges
+    comp, wcol, usd, rate, para, day, line = R["lcr_comp"], R["lcr_w"], R["lcr_usd"], R["lcr_rate"], R["lcr_para"], R["lcr_day"], R["lcr_line"]
+    S = lambda cmp: f'SUMIFS({wcol},{comp},"{cmp}")'  # noqa: E731
+    FV = lambda cmp: f'SUMPRODUCT(({comp}="{cmp}")*{usd}*SIGN({rate}))'  # noqa: E731
+    # headline (filled after the ratio row is known)
+    hl = c.r
+    c.r += 5
+    c.section("1. High-quality liquid assets (§249.20-.22)")
+    c.line("lcr.l1_fv", "Level 1 eligible HQLA fair value (incl. subtractive items)", "§249.21(b)(1)", f"={FV('HQLA_L1')}", basis="sum of USD amount x sign(rate) of HQLA_L1 rows", engine=h["L1_fair_value"])
+    l1g = c.line("lcr.l1_gross", "Level 1 weighted amount before the reserve requirement", "§249.21(b)(1)", f"={S('HQLA_L1')}", basis="SUMIFS weighted, component HQLA_L1")
+    rbr = c.line("lcr.rbr", "Reserve balance requirement", "§249.21(b)(1); Reg D §204.5", f"={ctx.names['RBR']}", basis="Config", style="link", engine=h["reserve_balance_requirement"])
+    l1 = c.line("lcr.l1", "Level 1 liquid asset amount", "§249.21(b)(1)", f"={l1g}-{rbr}", engine=h["L1"])
+    c.line("lcr.l2a_fv", "Level 2A fair value", "§249.21(b)(2)", f"={FV('HQLA_L2A')}", engine=h["L2A_fair_value"])
+    l2a = c.line("lcr.l2a", "Level 2A liquid asset amount (85%)", "§249.21(b)(2)", f"={S('HQLA_L2A')}", basis="rates in Rules carry the 15% haircut", engine=h["L2A"])
+    c.line("lcr.l2b_fv", "Level 2B fair value", "§249.21(b)(3)", f"={FV('HQLA_L2B')}", engine=h["L2B_fair_value"])
+    l2b = c.line("lcr.l2b", "Level 2B liquid asset amount (50%)", "§249.21(b)(3)", f"={S('HQLA_L2B')}", engine=h["L2B"])
+    n = ctx.names
+    l2c = c.line("lcr.l2_cap", "Level 2 cap excess amount", "§249.21(d)", f"=MAX(0,{l2a}+{l2b}-{n['L2_CAP']}*{l1})", basis="MAX(0, L2A + L2B - 0.6667 x L1)", engine=h["l2_cap_excess"])
+    l2bc = c.line("lcr.l2b_cap", "Level 2B cap excess amount", "§249.21(e)", f"=MAX(0,{l2b}-{l2c}-{n['L2B_CAP']}*({l1}+{l2a}))", basis="MAX(0, L2B - L2 cap excess - 0.1765 x (L1 + L2A))", engine=h["l2b_cap_excess"])
+    unadj = c.line("lcr.unadj", "Unadjusted excess HQLA amount", "§249.21(c)", f"={l2c}+{l2bc}", engine=h["unadjusted_excess"])
+    u1 = c.line("lcr.u1", "Unwind adjustment to level 1", "§249.21(f)(1)", f"={S('HQLA_ADJ_L1')}", basis="secured funding / lending / asset exchanges maturing within 30 days (App VI tables 7-9)", engine=h["unwind_L1"])
+    u2a = c.line("lcr.u2a", "Unwind adjustment to level 2A", "§249.21(f)(2)", f"={S('HQLA_ADJ_L2A')}", engine=h["unwind_L2A"])
+    u2b = c.line("lcr.u2b", "Unwind adjustment to level 2B", "§249.21(f)(3)", f"={S('HQLA_ADJ_L2B')}", engine=h["unwind_L2B"])
+    al1 = c.line("lcr.al1", "Adjusted level 1 liquid asset amount", "§249.21(f)(1)", f"={l1}+{u1}", engine=h["adj_L1"])
+    al2a = c.line("lcr.al2a", "Adjusted level 2A liquid asset amount", "§249.21(f)(2)", f"={l2a}+{u2a}", engine=h["adj_L2A"])
+    al2b = c.line("lcr.al2b", "Adjusted level 2B liquid asset amount", "§249.21(f)(3)", f"={l2b}+{u2b}", engine=h["adj_L2B"])
+    al2c = c.line("lcr.al2_cap", "Adjusted level 2 cap excess amount", "§249.21(h)", f"=MAX(0,{al2a}+{al2b}-{n['L2_CAP']}*{al1})", engine=h["adj_l2_cap_excess"])
+    al2bc = c.line("lcr.al2b_cap", "Adjusted level 2B cap excess amount", "§249.21(i)", f"=MAX(0,{al2b}-{al2c}-{n['L2B_CAP']}*({al1}+{al2a}))", engine=h["adj_l2b_cap_excess"])
+    adj = c.line("lcr.adj", "Adjusted excess HQLA amount", "§249.21(g)", f"={al2c}+{al2bc}", engine=h["adjusted_excess"])
+    exc = c.line("lcr.excess", "Greater of unadjusted and adjusted excess HQLA", "§249.21(a)(4)", f"=MAX({unadj},{adj})", engine=h["excess_deducted"])
+    hqla = c.line("lcr.hqla", "HQLA amount", "§249.21(a)", f"={l1}+{l2a}+{l2b}-{exc}", style="total", engine=h["hqla"])
+    cats = L.by_category()
+    known = list(lcr_mod.PARAGRAPH_LABELS)
+    extra = [p for p in cats["paragraph"] if p not in known]
+    for title, compname, prefix, total_engine in (("2. Outflow amounts by category (§249.32)", "OUTFLOW", "§249.32", L.outflows),
+                                                   ("3. Inflow amounts by category (§249.33)", "INFLOW", "§249.33", L.inflows)):
+        c.section(title)
+        first = c.r
+        eng = cats[cats["component"] == compname].set_index("paragraph")["weighted_usd"].to_dict()
+        for p in [k for k in known if k.startswith(prefix)] + [p for p in extra if p.startswith(prefix) or p == ""]:
+            c.line(f"lcr.cat.{compname}.{p}", f"{lcr_mod.PARAGRAPH_LABELS.get(p, 'other / unclassified')}", p,
+                   f'=SUMIFS({wcol},{comp},"{compname}",{para},"{p}")', engine=float(eng.get(p, 0.0)), recon_item=f"{compname.title()}s {p}")
+        last = c.r - 1
+        tot = c.line(f"lcr.{compname.lower()}s", f"Total {compname.lower()} amount (all {compname} rows)", prefix, f'={S(compname)}', style="total", engine=total_engine,
+                     basis="SUMIFS over all rows, independent of the category split")
+        c.line(f"lcr.{compname.lower()}s.unalloc", "Check: total less the categories above (expect 0)", "", f"={tot}-SUM($D${first}:$D${last})", engine=0.0, recon_item=f"{compname.title()}s not allocated to a category")
+        if compname == "OUTFLOW":
+            out = tot
+        else:
+            inn = tot
+    c.section("4. Inflow cap (§249.30(a)(2))")
+    capamt = c.line("lcr.cap", "75% of total outflow amount", "§249.30(a)(2)", f"={n['INFLOW_CAP']}*{out}")
+    capped = c.line("lcr.inflows_capped", "Inflows counted: MIN(inflows, 75% of outflows)", "§249.30(a)(2)", f"=MIN({inn},{capamt})", engine=L.inflows_capped)
+    c.line("lcr.cap_binding", "Inflow cap binding?", "§249.30(a)(2)", f'=IF({inn}>{capamt},"YES","NO")', fmt="@", engine="YES" if L.inflow_cap_binding else "NO", kind="text")
+    # --- maturity mismatch add-on table
+    c.section("5. Maturity mismatch add-on (§249.30(b)): day-by-day net cumulative maturity outflow, days 1-30")
+    r = c.r
+    w.header(r, 1, ["Day", "Outflows maturing (in-scope categories)", "Inflows maturing (in-scope categories)", "Cumulative outflows", "Cumulative inflows", "Net cumulative maturity outflow"])
+    ws.row_dimensions[r].height = 42
+    t0 = r + 1
+    mma = L.mma_table.set_index("day")
+    for d in range(1, 31):
+        rr = t0 + d - 1
+        w.put(rr, 1, d, "label", F_INT)
+        w.put(rr, 2, f'=SUMIFS({wcol},{comp},"OUTFLOW",{day},$A{rr})', "formula", F_USD)
+        w.put(rr, 3, f'=SUMIFS({wcol},{comp},"INFLOW",{day},$A{rr})', "formula", F_USD)
+        w.put(rr, 4, f"=B{rr}" if d == 1 else f"=D{rr - 1}+B{rr}", "formula", F_USD)
+        w.put(rr, 5, f"=C{rr}" if d == 1 else f"=E{rr - 1}+C{rr}", "formula", F_USD)
+        w.put(rr, 6, f"=D{rr}-E{rr}", "formula", F_USD)
+        ctx.rec("LCR", f"Add-on table day {d}: net cumulative maturity outflow", "§249.30(b)", A("LCR", "F", rr), float(mma.loc[d, "net_cumulative_outflow"]))
+    t1 = t0 + 29
+    ctx.refs["lcr.mma_rows"] = f"{t0}:{t1}"
+    c.r = t1 + 2
+    peak = c.line("lcr.mma_peak", "Peak net cumulative maturity outflow (days 1-30)", "§249.30(b)", f"=MAX($F${t0}:$F${t1})", engine=float(L.mma_table["net_cumulative_outflow"].max()))
+    c.line("lcr.mma_peak_day", "Day of the peak", "§249.30(b)", f"=INDEX($A${t0}:$A${t1},MATCH({peak},$F${t0}:$F${t1},0))", fmt=F_INT)
+    d30 = c.line("lcr.mma_d30", "Net cumulative maturity outflow on day 30", "§249.30(b)", f"=$F${t1}", engine=float(L.mma_table["net_cumulative_outflow"].iloc[-1]))
+    addon = c.line("lcr.addon", "Maturity mismatch add-on: MAX(0, peak) - MAX(0, day 30)", "§249.30(b)", f"=MAX(0,{peak})-MAX(0,{d30})", style="total", engine=L.addon)
+    c.section("6. Total net cash outflow and LCR (§249.30, §249.10)")
+    net = c.line("lcr.net", "Outflows - inflows counted + add-on (before the OAP)", "§249.30(a)", f"={out}-{capped}+{addon}", engine=L.net_before_oap)
+    oap = c.line("lcr.oap", "Outflow adjustment percentage (Config)", "§249.30(c)", f"={n['OAP']}", fmt=F_PCT, style="link", engine=L.oap, kind="rate")
+    tnco = c.line("lcr.tnco", "Total net cash outflow amount", "§249.30(a)", f"={oap}*{net}", style="total", engine=L.tnco)
+    ratio = c.line("lcr.ratio", "Liquidity coverage ratio = HQLA / TNCO", "§249.10(b)", f'=IF({tnco}>0,{hqla}/{tnco},"n/a")', fmt=F_PCT, style="total", engine=L.ratio, kind="ratio")
+    c.line("lcr.label", "Ratio label", "§249.1(b)(1)(i)", f"={ctx.names['RATIO_LABEL']}", fmt="@", style="link")
+    ctx.names.update({"LCR": A("LCR", "D", int(ratio.split("$")[-1])), "HQLA": A("LCR", "D", int(hqla.split("$")[-1])), "TNCO": A("LCR", "D", int(tnco.split("$")[-1]))})
+    # headline
+    w.put(hl, 2, "LCR", "label_b")
+    w.put(hl, 4, f"={ratio}", "link", F_PCT)
+    w.put(hl + 1, 2, "HQLA amount", "label_b")
+    w.put(hl + 1, 4, f"={hqla}", "link", F_USD)
+    w.put(hl + 2, 2, "Total net cash outflow amount", "label_b")
+    w.put(hl + 2, 4, f"={tnco}", "link", F_USD)
+    w.put(hl + 3, 2, "Ratio label", "label_b")
+    w.put(hl + 3, 4, f"={ctx.names['RATIO_LABEL']}", "link")
+    # --- detail by rule line
+    c.section("7. Detail by rule line (every LCR line: SUMIFS over LCR_Data by line id)")
+    r = c.r
+    w.header(r, 1, ["Line", "Description", "CFR cite", "Weighted USD mn", "Component", "Rate (Rules)", "USD amount", "# rows"])
+    lines = L.lines.sort_values(["component", "line_id"]).reset_index(drop=True)
+    for i, ln in enumerate(lines.to_dict("records")):
+        rr = r + 1 + i
+        w.put(rr, 1, ln["line_id"])
+        w.put(rr, 2, ln["description"])
+        w.put(rr, 3, ln["cfr_cite"])
+        w.put(rr, 4, f"=SUMIFS({wcol},{line},$A{rr})", "formula", F_USD)
+        w.put(rr, 5, ln["component"])
+        key = ln["line_id"].split("+", 1)[1] if "+" in ln["line_id"] else ln["line_id"]
+        key = inp.lcr_rows.loc[inp.lcr_rows["line_id"] == ln["line_id"], "rate_key"].iloc[0] if (inp.lcr_rows["line_id"] == ln["line_id"]).any() else key
+        w.put(rr, 6, f'={_rate_formula(ctx, chr(34) + key + chr(34))}', "link", F_RATE)
+        w.put(rr, 7, f"=SUMIFS({usd},{line},$A{rr})", "formula", F_USD)
+        w.put(rr, 8, f"=COUNTIF({line},$A{rr})", "formula", F_INT)
+        ctx.rec("LCR lines", f"{ln['line_id']} weighted", ln["cfr_cite"], A("LCR", "D", rr), float(ln["weighted_usd"]))
+        ctx.rec("LCR lines", f"{ln['line_id']} USD amount", ln["cfr_cite"], A("LCR", "G", rr), float(ln["amount_usd"]))
+        ctx.rec("LCR lines", f"{ln['line_id']} record rows", ln["cfr_cite"], A("LCR", "H", rr), int(ln["n_records"]), "count")
+    w.widths({"A": 16, "B": 58, "C": 30, "D": 20, "E": 44, "F": 22, "G": 16, "H": 9})
+    ws.freeze_panes = "A6"
+    print_setup(ws, title_rows="5:5")
+    protect(ws)
+
+
+# ============================================================================ NSFR
+def sheet_nsfr(ctx: Ctx) -> None:
+    inp = ctx.inp
+    N = inp.nsfr
+    D = N.derivatives
+    ws = ctx.wb.create_sheet("NSFR")
+    c = Calc(ctx, ws, "NSFR")
+    w = c.w
+    w.title(f"NSFR - net stable funding ratio, 12 CFR part 249 subpart K, as of {inp.as_of} (formulas only)",
+            f"{inp.firm.name} - USD millions - SYNTHETIC DATA - not for regulatory reporting",
+            "ASF / RSF are SUMIFS over NSFR_Data (factor from Rules); the derivatives RSF is built step by step from Deriv_Data per §249.107; RSF adjustment from Config.")
+    w.header(5, 1, ["Ref", "Item", "CFR cite", "USD mn / ratio", "Basis"])
+    R = ctx.ranges
+    comp, f_, wcol, usd, line = R["nsfr_comp"], R["nsfr_f"], R["nsfr_w"], R["nsfr_usd"], R["nsfr_line"]
+    dk, du, dw = R["deriv_key"], R["deriv_usd"], R["deriv_w"]
+    n = ctx.names
+    hl = c.r
+    c.r += 4
+    bf = N.by_factor()
+    rule_factors = {"ASF": set(), "RSF": set()}
+    for rr in inp.rules:
+        if rr.framework == "NSFR" and rr.component in rule_factors and rr.rate is not None:
+            rule_factors[rr.component].add(float(rr.rate))
+    totals = {}
+    for compname, title, cite, eng_total in (("ASF", "1. Available stable funding by factor (§249.103-.104)", "§249.103-.104", N.asf),
+                                             ("RSF", "2. Required stable funding by factor, before derivatives and adjustment (§249.105-.106)", "§249.105-.106", N.rsf_lines_total)):
+        c.section(title)
+        first = c.r
+        eng = bf[bf["component"] == compname].set_index("factor")["weighted_usd"].to_dict()
+        for fac in sorted(rule_factors[compname] | set(eng)):
+            r = c.r
+            c.line(f"nsfr.{compname}.{fac:g}", f"{compname} at factor", cite, f'=SUMIFS({wcol},{comp},"{compname}",{f_},$F${r})',
+                   engine=float(eng.get(fac, 0.0)), recon_item=f"{compname} at factor {fac:g}", basis="factor bucket in column F")
+            w.put(r, 6, fac, "label", F_PCT)
+        last = c.r - 1
+        tot = c.line(f"nsfr.{compname.lower()}", f"Total {compname} ({'all ASF rows' if compname == 'ASF' else 'all RSF rows'})", cite, f'=SUMIFS({wcol},{comp},"{compname}")',
+                     style="total", engine=eng_total, basis="SUMIFS over all rows, independent of the factor split")
+        c.line(f"nsfr.{compname.lower()}.unalloc", "Check: total less the factor rows above (expect 0)", "", f"={tot}-SUM($D${first}:$D${last})", engine=0.0,
+               recon_item=f"{compname} not allocated to a listed factor")
+        totals[compname] = tot
+    c.section("3. Derivatives RSF (§249.107), step by step from Deriv_Data")
+    DS = lambda *keys: "+".join(f'SUMIFS({du},{dk},"{k}")' for k in keys)  # noqa: E731
+    t110 = c.line("nsfr.t110", "Gross derivative asset values (T110)", "§249.107(f)(1)", f"={DS('NSFR-110')}", engine=D["T110_gross_asset"])
+    t111 = c.line("nsfr.t111", "Eligible variation margin received (T111)", "§249.107(f)(1)(i)-(ii)", f"={DS('NSFR-111')}", engine=D["T111_vm_received_eligible"])
+    t112 = c.line("nsfr.t112", "Gross derivative liability values (T112)", "§249.107(f)(2)", f"={DS('NSFR-112')}", engine=D["T112_gross_liability"])
+    t113 = c.line("nsfr.t113", "Variation margin provided (T113)", "§249.107(f)(2)", f"={DS('NSFR-113')}", engine=D["T113_vm_provided"])
+    tda = c.line("nsfr.tda", "Total derivative asset amount = T110 - T111", "§249.107(e)(1)", f"={t110}-{t111}", engine=D["total_derivative_asset"])
+    tdl = c.line("nsfr.tdl", "Total derivative liability amount = T112 - T113", "§249.107(e)(2)", f"={t112}-{t113}", engine=D["total_derivative_liability"])
+    cur = c.line("nsfr.current", "NSFR derivatives asset amount = MAX(0, asset - liability), RSF 100%", "§249.107(b)(1), (d)(1)", f"=MAX(0,{tda}-{tdl})", engine=D["current_rsf"])
+    c.line("nsfr.dliab", "NSFR derivatives liability amount = MAX(0, liability - asset) (ASF 0%)", "§249.107(c), (d)(2)", f"=MAX(0,{tdl}-{tda})", engine=D["nsfr_derivatives_liability_amount"])
+    t102 = c.line("nsfr.t102", "Gross derivative liabilities incl. settlements (T102 + T103)", "§249.107(b)(5)", f"={DS('NSFR-102', 'NSFR-103')}", engine=D["T102_T103_gross_liability_plus_settlements"])
+    pvc = c.line("nsfr.pvc", "Potential valuation changes: 5% x (T102 + T103)", "§249.107(b)(5)", f"={n['DERIV_PVC']}*{t102}", engine=D["potential_valuation_rsf"])
+    t104 = c.line("nsfr.t104", "CCP default fund contributions (T104)", "§249.107(b)(6)", f"={DS('NSFR-104')}", engine=D["T104_dfc"])
+    t105 = c.line("nsfr.t105", "Initial margin provided (T105)", "§249.107(b)(7)", f"={DS('NSFR-105')}", engine=D["T105_im_provided"])
+    dfc = c.line("nsfr.dfcim", "DFC and IM: 85% x (T104 + T105)", "§249.107(b)(6)-(7)", f"={n['DERIV_DFC_IM']}*({t104}+{t105})", engine=D["dfc_im_rsf"])
+    t106 = c.line("nsfr.t106", "100%-RSF assets pledged as IM / DFC (T106-T109)", "§249.107(b)(7)", f"={DS('NSFR-106', 'NSFR-107', 'NSFR-108', 'NSFR-109')}", engine=D["T106_T109_100pct_assets_pledged"])
+    share = c.line("nsfr.share", "IM share of T104 + T105 (top-up applies to IM only, D-60)", "§249.107(b)(6)-(7); D-60", f"=IF(({t104}+{t105})>0,{t105}/({t104}+{t105}),1)", fmt=F_PCT,
+                   engine=D["topup_share"], kind="rate")
+    top = c.line("nsfr.topup", "Top-up: 15% x T106-T109 x IM share", "§249.107(b)(7)", f"={n['DERIV_TOPUP']}*{t106}*{share}", engine=D["topup_rsf"])
+    c.line("nsfr.exvm", "Variation margin provided in excess of the liability", "§249.107(b)(3); D-61", f'=SUMIFS({du},{dk},"EXCESS-VM")', engine=D["excess_vm_provided"])
+    exr = c.line("nsfr.exvm_rsf", "RSF of excess VM at the asset's §249.106 factor", "§249.107(b)(3); D-61", f'=SUMIFS({dw},{dk},"EXCESS-VM")', engine=D["excess_vm_rsf"])
+    agr = c.line("nsfr.agent", "IM for unguaranteed agent-cleared trades (switch off: no rows)", "§249.107(b)(7); D-62", f'=SUMIFS({dw},{dk},"AGENT-IM")', engine=D["agent_im_rsf"])
+    drsf = c.line("nsfr.deriv", "Derivatives RSF", "§249.107(b)", f"={cur}+{pvc}+{dfc}+{top}+{exr}+{agr}", style="total", engine=D["derivatives_rsf"])
+    c.section("4. RSF adjustment and NSFR (§249.100, §249.105(b))")
+    before = c.line("nsfr.rsf_before", "RSF before adjustment = RSF lines + derivatives RSF", "§249.105(a)", f"={totals['RSF']}+{drsf}", engine=N.rsf_before_adjustment)
+    adjp = c.line("nsfr.adj", "RSF adjustment percentage (Config)", "§249.105(b)", f"={n['RSF_ADJ']}", fmt=F_PCT, style="link", engine=N.rsf_adjustment, kind="rate")
+    rsf = c.line("nsfr.rsf", "Required stable funding amount", "§249.105", f"={adjp}*{before}", style="total", engine=N.rsf)
+    asf = totals["ASF"]
+    ratio = c.line("nsfr.ratio", "Net stable funding ratio = ASF / RSF", "§249.100(b)", f'=IF({rsf}>0,{asf}/{rsf},"n/a")', fmt=F_PCT, style="total", engine=N.ratio, kind="ratio")
+    ctx.names.update({"NSFR": A("NSFR", "D", int(ratio.split("$")[-1])), "ASF": A("NSFR", "D", int(asf.split("$")[-1])), "RSF": A("NSFR", "D", int(rsf.split("$")[-1]))})
+    w.put(hl, 2, "NSFR", "label_b")
+    w.put(hl, 4, f"={ratio}", "link", F_PCT)
+    w.put(hl + 1, 2, "Available stable funding", "label_b")
+    w.put(hl + 1, 4, f"={asf}", "link", F_USD)
+    w.put(hl + 2, 2, "Required stable funding", "label_b")
+    w.put(hl + 2, 4, f"={rsf}", "link", F_USD)
+    c.section("5. Detail by rule line (every ASF / RSF line: SUMIFS over NSFR_Data by line id)")
+    r = c.r
+    w.header(r, 1, ["Line", "Description", "CFR cite", "Weighted USD mn", "Component", "Factor (Rules)", "USD amount", "# rows"])
+    lines = N.lines[N.lines["component"].isin(["ASF", "RSF"])].sort_values(["component", "rule_id"]).reset_index(drop=True)
+    for i, ln in enumerate(lines.to_dict("records")):
+        rr = r + 1 + i
+        w.put(rr, 1, ln["rule_id"])
+        w.put(rr, 2, ln["description"])
+        w.put(rr, 3, ln["cfr_cite"])
+        w.put(rr, 4, f"=SUMIFS({wcol},{line},$A{rr})", "formula", F_USD)
+        w.put(rr, 5, ln["component"])
+        key = inp.nsfr_rows.loc[inp.nsfr_rows["rule_id"] == ln["rule_id"], "rate_key"].iloc[0]
+        w.put(rr, 6, f'={_rate_formula(ctx, chr(34) + key + chr(34))}', "link", F_RATE)
+        w.put(rr, 7, f"=SUMIFS({usd},{line},$A{rr})", "formula", F_USD)
+        w.put(rr, 8, f"=COUNTIF({line},$A{rr})", "formula", F_INT)
+        ctx.rec("NSFR lines", f"{ln['rule_id']} weighted", ln["cfr_cite"], A("NSFR", "D", rr), float(ln["weighted_usd"]))
+        ctx.rec("NSFR lines", f"{ln['rule_id']} USD amount", ln["cfr_cite"], A("NSFR", "G", rr), float(ln["amount_usd"]))
+        ctx.rec("NSFR lines", f"{ln['rule_id']} record rows", ln["cfr_cite"], A("NSFR", "H", rr), int(ln["n_records"]), "count")
+    w.widths({"A": 16, "B": 58, "C": 30, "D": 20, "E": 44, "F": 14, "G": 16, "H": 9})
+    ws.freeze_panes = "A6"
+    print_setup(ws, title_rows="5:5")
+    protect(ws)
+
+
+# ============================================================================ wSTWF
+def sheet_stwf(ctx: Ctx) -> None:
+    inp = ctx.inp
+    S = inp.stwf
+    ws = ctx.wb.create_sheet("wSTWF")
+    w = Writer(ws)
+    w.title(f"wSTWF - weighted short-term wholesale funding (FR Y-15 Schedule G, §217.406) on {inp.as_of} (formulas only)",
+            "USD millions. Daily early-warning estimate; the binding figure is the four-quarter average of filed FR Y-15 values (Config C9, D-59).",
+            "Amounts: SUMIFS over STWF_Data by item and column; weights: Rules grid; weighted = amount x weight.")
+    R = ctx.ranges
+    items = list(CATEGORY_OF_ITEM)
+    cols = list(COLUMNS)
+    hr = 6
+    w.header(hr, 1, ["Item", "Category", "A: <= 30 days", "B: 31-90 days", "C: 91-180 days", "D: 181-365 days", "Total"])
+    w.put(hr - 1, 1, "1. Amount by item and remaining maturity (USD mn)", "label_b")
+    tab = S.table.set_index(["item", "column"])
+    for i, it in enumerate(items):
+        r = hr + 1 + i
+        w.put(r, 1, it)
+        w.put(r, 2, CATEGORY_OF_ITEM[it], "label", F_INT)
+        for j, col in enumerate(cols):
+            w.put(r, 3 + j, f'=SUMIFS({R["stwf_usd"]},{R["stwf_item"]},$A{r},{R["stwf_col"]},"{col}")', "formula", F_USD)
+            ctx.rec("wSTWF", f"Item {it} column {col} amount", "§217.406", A("wSTWF", get_column_letter(3 + j), r), float(tab.loc[(it, col), "amount_usd"]))
+        w.put(r, 7, f"=SUM(C{r}:F{r})", "formula", F_USD)
+    a1 = hr + len(items)
+    r = a1 + 1
+    w.put(r, 1, "Total", "label_b")
+    for j in range(5):
+        cl = get_column_letter(3 + j)
+        w.put(r, 3 + j, f"=SUM({cl}{hr + 1}:{cl}{a1})", "total", F_USD)
+    r += 1
+    w.put(r, 1, "Item 1.d beyond one year (no weight)", "label")
+    w.put(r, 7, f'=SUMIFS({R["stwf_usd"]},{R["stwf_item"]},"1.d",{R["stwf_col"]},"GT1Y")', "formula", F_USD)
+    hr2 = r + 3
+    w.put(hr2 - 1, 1, "2. Weights (§217.406 Table 1, from Rules)", "label_b")
+    w.header(hr2, 1, ["Item", "Category", "A", "B", "C", "D", ""])
+    for i, it in enumerate(items):
+        rr = hr2 + 1 + i
+        w.put(rr, 1, it)
+        w.put(rr, 2, CATEGORY_OF_ITEM[it], "label", F_INT)
+        for j, col in enumerate(cols):
+            w.put(rr, 3 + j, f'=INDEX({R["stwf_w"]},MATCH($A{rr}&"|{col}",{R["stwf_key"]},0))', "link", F_RATE)
+    hr3 = hr2 + len(items) + 3
+    w.put(hr3 - 1, 1, "3. Weighted amount = amount x weight (USD mn)", "label_b")
+    w.header(hr3, 1, ["Item", "Category", "A", "B", "C", "D", "Total weighted"])
+    for i, it in enumerate(items):
+        rr = hr3 + 1 + i
+        w.put(rr, 1, it)
+        w.put(rr, 2, CATEGORY_OF_ITEM[it], "label", F_INT)
+        for j in range(4):
+            cl = get_column_letter(3 + j)
+            w.put(rr, 3 + j, f"={cl}{hr + 1 + i}*{cl}{hr2 + 1 + i}", "formula", F_USD)
+        w.put(rr, 7, f"=SUM(C{rr}:F{rr})", "formula", F_USD)
+        ctx.rec("wSTWF", f"Item {it} weighted", "§217.406", A("wSTWF", "G", rr), float(S.table.loc[S.table["item"] == it, "weighted_usd"].sum()))
+    b1 = hr3 + len(items)
+    r = b1 + 1
+    w.put(r, 1, "wSTWF (daily)", "label_b")
+    w.put(r, 7, f"=SUM(G{hr3 + 1}:G{b1})", "total", F_USD)
+    ctx.names["WSTWF"] = A("wSTWF", "G", r)
+    ctx.rec("wSTWF", "Weighted short-term wholesale funding (daily)", "§217.406", ctx.names["WSTWF"], S.total)
+    ctx.rec("wSTWF", "Unweighted short-term wholesale funding", "FR Y-15 G", A("wSTWF", "G", a1 + 1), float(S.table["amount_usd"].sum()))
+    r += 1
+    w.put(r, 1, "wSTWF in USD bn vs Config average (category threshold test uses the four-quarter average)", "label")
+    w.put(r, 7, f"=G{r - 1}/1000", "formula", "#,##0.00")
+    w.put(r + 1, 1, "Config average wSTWF (USD bn)", "label")
+    w.put(r + 1, 7, f"={ctx.names['AVG_WSTWF_BN']}", "link", "#,##0.00")
+    w.widths([44, 9, 16, 16, 16, 16, 18])
+    ws.freeze_panes = "A6"
+    print_setup(ws)
+    protect(ws)
+
+
+__all__ = ["Ctx", "ReconRow", "sheet_config", "sheet_rules", "sheet_records", "sheet_lcr_data", "sheet_nsfr_data", "sheet_deriv_data",
+           "sheet_stwf_data", "sheet_lcr", "sheet_nsfr", "sheet_stwf", "_plan_data_ranges", "_record_rows", "A", "rng", "F_NUM4"]
