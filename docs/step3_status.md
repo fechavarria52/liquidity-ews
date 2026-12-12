@@ -64,7 +64,7 @@ Branch `step-3-ratios-forecast`. Base: `main` @ c07256d (step 2). Run everything
   A first cut marked whole asset classes as diversification-exempt. This was corrected: exemption is now decided per collateral class (A-1..A-5-Q, G-1..G-3-Q only), and a wrong flag is rejected.
 - [x] `controls/audit.py`: hash-chained, append-only log; `verify_chain`; overrides (maker-checker, expiry); assumption registration with diff; B.3.5 schema.
 - [x] `controls/reconciliation.py`: independent Decimal re-aggregation at record, rule, category and total level, plus counts, completeness, phantom records and ladder; $0.01 tolerance. Wired into `ratios` as a publication gate (exit 3, override log). All 250 dates: 2,327,590 checks, 0 fail, max |variance| $0.000057, 87 s.
-  - The 250-date run was made before the phantom-record check was added. That check was then verified on sampled dates.
+  - Re-run 2026-12-12 after all changes: same result (92 s).
 - [x] `controls/governance.py`: ratio breach logging (BREACH below 100%, TARGET below 110% / 105%), governed-file registration, publication records.
 - [x] `controls/lineage.py` with the `trace` CLI. Record sums equal the reported numbers (tested).
 - [x] `validation/`:
