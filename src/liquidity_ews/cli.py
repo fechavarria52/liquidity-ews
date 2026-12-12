@@ -1,5 +1,27 @@
 """Command line interface: ``python -m liquidity_ews generate | validate | coverage | ratios | forecast | backtest``.
 
+Plain-English summary:
+    The CLI (command-line interface, the set of commands typed in a terminal) is
+    the front door of the system. Each command reads its options, calls the
+    engines, prints a short summary, writes result files and returns an exit code
+    (a number the operating system receives: 0 means success). This file holds no
+    calculation of its own; it wires options to engine functions. Step-4 commands
+    (ews, explain, review, daily-run) are in cli_step4.py and the workbook command
+    in workbook/cli.py.
+
+How it fits:
+    ``python -m liquidity_ews`` runs __main__.py, which calls :func:`main` here.
+    argparse (Python's standard library for reading command options) builds the
+    parser in :func:`build_parser`; each sub-command points to a ``cmd_*``
+    function through ``set_defaults(func=...)``.
+
+Run it:
+    ``PYTHONPATH=src python -m liquidity_ews --help`` lists the commands;
+    ``PYTHONPATH=src python -m liquidity_ews ratios --date 2026-12-10`` computes
+    one date's LCR, NSFR and wSTWF.
+
+Details:
+
 Further commands: ``ilst | reconcile | validate-model | audit verify|show | override | trace``.
 
 Exit codes: 0 success; 1 validation errors / integrity problems found (incl. a broken
@@ -23,6 +45,7 @@ from .config import DEFAULT_CONFIG_PATH, ConfigError, load_firm_config
 
 
 def _common(p: argparse.ArgumentParser) -> None:
+    """Add the options every command shares: --config, --data, --audit-dir, --actor, --reason."""
     p.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH, help="firm/synthetic YAML (default: %(default)s)")
     p.add_argument("--data", type=Path, default=None, help="data directory (default: synthetic.output_dir of the config)")
     p.add_argument("--audit-dir", type=Path, default=None, help="audit log directory (default: <data>/audit)")
@@ -31,10 +54,12 @@ def _common(p: argparse.ArgumentParser) -> None:
 
 
 def _data_dir(args: argparse.Namespace) -> Path:
+    """The data folder: --data if given, else synthetic.output_dir from the config file."""
     return args.data if args.data is not None else synth.load_synth_config(args.config).output_dir
 
 
 def _dates(args: argparse.Namespace, data: Path) -> list[str]:
+    """The dates a command runs on: every date with --all, the --date given (checked against the manifest), else the latest."""
     dates = storage.list_dates(data)
     if getattr(args, "all", False) or getattr(args, "all_dates", False):
         return dates
@@ -46,6 +71,7 @@ def _dates(args: argparse.Namespace, data: Path) -> list[str]:
 
 
 def cmd_generate(args: argparse.Namespace) -> int:
+    """``generate``: write the synthetic FR 2052a snapshots and manifest (options can override seed, days and stress settings)."""
     firm = load_firm_config(args.config)
     cfg = synth.load_synth_config(args.config)
     changes: dict[str, object] = {}
@@ -82,6 +108,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
+    """``validate``: re-hash the stored files and run the FR 2052a schema checks; exit 1 if any error or integrity problem."""
     firm = load_firm_config(args.config)
     data = _data_dir(args)
     problems = storage.verify(data)
@@ -107,6 +134,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
 
 def cmd_coverage(args: argparse.Namespace) -> int:
+    """``coverage``: apply the LCR / NSFR / wSTWF mapping rules and report unmatched records and overlaps."""
     firm = load_firm_config(args.config)
     data = _data_dir(args)
     ctx = rules.RuleContext.from_config(firm)
@@ -155,6 +183,11 @@ def cmd_coverage(args: argparse.Namespace) -> int:
 
 
 def _results_dir(args: argparse.Namespace, data: Path, *sub: str) -> Path:
+    """The output folder (--out-dir, else ``<data>/results``) plus any sub-folders, created if missing.
+
+    Reading tip: ``*sub`` collects any number of extra arguments into a tuple, for
+    example ``_results_dir(args, data, "forecast", "2026-12-10")``.
+    """
     out = args.out_dir if getattr(args, "out_dir", None) else data / "results"
     for s_ in sub:
         out = out / s_
@@ -163,11 +196,13 @@ def _results_dir(args: argparse.Namespace, data: Path, *sub: str) -> Path:
 
 
 def _write(frames: dict[str, pd.DataFrame], out: Path) -> None:
+    """Write each table as ``<name>.csv`` in ``out``."""
     for name, df in frames.items():
         df.to_csv(out / f"{name}.csv", index=False)
 
 
 def _git_sha() -> str:
+    """The short git commit id of the code (recorded with outputs), or "unknown"."""
     import subprocess
 
     try:
@@ -177,16 +212,19 @@ def _git_sha() -> str:
 
 
 def _audit(args: argparse.Namespace, data: Path):
+    """Open the audit log (--audit-dir, else ``<data>/audit``)."""
     from .controls.audit import AuditLog
 
     return AuditLog(args.audit_dir) if getattr(args, "audit_dir", None) else AuditLog.for_data(data)
 
 
 def _snapshot_hash(data: Path, d: str) -> str | None:
+    """The snapshot hash of date ``d`` from the manifest."""
     return next((s["snapshot_sha256"] for s in storage.load_manifest(data)["snapshots"] if s["date"] == d), None)
 
 
 def _targets() -> tuple[float, float]:
+    """The internal LCR and NSFR targets from config/forecast.yaml."""
     from .forecast import assumptions as fa
 
     st = fa.load_settings()
@@ -328,6 +366,7 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
 
 
 def cmd_forecast(args: argparse.Namespace) -> int:
+    """``forecast``: contractual ladder, projected LCR / NSFR paths per scenario and the deposit baseline from one as-of date."""
     from .forecast import assumptions as fa, baseline, ladder, projection
 
     firm = load_firm_config(args.config)
@@ -389,6 +428,7 @@ def cmd_forecast(args: argparse.Namespace) -> int:
 
 
 def cmd_backtest(args: argparse.Namespace) -> int:
+    """``backtest``: deposit-baseline forecasts for every origin date against realised balances (MAPE, bias, coverage, Kupiec)."""
     from .forecast import assumptions as fa, backtest, baseline
 
     data = _data_dir(args)
@@ -486,6 +526,7 @@ def cmd_ilst(args: argparse.Namespace) -> int:
 
 
 def cmd_audit(args: argparse.Namespace) -> int:
+    """``audit verify`` recomputes every hash in the chain (exit 1 if broken); ``audit show`` lists records."""
     import json
 
     data = _data_dir(args)
@@ -558,6 +599,7 @@ def cmd_validate_model(args: argparse.Namespace) -> int:
 
 
 def cmd_override(args: argparse.Namespace) -> int:
+    """``override add | revoke | list``: manual overrides under maker-checker; computed values are never changed."""
     data = _data_dir(args)
     audit = _audit(args, data)
     if args.override_cmd == "add":
@@ -576,6 +618,7 @@ def cmd_override(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the full command parser: every sub-command, its options and the function it runs."""
     p = argparse.ArgumentParser(prog="liquidity_ews", description="Liquidity EWS on synthetic FR 2052a data (steps 2-4).")
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -712,6 +755,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Parse the command line, run the chosen command and return its exit code (2 for a usage or configuration error).
+
+    Reading tip: ``try: ... except (A, B) as exc:`` runs the command and, if one of
+    the listed errors happens, prints it and returns 2 instead of crashing.
+    """
     args = build_parser().parse_args(argv)
     try:
         return int(args.func(args))

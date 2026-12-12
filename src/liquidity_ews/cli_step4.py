@@ -1,5 +1,15 @@
 """Step-4 CLI commands: ``ews``, ``explain``, ``review list|decide|approve|cfp-stage|seed``, ``daily-run``.
 
+Plain-English summary:
+    The command-line (CLI) commands for the early-warning system, the explanation
+    layer, the reviewer workflow and the gated daily run. Like cli.py, these only
+    read options, call the packages and print or write results; no calculation is
+    done here.
+
+Run it:
+    ``PYTHONPATH=src python -m liquidity_ews ews --all`` (full history), then
+    ``PYTHONPATH=src python -m liquidity_ews daily-run --date 2026-12-10``.
+
 Registered by :func:`liquidity_ews.cli.build_parser`."""
 
 from __future__ import annotations
@@ -17,16 +27,19 @@ from .config import load_firm_config
 
 
 def _c():
+    """Return the cli module (imported here, at call time, to avoid a circular import between the two files)."""
     from . import cli
 
     return cli
 
 
 def _ews_dir(args, data: Path) -> Path:
+    """Folder of the stored EWS results (--out-dir, else ``<data>/results/ews``)."""
     return Path(args.out_dir) if getattr(args, "out_dir", None) else data / "results" / "ews"
 
 
 def _load_ews(d: Path) -> dict:
+    """Read the stored EWS tables (status, overall, attribution, metrics, run metadata); error if ``ews`` has not been run."""
     if not (d / "ews_status.csv").exists():
         raise RuntimeError(f"no stored EWS results in {d}: run `python -m liquidity_ews ews --all` first")
     rd = lambda n: pd.read_csv(d / f"{n}.csv", dtype={"date": str, "compare_date": str, "prior_status": str})  # noqa: E731
@@ -41,6 +54,7 @@ def _load_ews(d: Path) -> dict:
 
 # ------------------------------------------------------------------------------------------------ ews
 def cmd_ews(args: argparse.Namespace) -> int:
+    """``ews``: compute the indicators for one date or all dates, write the tables and log the run in the audit log."""
     from .ews import run as R
 
     c = _c()
@@ -83,6 +97,7 @@ def cmd_ews(args: argparse.Namespace) -> int:
 
 # ------------------------------------------------------------------------------------------------ explain
 def cmd_explain(args: argparse.Namespace) -> int:
+    """``explain``: draft explanations for flagged indicators (template by default) with the C3 checks, and log them."""
     from .explain import drafters as D
     from .explain import run as XR
 
@@ -105,6 +120,7 @@ def cmd_explain(args: argparse.Namespace) -> int:
 
 # ------------------------------------------------------------------------------------------------ review
 def _queue(args, data: Path):
+    """Build the review queue from the stored EWS results and explanations; return (queue, workflow module)."""
     from .review import workflow as W
 
     d = _ews_dir(args, data)
@@ -118,6 +134,7 @@ def _queue(args, data: Path):
 
 
 def cmd_review(args: argparse.Namespace) -> int:
+    """``review list | decide | approve | cfp-stage | seed``: show the queue or record a reviewer action in the audit log."""
     c = _c()
     data = c._data_dir(args)
     audit = c._audit(args, data)
@@ -162,6 +179,7 @@ def cmd_review(args: argparse.Namespace) -> int:
 
 # ------------------------------------------------------------------------------------------------ daily-run
 def cmd_daily_run(args: argparse.Namespace) -> int:
+    """``daily-run``: the gated daily pipeline (daily.py); exit code 3 when a gate fails (nothing published)."""
     from . import daily
     from .explain import drafters as D
 
@@ -183,6 +201,7 @@ def cmd_daily_run(args: argparse.Namespace) -> int:
 
 
 def add_parsers(sub, common) -> None:
+    """Register the step-4 commands and their options on the main parser (called from cli.build_parser)."""
     e = sub.add_parser("ews", help="early-warning indicators: status, attribution, overall state / escalation tier")
     common(e)
     e.add_argument("--date", help="YYYY-MM-DD (default: latest); uses the stored history for trends")
