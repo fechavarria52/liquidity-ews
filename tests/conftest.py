@@ -32,3 +32,15 @@ def generated(tmp_path_factory: pytest.TempPathFactory, firm: config.FirmConfig,
     out = tmp_path_factory.mktemp("gen")
     manifest = storage.generate(firm, synth_cfg, out)
     return out, manifest
+
+
+@pytest.fixture(scope="session")
+def ews_history(tmp_path_factory: pytest.TempPathFactory, generated: tuple[Path, dict], firm: config.FirmConfig):
+    """EWS over the whole short test history (written to a temp results dir); shared by the step-4 tests."""
+    from liquidity_ews.ews import run as R
+
+    data, _ = generated
+    res = R.run_ews(data, firm, workers=4)
+    out = tmp_path_factory.mktemp("ews")
+    R.write(res, out)
+    return res, out
