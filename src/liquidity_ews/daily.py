@@ -1,4 +1,29 @@
-"""Daily run orchestration with gates (step 4): input gate -> reconciliation -> ratios -> forecast -> ILST ->
+"""Daily run orchestration with gates (step 4).
+
+Plain-English summary:
+    Runs the whole daily process for one as-of date as a chain of nine gates
+    (checkpoints): input -> reconciliation -> ratios -> forecast -> ILST ->
+    indicators -> attribution -> explanations -> review queue. Each gate either
+    passes or fails; at the first failure the run stops, later gates are marked
+    SKIPPED and nothing is published. The gate report is written to the audit log
+    in every case. Output: a :class:`DailyRunResult` and, if all gates pass, the
+    day's CSV files under ``<data>/results/daily/<date>/``.
+
+Regulatory basis:
+    The reconciliation gate is the publication control of Decision D-93 (a
+    blocked reconciliation stops publication). Ratio breaches are checked against
+    the 100% minimums and the internal targets in config/forecast.yaml
+    (controls/governance.py). Spec 04 B.3 for the EWS steps.
+
+How it fits:
+    Called by the ``daily-run`` CLI command (cli_step4.py); it calls the engines,
+    :mod:`liquidity_ews.ews.run`, :mod:`liquidity_ews.explain.run` and
+    :mod:`liquidity_ews.review.workflow`.
+
+Run it:
+    ``PYTHONPATH=src python -m liquidity_ews daily-run --date 2026-12-10``
+
+Details: input gate -> reconciliation -> ratios -> forecast -> ILST ->
 indicators -> attribution -> explanations -> review queue. The run stops at the first failed gate (later
 gates are SKIPPED, nothing after the failed gate is published) and the gate report is written to the audit
 log either way.
@@ -22,11 +47,16 @@ from . import history, schema, storage
 from .config import FirmConfig
 from .controls.audit import AuditLog
 
+# The gate names, in the order they run.
 GATES = ("input", "reconciliation", "ratios", "forecast", "ilst", "indicators", "attribution", "explanations", "review_queue")
 
 
+# Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
+# behaviour to what follows); it makes a dataclass (a simple named container for
+# related fields).
 @dataclass
 class Gate:
+    """One gate's outcome: name, status (PASS, FAIL, SKIPPED or PASS_WITH_FALLBACK), details and run time in seconds."""
     name: str
     status: str  # PASS | FAIL | SKIPPED | PASS_WITH_FALLBACK
     detail: dict[str, Any] = field(default_factory=dict)
@@ -35,25 +65,35 @@ class Gate:
 
 @dataclass
 class DailyRunResult:
+    """The outcome of a daily run: the date, every gate, the output tables and the EWS run id."""
     date: str
     gates: list[Gate]
     frames: dict[str, pd.DataFrame]
     run_id: str | None = None
 
+    # Reading tip: ``@property`` lets ``result.ok`` be read like a field although it
+    # is computed each time.
     @property
     def ok(self) -> bool:
+        """True when every gate passed (a template fallback for explanations still counts as passed)."""
         return all(g.status in ("PASS", "PASS_WITH_FALLBACK") for g in self.gates)
 
     @property
     def failed_gate(self) -> str | None:
+        """Name of the first failed gate, or None."""
         return next((g.name for g in self.gates if g.status == "FAIL"), None)
 
     def report(self) -> dict[str, Any]:
+        """The gate report as a dict (written to daily_run_gates.json)."""
         return {"date": self.date, "ok": self.ok, "failed_gate": self.failed_gate, "run_id": self.run_id, "gates": [asdict(g) for g in self.gates]}
 
 
 def _check_attribution(status: pd.DataFrame, att: pd.DataFrame, date: str, tol: float = 1e-6) -> dict[str, Any]:
-    """Every flagged / changed indicator at ``date`` has an attribution whose contributions (+ residual) sum to the change."""
+    """Every flagged / changed indicator at ``date`` has an attribution whose contributions (+ residual) sum to the change.
+
+    Why: the attribution gate (Decision D-100). Output: counts, up to 10
+    non-additive cases and any flagged indicator with no attribution.
+    """
     tgt = status[(status["date"] == date) & (status["flagged"] | status["status_changed"]) & status["attribution_ref"].notna()]
     bad = []
     for (ind, lag, dim), g in att[att["date"] == date].groupby(["indicator_id", "lag", "dimension"]):
@@ -71,7 +111,11 @@ def _check_attribution(status: pd.DataFrame, att: pd.DataFrame, date: str, tol: 
 def daily_run(data: Path, firm: FirmConfig, date: str | None, audit: AuditLog, *, config_path: Path | None = None, actor: str | None = None,
               drafter: Any = None, thresholds: Any = None, history_dir: Path | None = None, out_dir: Path | None = None, workers: int | None = None,
               hooks: dict[str, Callable[..., None]] | None = None) -> DailyRunResult:
-    """Run the daily pipeline for ``date`` (default: latest snapshot). ``hooks`` (tests) may inject a failure before a gate."""
+    """Run the daily pipeline for ``date`` (default: latest snapshot). ``hooks`` (tests) may inject a failure before a gate.
+
+    Each gate is a small inner function returning (status, details). ``ctx`` (a
+    dict) carries results from one gate to the next.
+    """
     from .controls import governance, reconciliation
     from .controls.audit import hash_frames
 
@@ -84,7 +128,10 @@ def daily_run(data: Path, firm: FirmConfig, date: str | None, audit: AuditLog, *
     out_dir = Path(out_dir) if out_dir else data / "results" / "daily" / date
     history_dir = Path(history_dir) if history_dir else data / "results" / "ews"
 
+    # Gate 1 (input): the date is in the manifest, file hashes match, and the raw
+    # snapshot passes the FR 2052a schema checks with no errors.
     def g_input():
+        """Input gate."""
         if date not in dates:
             return "FAIL", {"error": f"date {date} not in the manifest"}
         probs = [p for p in storage.verify(data) if p.startswith(date)]
@@ -93,13 +140,19 @@ def daily_run(data: Path, firm: FirmConfig, date: str | None, audit: AuditLog, *
         ctx["snapshot_hash"] = next((s["snapshot_sha256"] for s in storage.load_manifest(data)["snapshots"] if s["date"] == date), None)
         return ("FAIL" if probs or errs else "PASS"), {"integrity_problems": probs[:20], "schema_errors": len(errs), "snapshot_hash": ctx["snapshot_hash"]}
 
+    # Gate 2 (reconciliation): the independent Decimal reconciliation; a BLOCKED
+    # publication decision fails the gate (Decision D-93).
     def g_recon():
+        """Reconciliation gate."""
         rc = reconciliation.reconcile_date(data, firm, date)
         dec = reconciliation.publication_decision(rc, audit)
         ctx["recon"], ctx["decision"] = rc, dec
         return ("FAIL" if dec["status"] == "BLOCKED" else "PASS"), {**{k: v for k, v in rc.summary().items() if k != "by_level"}, "publication": dec["status"]}
 
+    # Gate 3 (ratios): LCR / NSFR / wSTWF with no error findings; logs the governed
+    # configuration hashes and any breach of the 100% minimum or internal target.
     def g_ratios():
+        """Ratios gate."""
         r = history.compute_date(data, firm, date)
         ctx["ratios"] = r
         errs = [f for f in r.lcr.findings + r.nsfr.findings + r.stwf.findings if f.severity == "error"]
@@ -114,7 +167,10 @@ def daily_run(data: Path, firm: FirmConfig, date: str | None, audit: AuditLog, *
                                  history.firm_for_date(firm, date).summary(), {"lcr": ls["lcr"], "nsfr": ns["nsfr"], "wstwf": r.stwf.summary()["wstwf"]}, actor)
         return ("FAIL" if errs else "PASS"), {"lcr": ls["lcr"], "nsfr": ns["nsfr"], "errors": [f.code for f in errs]}
 
+    # Gate 4 (forecast): the BAU projection minimum over the configured days
+    # (config/thresholds.yaml settings.projection, default day 30).
     def g_forecast():
+        """Forecast gate."""
         from .ews import metrics as EM
 
         snap = storage.read_snapshot(data, date)
@@ -124,7 +180,9 @@ def daily_run(data: Path, firm: FirmConfig, date: str | None, audit: AuditLog, *
         ctx["projection"] = pm
         return ("FAIL" if not pm else "PASS"), {"scenario": (th.settings.get("projection") or {}).get("scenario", "BAU"), "days": days, **(pm or {})}
 
+    # Gate 5 (ILST): the internal liquidity stress test, pre-action layer, logged.
     def g_ilst():
+        """ILST gate."""
         from .ilst import schema as IS
         from .ilst.engine import PRE
         from .ilst.run import log_run, run_ilst
@@ -135,7 +193,10 @@ def daily_run(data: Path, firm: FirmConfig, date: str | None, audit: AuditLog, *
         return "PASS", {"binding_scenario": b.get("binding_scenario") if isinstance(b, dict) else None,
                         "buffer_surplus_usd": float(b.get("surplus")) if isinstance(b, dict) and b.get("surplus") is not None else None}
 
+    # Gate 6 (indicators): the EWS for the date and the 5 business days before it
+    # (needed for the 1- and 5-day attribution), reusing stored history for trends.
     def g_indicators():
+        """Indicators gate."""
         from .ews import run as R
 
         i = dates.index(date)
@@ -153,13 +214,19 @@ def daily_run(data: Path, firm: FirmConfig, date: str | None, audit: AuditLog, *
         return "PASS", {"overall_state": o["overall_state"], "escalation_tier": int(o["escalation_tier"]), "n_flagged": int(st["flagged"].sum()),
                         "history_available": prior is not None, "run_id": res.run_id}
 
+    # Gate 7 (attribution): every flagged or changed indicator has an attribution
+    # that adds up to its change.
     def g_attr():
+        """Attribution gate."""
         res = ctx["ews"]
         frames["ews_attribution"] = res.attribution[res.attribution["date"] == date].reset_index(drop=True)
         chk = _check_attribution(res.status, res.attribution, date)
         return ("FAIL" if chk["not_additive"] or chk["missing"] else "PASS"), chk
 
+    # Gate 8 (explanations): drafts plus C3 checks; any unavailable explanation
+    # gives PASS_WITH_FALLBACK (the run continues; a human writes the text).
     def g_expl():
+        """Explanations gate."""
         from .explain import run as XR
 
         res = ctx["ews"]
@@ -170,7 +237,9 @@ def daily_run(data: Path, firm: FirmConfig, date: str | None, audit: AuditLog, *
         n_unav = int((ex["explanation_state"] != "DRAFTED").sum()) if len(ex) else 0
         return ("PASS_WITH_FALLBACK" if n_unav else "PASS"), {"n": len(ex), "n_unavailable": n_unav, "c3": XR.summary(ex).to_dict("records")}
 
+    # Gate 9 (review queue): one item per flagged indicator, state from the audit log.
     def g_queue():
+        """Review queue gate."""
         from .review import workflow as RW
 
         res = ctx["ews"]
@@ -178,6 +247,10 @@ def daily_run(data: Path, firm: FirmConfig, date: str | None, audit: AuditLog, *
         frames["review_queue"] = RW.queue_state(q, audit) if len(q) else q
         return "PASS", {"n_items": len(q), "requires_2lod": int(q["requires_2lod_approval"].sum()) if len(q) else 0}
 
+    # Run the gates in order. Any exception (error) inside a gate counts as a FAIL;
+    # after a FAIL the remaining gates are SKIPPED. Outputs are written only if all
+    # gates passed; the gate report and the audit record are written always.
+    # Reading tip: ``zip`` pairs items of two sequences (gate name with its function).
     steps = dict(zip(GATES, (g_input, g_recon, g_ratios, g_forecast, g_ilst, g_indicators, g_attr, g_expl, g_queue)))
     failed = False
     for name, fn in steps.items():
@@ -206,6 +279,7 @@ def daily_run(data: Path, firm: FirmConfig, date: str | None, audit: AuditLog, *
 
 
 def _thresholds(t: Any):
+    """Return a loaded threshold set: the one given, or load it from a path (default config/thresholds.yaml)."""
     from .ews import thresholds as TH
 
     return t if isinstance(t, TH.ThresholdSet) else TH.load(t)

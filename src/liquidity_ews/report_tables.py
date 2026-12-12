@@ -1,5 +1,19 @@
 """Tidy tables for the Excel workbook (built by a separate worker): :func:`build_report_tables`.
 
+Plain-English summary:
+    Collects the stored results of the latest runs (EWS, explanations, review,
+    ratios, backtest, forecast, ILST, daily gates, audit log, governance
+    registers) into one set of tidy tables (one fact per row) for the report
+    sheets of the workbook. It recomputes nothing, so the workbook shows exactly
+    what was logged. A missing source becomes an empty table flagged "not
+    available", never an error.
+
+How it fits:
+    Read by workbook/report_sheets.py; the table list and meanings are in
+    :data:`TABLES` and docs/report_tables.md.
+
+Details:
+
 Every table is a pandas DataFrame with snake_case columns, one row per grain listed in :data:`TABLES`,
 dates as ISO strings. Tables are read from stored results (nothing is recomputed, so the workbook reproduces
 the logged run): ``<data>/results/{ews,backtest,forecast/<as_of>,ilst/<as_of>,daily/<as_of>}``, the
@@ -51,6 +65,7 @@ TABLES: dict[str, tuple[str, str]] = {
     "control_matrix": ("control", "Control matrix (docs/control_matrix.csv)"),
 }
 
+# Fixed warnings shown on the workbook's run-info sheet.
 DISCLAIMERS = [
     "Synthetic data: all figures describe a synthetic Category III firm, not a real balance sheet.",
     "EWS thresholds are ILLUSTRATIVE - UNCALIBRATED placeholders, not approved risk tolerances.",
@@ -61,10 +76,12 @@ DISCLAIMERS = [
 
 
 def _csv(p: Path, **kw: Any) -> pd.DataFrame | None:
+    """Read a CSV if it exists, else None. Reading tip: ``**kw`` collects any extra named arguments and passes them on to ``pd.read_csv``."""
     return pd.read_csv(p, **kw) if p.exists() else None
 
 
 def _bool(df: pd.DataFrame, cols: tuple[str, ...]) -> pd.DataFrame:
+    """Turn text "True" / "False" columns read from CSV back into True / False values."""
     for c in cols:
         if c in df.columns:
             df[c] = df[c].astype(str).str.lower().eq("true")
@@ -73,7 +90,12 @@ def _bool(df: pd.DataFrame, cols: tuple[str, ...]) -> pd.DataFrame:
 
 def build_report_tables(as_of: str | dt.date, data_dir: str | Path | None = None, audit_dir: str | Path | None = None,
                         docs_dir: str | Path | None = None) -> dict[str, pd.DataFrame]:
-    """All workbook tables for ``as_of`` (see :data:`TABLES`)."""
+    """All workbook tables for ``as_of`` (see :data:`TABLES`).
+
+    Inputs: the as-of date and optionally the data, audit and docs folders.
+    Output: a dict of table name -> DataFrame (a table of rows and columns, from
+    the pandas library), including ``table_index`` describing every table.
+    """
     as_of = str(as_of)
     data = Path(data_dir) if data_dir else ROOT / "data"
     docs = Path(docs_dir) if docs_dir else ROOT / "docs"
@@ -87,6 +109,7 @@ def build_report_tables(as_of: str | dt.date, data_dir: str | Path | None = None
     src: dict[str, str] = {}
 
     def put(name: str, df: pd.DataFrame | None, source: str) -> None:
+        """Store one output table (empty if None) and remember where it came from."""
         out[name] = df.reset_index(drop=True) if df is not None else pd.DataFrame()
         src[name] = source
 
@@ -196,6 +219,7 @@ def build_report_tables(as_of: str | dt.date, data_dir: str | Path | None = None
 
 
 def write_report_tables(tables: dict[str, pd.DataFrame], out_dir: str | Path) -> list[Path]:
+    """Write every table as ``<name>.csv`` in ``out_dir``; return the paths."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     paths = []
