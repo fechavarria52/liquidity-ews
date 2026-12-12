@@ -6,7 +6,7 @@ House style: see `CLAUDE.md`. Each touched file is checked with an AST compariso
 
 ## Done
 
-Groups 1 to 4 (all of src/liquidity_ews):
+Groups 1 to 4 (every module of src/liquidity_ews):
 
 - src/liquidity_ews/lcr.py
 - src/liquidity_ews/nsfr.py
@@ -84,6 +84,8 @@ Groups 1 to 4 (all of src/liquidity_ews):
 - src/liquidity_ews/workbook/whatif.py
 - src/liquidity_ews/reference/__init__.py
 
+Group 5 (tests):
+
 - tests/test_lcr.py
 - tests/test_nsfr.py
 - tests/test_stwf_coverage.py
@@ -108,8 +110,13 @@ Groups 1 to 4 (all of src/liquidity_ews):
 - tests/conftest.py
 - tests/helpers.py
 - tests/ilst_helpers.py
+
+Group 6:
+
+- docs/reading_the_code.md
+- CLAUDE.md
+- README.md (links)
+
 ## Remaining
 
-- Group 5: tests/ (module docstring per file, one-line "Proves that ..." docstring per test).
-- Group 6: docs/reading_the_code.md, CLAUDE.md, README links.
-- Final: AST check on all files, full test suite, final commit.
+- Final: AST check on all files and the full test suite.

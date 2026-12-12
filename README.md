@@ -146,6 +146,8 @@ Products not generated, with the reasons, are in `synth.NOT_GENERATED` and in th
 
 ## Documentation
 
+- `docs/reading_the_code.md`: guided tour of the code for regulation reviewers new to Python (reading order, rule-to-function map, glossary, how to trace a number, code-review questions).
+- `CLAUDE.md`: standing rules for working in this repository (system of record, no hardcoded supervisory parameters, comment style, run commands).
 - `docs/spec/`: the design spec (FR 2052a schema, LCR rules, NSFR/STWF rules, Reg YY EWS design).
 - `docs/decisions.md`: every choice made where the spec leaves a point open.
 - `docs/methodology.md`: plain-language, cited description of the LCR, NSFR, wSTWF and forecast methods, with the as-of figures.
