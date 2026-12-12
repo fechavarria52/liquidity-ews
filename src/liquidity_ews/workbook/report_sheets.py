@@ -407,8 +407,8 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
     w.put(r, 1, "Item", "header")
     w.put(r, 2, "Basis", "header")
     for j, s in enumerate(scen):
-        w.put(r, 3 + 2 * j, f"{s} PRE", "header")
-        w.put(r, 4 + 2 * j, f"{s} POST", "header")
+        w.put(r, 3 + 2 * j, f"{s} PRE", "header", wrap=True, align="center")
+        w.put(r, 4 + 2 * j, f"{s} POST", "header", wrap=True, align="center")
     r += 1
     items = [
         ("survival", "Survival horizon (days; first day the closing position is negative)", "first day with wall flag = 1; '>365' if none"),
@@ -469,8 +469,8 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
     w.put(r, 1, "Line", "header")
     w.put(r, 2, "Type", "header")
     for j, s in enumerate(scen):
-        w.put(r, 3 + 2 * j, f"{s} PRE", "header")
-        w.put(r, 4 + 2 * j, f"{s} POST", "header")
+        w.put(r, 3 + 2 * j, f"{s} PRE", "header", wrap=True, align="center")
+        w.put(r, 4 + 2 * j, f"{s} POST", "header", wrap=True, align="center")
     r += 1
     wf = [("open", "Opening liquidity", "stock", cols["open"])] + [(c, c[:-4].replace("_", " "), "contractual" if c == "contractual_cum" else
                                                                      ("management action (fixed)" if c.startswith("action_") else "behavioural shock"), L_)
@@ -562,6 +562,7 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
     w.widths([52, 30, 18, 18, 18, 18, 18, 18, 18, 18, 14, 12])
     ws.freeze_panes = "C5"
     print_setup(ws)
+    ws.print_area = f"A1:L{ws.max_row}"
     protect(ws)
 
 
@@ -625,6 +626,7 @@ def sheet_indicators(ctx: Ctx) -> None:
     w.widths([10, 34, 18, 48, 12, 12, 13, 13, 40, 22, 30, 30, 30, 30])
     ws.freeze_panes = "B5"
     print_setup(ws)
+    ws.print_area = f"A1:N{ws.max_row}"
     protect(ws)
 
 
@@ -771,6 +773,7 @@ def sheet_review(ctx: Ctx) -> None:
     w.widths([24, 22, 34, 16, 16, 16, 14, 12, 18, 14, 14, 14, 14, 14, 18, 16, 22, 30, 30])
     ws.freeze_panes = "B5"
     print_setup(ws)
+    ws.print_area = f"A1:S{ws.max_row}"
     protect(ws)
 
 
@@ -1082,7 +1085,7 @@ def sheet_dashboard(ctx: Ctx) -> None:
     for k, (label, val, ref, stat, src, kind) in enumerate(head):
         rr = r + 1 + k
         fmt = fmts.get(label, F_USD if kind == "link" else None)
-        w.put(rr, 1, label, "label_b")
+        w.put(rr, 1, label, "label_b", align="left" if label == "Escalation: notify" else None)
         w.put(rr, 2, val, kind, fmt)
         w.put(rr, 3, ref, ("link" if str(ref).startswith("=") else "engine") if ref is not None else "label", fmt)
         w.put(rr, 4, stat.format(r=rr) if stat else None, "formula")
@@ -1128,7 +1131,7 @@ def sheet_dashboard(ctx: Ctx) -> None:
     vals = pd.concat([ts["lcr"], ts["nsfr"]]).dropna()
     lo = math.floor(min(vals.min(), 1.0) * 20 - 1) / 20 if len(vals) else 0.8
     hi = math.ceil(max(vals.max(), inp.targets["lcr"], inp.targets["nsfr"]) * 20 + 1) / 20 if len(vals) else 1.3
-    chart_row = r + 2
+    chart_row = r + 3
     w.section(chart_row - 1, "Trends", 9)
     ch = LineChart()
     ch.title = "LCR and NSFR history vs 100% and internal targets"
@@ -1151,6 +1154,7 @@ def sheet_dashboard(ctx: Ctx) -> None:
         ch2.add_data(Reference(fs, min_col=3, max_col=6, min_row=p0 - 1, max_row=p1), titles_from_data=True)
         ch2.set_categories(Reference(fs, min_col=11, min_row=p0, max_row=p1))
         ch2.x_axis.title = "days from the as-of date"
+        ch2.x_axis.tickLblPos = "low"
         ch2.height, ch2.width = 9, 17
         _chart_common(ch2)
         _style_series(ch2, [("1F3864", None, 1.75), ("C00000", None, 1.75), ("7F7F7F", "sysDot", 1.0), ("C00000", "dash", 1.0)])

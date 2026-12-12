@@ -2,7 +2,7 @@
 
 A liquidity early-warning engine that runs on **synthetic** FR 2052a data. The firm ("Lakeshore Example Bancorp", a fictional Category III U.S. BHC with about $300bn of assets), its counterparties and every balance are invented.
 
-This repository contains **step 2** (the data foundation), **step 3** (the regulatory ratios, the liquidity forecast, the Reg YY internal liquidity stress test and the control layer) and **step 4** (early-warning indicators, AI / template explanations, reviewer workflow, gated daily run, governance registers and the tables for the Excel workbook). Step 2 modules:
+This repository contains **step 2** (the data foundation), **step 3** (the regulatory ratios, the liquidity forecast, the Reg YY internal liquidity stress test and the control layer) and **step 4** (early-warning indicators, AI / template explanations, reviewer workflow, gated daily run, governance registers and the Excel workbook). Step 2 modules:
 
 | Module | Purpose |
 |---|---|
@@ -50,7 +50,8 @@ Step 4 (method: `docs/methodology.md` §13-§15; judgment calls D-98..D-108; tab
 | `explain` | Allow-listed payload (no record / counterparty data), template drafter (default) and optional Anthropic API drafter (`pip install .[ai]`, `ANTHROPIC_API_KEY`; model `claude-opus-5-5`), C3 checks, "explanation unavailable" fallback, EXPLANATION_DRAFT audit records. No write path from a draft to any number or status. |
 | `review` | Review queue, 1LoD decisions, 2LoD approvals (separation of duties), overrides with governed status beside the computed one, SLA, CFP stage only as entered by a human, synthetic example decisions. |
 | `daily` | Gated daily run: input -> reconciliation -> ratios -> forecast -> ILST -> indicators -> attribution -> explanations -> review queue. |
-| `report_tables` | `build_report_tables(as_of) -> dict[str, DataFrame]` for the Excel workbook (built separately). |
+| `report_tables` | `build_report_tables(as_of) -> dict[str, DataFrame]`: the logged tables the Excel workbook shows. |
+| `workbook` | Excel workbook (EUC front end) with live LCR / NSFR / wSTWF formulas, reconciliation tab, LibreOffice recalculation and live-formula proof (`docs/workbook_guide.md`). |
 | `controls.registers` | Model inventory, issues log and interim controls (`docs/model_inventory.*`, `docs/issues_log.*`, `docs/interim_controls.csv`). |
 
 Governance statements (identical in the docs, the validation report and the workbook tables):
@@ -58,9 +59,11 @@ Governance statements (identical in the docs, the validation report and the work
 - **Interim compensating control IC-01:** Deposit-baseline band widening (forecast.yaml baseline.band_inflation = 1.25, parameterisation BL-2026.12-v2-conservative): interim compensating control / conservative parameterization pending empirical backtesting against actual deposit outflow data.
 - **Open Material Risk Issue MRI-01:** The validation module (2nd line) and the first-line engines share one repository, one code base and one author; this requires structural separation before production sign-off.
 
-Step 4 commands: `ews --all | --date D`, `explain --all [--drafter template|auto|anthropic]`, `review list|decide|approve|cfp-stage|seed`, `daily-run --date D`, `backtest --compare-bands`.
+Step 4 commands: `ews --all | --date D`, `explain --all [--drafter template|auto|anthropic]`, `review list|decide|approve|cfp-stage|seed`, `daily-run --date D`, `backtest --compare-bands`, `workbook --date D [--out path] [--no-recalc] [--proof]`.
 
-The Excel workbook itself is built by a separate worker from `build_report_tables`.
+### Excel workbook (`liquidity_ews.workbook`)
+
+`python -m liquidity_ews workbook --date 2026-12-10` writes `data/workbook/liquidity_ews_2026-12-10.xlsx` (25 tabs, about 1.7 MB). Python is the system of record; the workbook carries the FR 2052a records, the engine's rule assignments, the rates (Rules tab) and the firm parameters (Config tab), and **live formulas recompute the LCR, NSFR and wSTWF in Excel** (HQLA caps with MAX, 75% inflow cap with MIN, the day-by-day maturity mismatch add-on, OAP and RSF adjustment looked up from the category, the §249.107 derivatives RSF step by step). The Reconciliation tab compares every line with the engine at $0.01 (1E-08 USD mn) and shows an overall PASS / FAIL that the Dashboard repeats. With LibreOffice installed the command recalculates the workbook headless, requires zero error cells and PASS (exit code 3 otherwise) and stores the results as cached values; `--proof` also changes the category and two rates in a copy and checks that Excel moves to the engine's values. Reviewer guide: `docs/workbook_guide.md`; design choices D-109..D-115.
 
 ## Quick start
 
@@ -78,7 +81,8 @@ python -m liquidity_ews ilst --reverse-stress    # ILST, 3 scenarios x PRE/POST,
 python -m liquidity_ews trace --metric lcr.outflows --out trace.csv   # lineage of a reported number
 python -m liquidity_ews validate-model           # Model Validation Summary Report -> data/reports/validation/<date>/ (about 60 s)
 python -m liquidity_ews audit verify             # verify the audit hash chain
-python -m pytest                                 # 203 tests, about 2.5 min
+python -m liquidity_ews workbook --date 2026-12-10  # Excel workbook with live formulas, recalculated and reconciled (about 15 s)
+python -m pytest                                 # full suite, about 5 min (LibreOffice tests skip without soffice)
 ```
 
 Options:
@@ -149,4 +153,5 @@ Products not generated, with the reasons, are in `synth.NOT_GENERATED` and in th
 - `docs/step3_status.md`: step-3 progress log and known issues.
 - `docs/model_inventory.md` / `.csv`, `docs/issues_log.md` / `.csv`, `docs/interim_controls.csv`: model inventory (SR 26-2 / SR 10-6 mapping), risk issue register with the open MRI, interim compensating controls.
 - `docs/report_tables.md`: the tables `build_report_tables` returns for the workbook.
+- `docs/workbook_guide.md`: how to read, trace and what-if the Excel workbook; EUC controls; limitations.
 - `docs/step4_status.md`: step-4 progress log.
