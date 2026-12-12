@@ -1,9 +1,16 @@
-"""Reference-data integrity (spec 01 §§2-6, spec CSVs)."""
+"""Reference-data integrity (spec 01 §§2-6, spec CSVs).
+
+Why it matters to a reviewer:
+    The reference CSVs carry the FR 2052a value lists and the regulatory factors.
+    These tests check their row counts, uniqueness and key values, so an accidental
+    edit to a reference file is caught at once.
+"""
 
 from liquidity_ews import buckets, reference_data as ref, schema, vocab
 
 
 def test_row_counts() -> None:
+    """Proves that each reference file has the row count stated in the spec (for example 147 products, 91 collateral classes, 76 buckets)."""
     assert len(ref.products()) == 147
     assert len(ref.asset_categories()) == 91
     assert len(ref.maturity_buckets()) == 76
@@ -15,6 +22,7 @@ def test_row_counts() -> None:
 
 
 def test_thirteen_tables_and_products_unique() -> None:
+    """Proves that there are 13 FR 2052a tables and 147 unique product ids."""
     assert len(vocab.tables()) == 13
     pids = list(vocab.products_by_pid())
     assert len(pids) == len(set(pids)) == 147
@@ -23,6 +31,7 @@ def test_thirteen_tables_and_products_unique() -> None:
 
 
 def test_every_table_has_schema() -> None:
+    """Proves that every table has a column schema starting with record_id."""
     for t in vocab.tables():
         cols = schema.table_columns(t)
         assert cols[0] == "record_id"
@@ -30,12 +39,14 @@ def test_every_table_has_schema() -> None:
 
 
 def test_collateral_class_hqla_levels() -> None:
+    """Proves that collateral classes carry the right HQLA level (A-1-Q Level 1, G-2-Q Level 2a, IG-1-Q Level 2b, L-1 non-HQLA)."""
     lv = vocab.hqla_level_of()
     assert len(lv) == 91
     assert lv["A-1-Q"] == "Level 1" and lv["G-2-Q"] == "Level 2a" and lv["IG-1-Q"] == "Level 2b" and lv["L-1"] == "Non-HQLA"
 
 
 def test_bucket_helpers() -> None:
+    """Proves the maturity bucket helpers: 76 buckets, Open and Day 30 are within 30 days, Day 31 is not."""
     assert len(buckets.BUCKETS) == 76
     assert buckets.is_le30("Open") and buckets.is_le30("Day 30") and not buckets.is_le30("Day 31")
     assert buckets.bucket_range("Day 7") == (7, 7)
@@ -47,5 +58,6 @@ def test_bucket_helpers() -> None:
 
 
 def test_canonical_aliases() -> None:
+    """Proves that known alternative spellings are mapped to the canonical value."""
     assert vocab.canonical("counterparty", "Government Sponsored Entity") == "GSE"
     assert vocab.canonical("sub_product", "Unsettled (Forward)") == "Unsettled - Forward"

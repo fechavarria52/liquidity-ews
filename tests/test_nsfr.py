@@ -3,6 +3,13 @@
 Expected values are computed in the test from the factors of §249.104 (ASF)
 and §249.106 (RSF), the encumbrance rule §249.106(c), the derivatives
 algorithm §249.107 and the RSF adjustment §249.105(b). Amounts in USD mn.
+
+Why it matters to a reviewer:
+    Each test fixes one NSFR rule (an ASF or RSF factor, the encumbrance rule, the
+    derivatives algorithm, the RSF adjustment) on a tiny hand-built book and checks
+    the engine against arithmetic written in the test. Where the rule text and FR
+    2052a Appendix VIII differ, the tests show both settings of the engine switch
+    (Decisions D-60 to D-64).
 """
 
 from __future__ import annotations
@@ -58,6 +65,7 @@ def run(firm, s, **kw) -> nsfr.NsfrResult:
 
 # ------------------------------------------------------------------ factor buckets
 def test_asf_and_rsf_factor_buckets(firm) -> None:
+    """Proves that funding and assets land in the right §249.104 ASF and §249.106 RSF factor buckets."""
     s = snap(
         S_B=[CAPITAL],
         O_D=[dep("O.D.1", "Retail", 500.0, insured="FDIC"), dep("O.D.1", "Retail", 200.0), dep("O.D.6", CP_NFC, 300.0), dep("O.D.6", CP_FSE, 400.0)],
@@ -92,6 +100,7 @@ def test_asf_and_rsf_factor_buckets(firm) -> None:
     ("G-2-Q", "Day 10", 0.15),
 ])
 def test_encumbered_securities_by_term(firm, cc, emb, expected) -> None:
+    """Proves that encumbered securities take the RSF factor set by the remaining encumbrance term (§249.106(c))."""
     s = snap(I_A=[ia("I.A.7", 100.0, cc, effective_maturity_bucket=emb, encumbrance_type="Securities Financing Transaction", treasury_control="N")], S_B=[CAPITAL])
     r = run(firm, s)
     assert r.rsf_lines_total == pytest.approx(expected * 100.0)
@@ -103,6 +112,7 @@ def test_encumbered_securities_by_term(firm, cc, emb, expected) -> None:
     (">2 Yr <= 3 Yr", 1.00),   # encumbered >= 1 year
 ])
 def test_encumbered_loan_by_term(firm, emb, expected) -> None:
+    """Proves that an encumbered loan takes the RSF factor set by the encumbrance term, and the loan factor when unencumbered."""
     kw = {"effective_maturity_bucket": emb, "encumbrance_type": "Securities Financing Transaction"} if emb else {}
     s = snap(I_U=[loan("I.U.6", CP_NFC, 100.0, ">2 Yr <= 3 Yr", 1.0, **kw)], S_B=[CAPITAL])
     r = run(firm, s)
@@ -112,6 +122,7 @@ def test_encumbered_loan_by_term(firm, emb, expected) -> None:
 
 
 def test_segregation_is_not_encumbrance_switch(firm) -> None:
+    """Proves that segregated-for-customer assets are unencumbered by default (0% RSF for L1) and 100% under the Appendix VIII switch (D-63)."""
     s = snap(I_A=[ia("I.A.7", 100.0, "A-1-Q", effective_maturity_bucket=">= 1 Yr <= 2 Yr", encumbrance_type="Segregated for Customer Protection", treasury_control="N")], S_B=[CAPITAL])
     assert run(firm, s).rsf_lines_total == pytest.approx(0.0)  # §249.106(c)(3): L1, unencumbered -> 0%
     r_app = run(firm, s, options=nsfr.NsfrOptions(segregated_is_unencumbered=False))
@@ -144,6 +155,7 @@ def deriv_snapshot(agent: bool = False) -> dict:
 
 
 def test_derivatives_algorithm(firm) -> None:
+    """Proves the §249.107 derivatives steps: assets net of eligible VM received (500 - 100) and liabilities net of VM provided (300 - 120)."""
     r = run(firm, deriv_snapshot())
     d = r.derivatives
     tda = 500.0 - 100.0          # §249.107(f)(1): net of eligible (L1, rehypothecatable) VM received
@@ -167,6 +179,7 @@ def test_derivatives_algorithm(firm) -> None:
 
 
 def test_derivatives_liability_position_and_appendix_switches(firm) -> None:
+    """Proves the derivatives result when liabilities exceed assets, and the effect of the Appendix VIII switches."""
     s = deriv_snapshot()
     s["S.DC"].loc[s["S.DC"]["product"] == "S.DC.2", "market_value"] = 900.0
     r = run(firm, s)
@@ -181,6 +194,7 @@ def test_derivatives_liability_position_and_appendix_switches(firm) -> None:
 
 
 def test_agent_cleared_margin_switch(firm) -> None:
+    """Proves that agent-cleared initial margin is excluded by default (off balance sheet) and included under the switch."""
     base = run(firm, deriv_snapshot(agent=False))
     off = run(firm, deriv_snapshot(agent=True))
     assert off.derivatives["derivatives_rsf"] == pytest.approx(base.derivatives["derivatives_rsf"])  # off balance sheet: excluded
@@ -195,6 +209,7 @@ def test_agent_cleared_margin_switch(firm) -> None:
 @pytest.mark.parametrize("category,wstwf,expected", [("I", 10.0, 1.0), ("II", 10.0, 1.0), ("III", 75.0, 1.0), ("III", 74.9, 0.85),
                                                       ("IV", 50.0, 0.70), ("IV", 10.0, None)])
 def test_rsf_adjustment_by_category(firm, category, wstwf, expected) -> None:
+    """Proves that RSF is scaled by the RSF adjustment for each category (§249.105(b)); a not-subject firm gets an internal ratio."""
     f = dataclasses.replace(firm, category=category, avg_wstwf_bn=wstwf)
     s = snap(S_B=[CAPITAL], I_U=[loan("I.U.6", CP_NFC, 1000.0, ">2 Yr <= 3 Yr", 1.0)])
     r = run(f, s)
@@ -208,6 +223,7 @@ def test_rsf_adjustment_by_category(firm, category, wstwf, expected) -> None:
 
 # ------------------------------------------------------------------ rules of construction and judgment switches
 def test_counterparty_netting_and_carrying_value_adjustments(firm) -> None:
+    """Proves that S.B carrying-value adjustments are applied to the referenced asset or liability line."""
     sb = [CAPITAL,
           {"product": "S.B.6", "maturity_amount": 50.0, "maturity_bucket": ">2 Yr <= 3 Yr", "internal": "N", "collection_reference": "I.U",
            "product_reference": "I.U.6", "counterparty": CP_NFC, "risk_weight": 1.0},
@@ -224,11 +240,13 @@ def test_counterparty_netting_and_carrying_value_adjustments(firm) -> None:
 
 
 def test_interest_payable_switch(firm) -> None:
+    """Proves that interest payable gets 50% ASF under the rule text (§249.104(d)(1)) and 0% under Appendix VIII (D-64): ASF 1,050 versus 1,000."""
     s = snap(S_B=[CAPITAL], O_O=[{"product": "O.O.19", "counterparty": CP_NFC, "maturity_amount": 100.0, "maturity_bucket": "Day 20", "internal": "N"}])
     assert run(firm, s).asf == pytest.approx(1000.0 + 50.0)  # §249.104(d)(1) (rule text default)
     assert run(firm, s, options=nsfr.NsfrOptions(interest_follows_rule_text=False)).asf == pytest.approx(1000.0)  # App VIII T43 0%
 
 
 def test_subsidiary_funding_deduction(firm) -> None:
+    """Proves that S.L.7 subsidiary funding is deducted from ASF (§249.109): 1,000 - 70 = 930."""
     s = snap(S_B=[CAPITAL], S_L=[{"product": "S.L.7", "market_value": 70.0, "internal": "N"}])
     assert run(firm, s).asf == pytest.approx(1000.0 - 70.0)  # §249.109 / App VIII T114

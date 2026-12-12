@@ -1,4 +1,11 @@
-"""Forecast layer (spec 04 B.2): ladder, assumptions, projection, deposit baseline, backtest."""
+"""Forecast layer (spec 04 B.2): ladder, assumptions, projection, deposit baseline, backtest.
+
+Why it matters to a reviewer:
+    The forecast layer must start from the actual position (day 0 = today's LCR),
+    keep contractual and behavioural flows apart, apply the configured assumptions
+    and backtest its deposit forecasts honestly. These tests check each of those
+    properties on small inputs with expected values worked out in the test.
+"""
 
 from __future__ import annotations
 
@@ -30,6 +37,7 @@ LADDER_SNAP = dict(
 
 # ------------------------------------------------------------------ contractual ladder
 def test_contractual_ladder_placement_and_totals() -> None:
+    """Proves that the contractual ladder puts each flow on the right day (Open = day 0) and keeps totals."""
     L = ladder.build_ladder(_snap(**LADDER_SNAP), horizon=90)
     lad = L["ladder"].set_index("day")
     assert lad.loc[0, "contractual_outflows"] == pytest.approx(300.0)  # Open = day 0
@@ -52,6 +60,7 @@ def test_contractual_ladder_placement_and_totals() -> None:
 
 
 def test_ladder_horizon_up_to_one_year() -> None:
+    """Proves that range buckets up to one year are spread over their days and stay within the horizon."""
     snap = _snap(**LADDER_SNAP)
     snap["I.U"] = frame("I.U", [{"product": "I.U.1", "counterparty": "Bank", "maturity_amount": 91.0, "maturity_bucket": "180 - 270 Days",
                                   "risk_weight": 1.0, "currency": "USD", "internal": "N"}])
@@ -65,6 +74,7 @@ def test_ladder_horizon_up_to_one_year() -> None:
 
 
 def test_behavioural_component_is_separate_and_conserves_amounts() -> None:
+    """Proves that behavioural flows are a separate component and never create or lose amounts."""
     snap = _snap(**LADDER_SNAP)
     params = pd.DataFrame([
         {"table": "O.D", "record_id": "O.D-T001", "behaviour": "flow", "v30": 0.30, "v90": 0.60},   # open: run-off curve
@@ -104,6 +114,7 @@ def test_behavioural_component_is_separate_and_conserves_amounts() -> None:
 
 # ------------------------------------------------------------------ assumptions table
 def test_assumptions_table_validates() -> None:
+    """Proves that the shipped behavioural assumptions table loads and contains the BAU and REG_STRESS scenarios."""
     s = A.load_settings()
     t = A.load_assumptions(s)
     assert set(A.scenarios(t)) >= {"BAU", "REG_STRESS"}
@@ -120,6 +131,7 @@ def test_assumptions_table_validates() -> None:
 
 
 def test_assumption_matching_specificity_and_errors() -> None:
+    """Proves that the most specific matching assumption row wins and that ambiguous or missing matches are errors."""
     t = A.load_assumptions()
     recs = pd.DataFrame([
         {"table": "O.D", "record_id": "a", "product": "O.D.1", "counterparty": "Retail", "insured": "FDIC", "collateral_class": None},
@@ -153,6 +165,7 @@ def projections(as_of_inputs):
 
 
 def test_projection_day0_equals_actual(as_of_inputs, projections) -> None:
+    """Proves that every projection starts at today's actual LCR, HQLA and TNCO on day 0."""
     base = as_of_inputs[2]
     for pr in projections.values():
         p0 = pr.path.set_index("day").loc[0]
@@ -161,6 +174,7 @@ def test_projection_day0_equals_actual(as_of_inputs, projections) -> None:
 
 
 def test_projection_bau_flat_and_stress_deteriorates(as_of_inputs, projections) -> None:
+    """Proves that the BAU projection stays flat (within 0.5 point) and the stress projection deteriorates."""
     base = as_of_inputs[2]
     bau = projections["BAU"].path
     assert (bau["lcr"] - base.ratio).abs().max() < 0.005  # flat balance sheet: stays at the actual ratio
@@ -175,6 +189,7 @@ def test_projection_bau_flat_and_stress_deteriorates(as_of_inputs, projections) 
 
 
 def test_projection_cash_equals_behavioural_ladder(as_of_inputs, projections) -> None:
+    """Proves that the projected cash movement equals the behavioural ladder's flows."""
     snap, f, base, _ = as_of_inputs
     s = A.load_settings()
     params = ladder.behavioural_parameters(snap, f, "REG_STRESS", s, A.load_assumptions(s), base)
@@ -188,6 +203,7 @@ def test_projection_cash_equals_behavioural_ladder(as_of_inputs, projections) ->
 
 
 def test_projection_summary_logic() -> None:
+    """Proves the projection summary: LCR falling 1 point a day from 120.5% has minimum 90.5% on day 30, first below target day 11, below 100% day 21."""
     path = pd.DataFrame({"scenario": "X", "day": range(0, 31), "date": [f"d{i}" for i in range(31)],
                          "lcr": [1.205 - 0.01 * i for i in range(31)], "shortfall_usd": 0.0})
     npath = pd.DataFrame({"day": [0, 7, 14, 21, 28, 30], "nsfr": [1.1, 1.08, 1.06, 1.04, 1.02, 1.01]})
@@ -205,6 +221,7 @@ def _panel(values: dict[str, np.ndarray]) -> pd.DataFrame:
 
 
 def test_baseline_constant_and_trend() -> None:
+    """Proves that the deposit baseline forecasts a flat series flat and follows a steady trend."""
     n = 120
     trend = 100.0 * np.exp(0.001 * np.arange(n))
     b = baseline.run_baseline(_panel({"flat": np.full(n, 50.0), "trend": trend}), horizons=(1, 5))
@@ -225,6 +242,7 @@ def test_baseline_constant_and_trend() -> None:
 
 
 def test_baseline_two_day_flag() -> None:
+    """Proves that a band breach flag needs two consecutive days below the lower band."""
     rng = np.random.default_rng(3)
     n = 140
     v = 1000.0 * np.exp(rng.normal(0, 0.002, n))
@@ -238,6 +256,7 @@ def test_baseline_two_day_flag() -> None:
 
 # ------------------------------------------------------------------ backtest
 def test_kupiec() -> None:
+    """Proves the Kupiec test: 5 misses in 100 at 5% gives LR 0 and p 1; 10 misses give the hand-computed LR and p-value."""
     lr, p = backtest.kupiec(100, 5, 0.05)
     assert lr == pytest.approx(0.0, abs=1e-12) and p == pytest.approx(1.0)
     lr, p = backtest.kupiec(100, 10, 0.05)
@@ -247,6 +266,7 @@ def test_kupiec() -> None:
 
 
 def test_metrics_and_vintage_store(tmp_path) -> None:
+    """Proves the backtest metrics on four hand-made forecasts (MAPE, bias, coverage, exceedances)."""
     v = pd.DataFrame({"origin_date": ["2026-01-01"] * 4, "segment": ["s"] * 4, "horizon": [1, 1, 1, 1], "target_date": ["2026-01-02"] * 4,
                       "point": [100.0, 100.0, 100.0, 100.0], "lower": [90.0] * 4, "upper": [110.0] * 4, "actual": [100.0, 95.0, 80.0, 125.0]})
     m = backtest.metrics(v).set_index("segment").loc["s"]

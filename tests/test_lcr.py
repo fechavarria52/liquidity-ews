@@ -4,6 +4,18 @@ Every expected value is computed independently in the test with plain
 arithmetic from the rule text (rates of §249.32/§249.33, haircuts of
 §249.21(b), cap formulas of §249.21(c)-(i), add-on of §249.30(b), OAP of
 §249.30(c)). Amounts are USD millions.
+
+Why it matters to a reviewer:
+    These tests pin the LCR engine to the rule text. Each one builds a tiny
+    balance sheet, works out the expected number by hand in the test (visible
+    arithmetic you can check against 12 CFR 249), and requires the engine to give
+    the same answer. A failure means the engine no longer applies the regulation
+    as written.
+
+Reading tip: ``pytest.approx(x)`` compares decimal numbers allowing for tiny
+rounding differences; ``@pytest.mark.parametrize`` runs the same test once per
+row of inputs. A fixture (such as ``firm``) is a ready-made input that pytest
+passes to the test automatically.
 """
 
 from __future__ import annotations
@@ -68,6 +80,7 @@ RETAIL_STABLE = dep("O.D.1", "Retail", 1000.0, insured="FDIC")  # 3% -> 30 outfl
 
 # ------------------------------------------------------------------ HQLA and caps
 def test_caps_not_binding(firm) -> None:
+    """Proves that HQLA haircuts follow §249.21(b) (L1 100%, L2A 85%, L2B 50%) and no cap applies when Level 2 is small."""
     s = snap(I_A=[sec(1000, L1_CC), sec(200, L2A_CC), sec(100, L2B_CC)], O_D=[RETAIL_STABLE])
     r = run(firm, s)
     l1, l2a, l2b = 1000.0, 0.85 * 200, 0.50 * 100
@@ -81,6 +94,7 @@ def test_caps_not_binding(firm) -> None:
 
 
 def test_level2_cap_binding(firm) -> None:
+    """Proves that the 40% Level 2 cap (§249.21(d)) removes Level 2 above 0.6667 x Level 1: 170 - 0.6667 x 100 = 103.33 excess."""
     s = snap(I_A=[sec(100, L1_CC), sec(200, L2A_CC)], O_D=[RETAIL_STABLE])
     r = run(firm, s)
     l1, l2a = 100.0, 170.0
@@ -94,6 +108,7 @@ def test_level2_cap_binding(firm) -> None:
 
 
 def test_level2b_cap_binding(firm) -> None:
+    """Proves that the 15% Level 2B cap (§249.21(e)) binds on its own: 300 - 0.1765 x 1000 = 123.5 excess."""
     s = snap(I_A=[sec(1000, L1_CC), sec(600, L2B_CC)], O_D=[RETAIL_STABLE])
     r = run(firm, s)
     l1, l2b = 1000.0, 300.0
@@ -106,6 +121,7 @@ def test_level2b_cap_binding(firm) -> None:
 
 
 def test_both_caps_binding(firm) -> None:
+    """Proves that both caps apply in sequence when Level 2A and 2B are both large (§249.21(d) then (e))."""
     s = snap(I_A=[sec(1000, L1_CC), sec(100, L2A_CC), sec(1200, L2B_CC)], O_D=[RETAIL_STABLE])
     r = run(firm, s)
     l1, l2a, l2b = 1000.0, 85.0, 600.0
@@ -117,6 +133,7 @@ def test_both_caps_binding(firm) -> None:
 
 
 def test_reserve_balance_requirement_deducted(firm) -> None:
+    """Proves that the reserve balance requirement is deducted from Level 1 reserves (§249.21(b)(1)): 100 - 40 = 60."""
     f = firm_variant(firm, reserve_balance_requirement_mn=40.0)
     s = snap(I_A=[reserves(100), sec(200, L2A_CC)], O_D=[RETAIL_STABLE])
     r = run(f, s)
@@ -149,6 +166,7 @@ def test_adjusted_excess_binds_after_unwind(firm) -> None:
 
 
 def test_unwind_ignores_transactions_beyond_30_days(firm) -> None:
+    """Proves that the §249.21(f) unwind uses only transactions maturing within 30 days (a Day 45 repo is ignored)."""
     s = snap(I_A=[reserves(200), sec(100, L2A_CC)], O_S=[repo(85, 100, L2A_CC, "Day 45")], O_D=[RETAIL_STABLE])
     r = run(firm, s)
     assert r.hqla["adj_L1"] == pytest.approx(200.0) and r.hqla["adjusted_excess"] == 0
@@ -167,6 +185,7 @@ def test_reverse_repo_unwind_and_collateral_in_hqla(firm) -> None:
 
 # ------------------------------------------------------------------ outflows, inflows, cap, add-on
 def test_inflow_cap_binding_and_addon(firm) -> None:
+    """Proves that inflows are capped at 75% of outflows (§249.30(a)) and the maturity mismatch add-on (§249.30(b)) is computed on the same book."""
     s = snap(I_A=[reserves(500)], O_D=[dep("O.D.6", "Bank", 100.0, "Open")], I_U=[loan("I.U.1", "Bank", 200.0, "Day 5")])
     r = run(firm, s)
     out, inn = 100.0, 200.0  # (h)(2) 100%; (d)(1) 100%
@@ -182,6 +201,7 @@ def test_inflow_cap_binding_and_addon(firm) -> None:
 
 
 def test_addon_mid_window_peak(firm) -> None:
+    """Proves that the add-on takes the peak day-by-day net cumulative outflow inside the 30 days, not just day 30."""
     s = snap(I_A=[reserves(1000)],
              O_D=[RETAIL_STABLE, dep("O.D.6", "Bank", 300.0, "Day 10")],
              I_U=[loan("I.U.1", "Bank", 150.0, "Day 20")])
@@ -265,6 +285,7 @@ def test_maturity_days_later_of_rule() -> None:
     ("III", 60.0, False, 0.85), ("IV", 50.0, False, 0.70), ("IV", 49.9, False, None),
 ])
 def test_outflow_adjustment_percentage(firm, category, wstwf, sub75, expected) -> None:
+    """Proves that TNCO is scaled by the OAP for each firm category and wSTWF level (§249.30(c)); a not-subject firm gets an internal ratio at 100%."""
     f = firm_variant(firm, category=category, avg_wstwf_bn=wstwf, is_consolidated_sub_of_cat3_ge75=sub75)
     s = snap(I_A=[reserves(100)], O_D=[dep("O.D.6", "Bank", 100.0, "Day 10")], I_U=[loan("I.U.1", "Bank", 40.0, "Day 20")])
     r = run(f, s)
@@ -281,6 +302,7 @@ def test_outflow_adjustment_percentage(firm, category, wstwf, sub75, expected) -
 
 # ------------------------------------------------------------------ under-collateralised secured transactions
 def test_undercollateralised_secured_funding_routed_by_counterparty(firm) -> None:
+    """Proves that the unsecured excess of under-collateralised secured funding is routed to the unsecured outflow rate of its counterparty."""
     s = snap(I_A=[reserves(1000)], O_S=[
         repo(100, 60, L1_CC, "Day 5", cp="Bank"),  # 0% on 60; excess 40 -> (h)(2) 100%
         repo(100, 70, L2A_CC, "Day 5", cp="Non-Financial Corporate"),  # 15% on 70; excess 30 -> (h)(1)(ii) 40%
@@ -300,6 +322,7 @@ def test_undercollateralised_secured_funding_routed_by_counterparty(firm) -> Non
 
 
 def test_undercollateralised_secured_lending_excess_is_unsecured_inflow(firm) -> None:
+    """Proves that the uncollateralised excess of secured lending is an unsecured inflow: 0% x 80 + 50% x 20 = 10."""
     s = snap(I_A=[reserves(1000)], O_D=[dep("O.D.6", "Bank", 1000.0, "Day 30")],
              I_S=[{"product": "I.S.1", "maturity_amount": 100.0, "maturity_bucket": "Day 5", "collateral_class": L1_CC, "collateral_value": 80.0,
                    "unencumbered": "Y", "treasury_control": "Y", "internal": "N", "counterparty": "Non-Financial Corporate", "settlement": "Bilateral"}])
@@ -309,6 +332,7 @@ def test_undercollateralised_secured_lending_excess_is_unsecured_inflow(firm) ->
 
 # ------------------------------------------------------------------ itemisation
 def test_every_line_has_rule_and_cite(firm) -> None:
+    """Proves that every LCR line and record carries a rule id and a §249 cite (traceability)."""
     s = snap(I_A=[reserves(100), sec(50, L2A_CC)], O_D=[RETAIL_STABLE, dep("O.D.6", "Bank", 10.0)], O_S=[repo(100, 60, L1_CC, "Day 5")],
              I_U=[loan("I.U.1", "Bank", 5.0, "Day 3")])
     r = run(firm, s)
@@ -322,10 +346,12 @@ def test_every_line_has_rule_and_cite(firm) -> None:
 
 
 def test_mma_tags_consistent_with_rule_scope() -> None:
+    """Proves that the MMA (maturity mismatch add-on) tags on the mapping rules agree with each rule's scope."""
     assert lcr.check_mma_tags() == []
 
 
 def test_month_end_frequency_for_category_iv(firm) -> None:
+    """Proves that a Category IV firm calculates only at month end (§249.10(a)) and has OAP 70%."""
     import datetime as dt
     f = firm_variant(firm, category="IV", avg_wstwf_bn=55.0, as_of_date=dt.date(2026, 12, 10))
     r = run(f, snap(I_A=[reserves(100)], O_D=[RETAIL_STABLE]))
@@ -334,6 +360,7 @@ def test_month_end_frequency_for_category_iv(firm) -> None:
 
 # ------------------------------------------------------------------ property tests (seeded random, no extra dependency)
 def test_property_hqla_caps() -> None:
+    """Proves, on 2,000 random mixes, that capped Level 2 never exceeds 40% of HQLA (and Level 2B alone never 15%)."""
     rng = np.random.default_rng(7)
     for _ in range(2000):
         l1, l2a, l2b = rng.uniform(0, 1000, 3) * rng.integers(0, 2, 3)
@@ -351,6 +378,7 @@ def test_property_hqla_caps() -> None:
 
 
 def test_property_inflow_cap(firm) -> None:
+    """Proves, on random books, that the cap binds exactly when inflows exceed 75% of outflows and TNCO = 0.85 x (out - min(in, 0.75 x out) + add-on)."""
     rng = np.random.default_rng(11)
     for _ in range(15):
         out_amt = float(rng.uniform(1, 500))

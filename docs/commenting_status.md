@@ -84,6 +84,15 @@ Groups 1 to 4 (all of src/liquidity_ews):
 - src/liquidity_ews/workbook/whatif.py
 - src/liquidity_ews/reference/__init__.py
 
+- tests/test_lcr.py
+- tests/test_nsfr.py
+- tests/test_stwf_coverage.py
+- tests/test_rules.py
+- tests/test_schema.py
+- tests/test_config.py
+- tests/test_reference.py
+- tests/test_forecast.py
+- tests/test_ilst.py
 ## Remaining
 
 - Group 5: tests/ (module docstring per file, one-line "Proves that ..." docstring per test).

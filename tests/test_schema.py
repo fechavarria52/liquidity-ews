@@ -1,4 +1,10 @@
-"""Validation catches seeded errors (spec 01: Appendix I fields, II-a/b/c/d, IV-b)."""
+"""Validation catches seeded errors (spec 01: Appendix I fields, II-a/b/c/d, IV-b).
+
+Why it matters to a reviewer:
+    Bad input data gives wrong ratios. These tests seed one error at a time into an
+    otherwise clean FR 2052a record and check that validation reports it with the
+    right code, so data problems are caught before any calculation.
+"""
 
 from __future__ import annotations
 
@@ -18,6 +24,7 @@ GOOD_OD = {"product": "O.D.6", "counterparty": "Non-Financial Corporate", "matur
 
 
 def test_clean_record_passes(firm) -> None:
+    """Proves that a correct deposit record raises no validation finding."""
     assert codes(schema.validate("O.D", frame("O.D", [GOOD_OD]), config=firm)) == set()
 
 
@@ -37,11 +44,13 @@ def test_clean_record_passes(firm) -> None:
     ],
 )
 def test_seeded_errors_od(firm, change: dict, code: str) -> None:
+    """Proves that each seeded error in a deposit record (bad value, missing mandatory field and so on) gives its specific error code."""
     rec = {**GOOD_OD, **change}
     assert code in codes(schema.validate("O.D", frame("O.D", [rec]), config=firm))
 
 
 def test_missing_and_unknown_columns(firm) -> None:
+    """Proves that a missing column and an unexpected extra column are both reported."""
     df = frame("O.D", [GOOD_OD]).drop(columns=["insured"])
     df["colour"] = "blue"
     c = codes(schema.validate("O.D", df, config=firm))
@@ -49,6 +58,7 @@ def test_missing_and_unknown_columns(firm) -> None:
 
 
 def test_subproduct_rules(firm) -> None:
+    """Proves that products needing a sub-product are flagged when it is missing."""
     base = {"product": "I.A.3", "market_value": 10.0, "lendable_value": 10.0, "maturity_bucket": "Open", "collateral_class": "A-0-Q",
             "treasury_control": "Y", "accounting_designation": "Not Applicable", "currency": "USD"}
     assert "E_SUBPRODUCT_REQUIRED" in codes(schema.validate("I.A", frame("I.A", [base]), config=firm))
@@ -58,6 +68,7 @@ def test_subproduct_rules(firm) -> None:
 
 
 def test_forward_start_exclusion(firm) -> None:
+    """Proves the forward-start field rules on deposit records."""
     rec = {**GOOD_OD, "product": "O.D.6"}
     df = frame("O.D", [rec])
     if "forward_start_bucket" in df.columns:
@@ -70,6 +81,7 @@ def test_forward_start_exclusion(firm) -> None:
 
 
 def test_bucket_tailoring_group3(firm) -> None:
+    """Proves that a Category IV firm with long-bucket aggregation gets the tailored maturity bucket checks."""
     import dataclasses
 
     cat4 = dataclasses.replace(firm, category="IV", avg_wstwf_bn=20.0, aggregate_long_buckets=True)
@@ -84,26 +96,31 @@ def test_bucket_tailoring_group3(firm) -> None:
 
 
 def test_encumbrance_rules(firm) -> None:
+    """Proves that an encumbered asset record (I.A.7) without encumbrance details is flagged."""
     ia7 = {"product": "I.A.7", "market_value": 10.0, "lendable_value": 0.0, "maturity_bucket": ">5 Yr", "collateral_class": "A-1-Q",
            "treasury_control": "N", "accounting_designation": "Available-for-Sale", "currency": "USD"}
     assert "E_ENCUMBRANCE" in codes(schema.validate("I.A", frame("I.A", [ia7]), config=firm))
 
 
 def test_internal_counterparty_master(firm) -> None:
+    """Proves that an internal record naming an affiliate not in the firm configuration is flagged."""
     rec = {**GOOD_OD, "internal": "Y", "internal_counterparty": "UNKNOWN AFFILIATE"}
     assert "E_INTERNAL_COUNTERPARTY" in codes(schema.validate("O.D", frame("O.D", [rec]), config=firm))
 
 
 def test_sb5_sign(firm) -> None:
+    """Proves that an S.B.5 adjustment with the wrong sign is flagged."""
     rec = {"product": "S.B.5", "maturity_amount": 10.0, "maturity_bucket": "Day 7", "collection_reference": "I.S", "product_reference": "I.S.1",
            "counterparty": "Broker-Dealer", "collateral_class": "A-1-Q", "currency": "USD"}
     assert "E_SB5_SIGN" in codes(schema.validate("S.B", frame("S.B", [rec]), config=firm))
 
 
 def test_duplicate_rows_warn(firm) -> None:
+    """Proves that two identical records give a duplicate warning."""
     f = schema.validate("O.D", frame("O.D", [GOOD_OD, GOOD_OD]), config=firm)
     assert any(x.code == "W_DUPLICATE_ELEMENT" for x in f)
 
 
 def test_unknown_table() -> None:
+    """Proves that an unknown table name gives E_UNKNOWN_TABLE."""
     assert codes(schema.validate("X.Y", pd.DataFrame())) == {"E_UNKNOWN_TABLE"}

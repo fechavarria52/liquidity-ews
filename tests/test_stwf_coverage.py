@@ -1,4 +1,11 @@
-"""wSTWF (FR Y-15 Schedule G, 12 CFR 217.406) and record coverage of the three frameworks."""
+"""wSTWF (FR Y-15 Schedule G, 12 CFR 217.406) and record coverage of the three frameworks.
+
+Why it matters to a reviewer:
+    Shows that the wSTWF weights equal 12 CFR 217.406 Table 1, that a small
+    hand-built book gives the hand-computed weighted total, and that every record
+    of the generated data is either mapped to a rule in each framework or
+    explicitly explained (no record silently drops out of a ratio).
+"""
 
 from __future__ import annotations
 
@@ -10,6 +17,7 @@ from helpers import frame
 
 
 def test_weights_are_217_406_table_1() -> None:
+    """Proves that the wSTWF weight table equals 12 CFR 217.406 Table 1 and matches the Appendix VII rule factors."""
     assert stwf.WEIGHTS == {1: (0.25, 0.10, 0.0, 0.0), 2: (0.50, 0.25, 0.10, 0.0), 3: (0.75, 0.50, 0.25, 0.10), 4: (1.0, 0.75, 0.50, 0.25)}
     for r in rules.load_rules("STWF"):
         if r.stwf_item == "1.d":  # no column split in App VII: column from the record's maturity (spec 03 §13)
@@ -21,10 +29,12 @@ def test_weights_are_217_406_table_1() -> None:
 @pytest.mark.parametrize("bucket,col", [("Open", "A"), ("Day 30", "A"), ("Day 31", "B"), ("83 - 90 Days", "B"), ("91 - 120 Days", "C"),
                                         ("151 - 179 Days", "C"), ("180 - 270 Days", "D"), ("271 - 364 Days", "D"), (">= 1 Yr <= 2 Yr", None)])
 def test_column_of_bucket(bucket, col) -> None:
+    """Proves that each maturity bucket maps to the right FR Y-15 remaining-maturity column."""
     assert stwf.column_of_bucket(bucket) == col
 
 
 def test_wstwf_hand_built(firm) -> None:
+    """Proves that a small hand-built book gives the hand-computed weighted short-term wholesale funding."""
     s = {
         "O.D": frame("O.D", [{"product": "O.D.6", "counterparty": "Non-Financial Corporate", "maturity_amount": 100.0, "maturity_bucket": "Open",
                               "insured": "Uninsured", "trigger": "N", "internal": "N", "currency": "USD"},
@@ -44,6 +54,7 @@ def test_wstwf_hand_built(firm) -> None:
 
 
 def test_rolling_average_proxy() -> None:
+    """Proves that the rolling average wSTWF proxy equals the average of the quarter-end values used."""
     idx = pd.bdate_range("2025-01-01", "2026-03-31")
     s = pd.Series(range(len(idx)), index=[d.date().isoformat() for d in idx], dtype=float)
     out = stwf.rolling_average(s).set_index("date")
@@ -58,6 +69,7 @@ def test_rolling_average_proxy() -> None:
 
 
 def test_supplementary_rules_are_documented() -> None:
+    """Proves that every supplementary rule has a unique SUPP- id, a CFR cite and a written rationale (Decision D-50)."""
     df = ref.supplementary_rules()
     assert df["rule_id"].is_unique and df["rule_id"].str.startswith("SUPP-").all()
     assert (df["cfr_cite"].str.len() > 0).all() and (df["rationale"].str.len() > 20).all()

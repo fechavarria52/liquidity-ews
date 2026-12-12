@@ -1,4 +1,12 @@
-"""ILST engine: hand-built ladders with expected results computed by arithmetic in the test."""
+"""ILST engine: hand-built ladders with expected results computed by arithmetic in the test.
+
+Why it matters to a reviewer:
+    The internal liquidity stress test (12 CFR 252.35) drives the Reg YY buffer.
+    These tests build small ladders where the survival day, buffer and reverse
+    stress point can be worked out by hand, and check the engine gives the same
+    numbers. They also check that the scenario files are validated and marked
+    illustrative (Decision D-80).
+"""
 
 from __future__ import annotations
 
@@ -33,6 +41,7 @@ def _first_wall(cum_out, resources_cum):
 
 # --------------------------------------------------------------------- survival day and buffer by arithmetic
 def test_survival_day_and_buffer_by_arithmetic(tmp_path, firm):
+    """Proves the survival day and buffer on a ladder whose cash path is computed by hand in the test."""
     # cash 100, UST 200 (no haircut, no cap). Retail deposit 1000 open, run-off 50% linear to day 10 (50/day).
     # CP 100 from a fund maturing day 3, 100% rollover failure. Expected wall: first d with 50*min(d,10) + 100*[d>=3] > 300.
     snap = snapshot(deposits=[{"maturity_amount": 1000.0, "maturity_bucket": "Open"}],
@@ -52,6 +61,7 @@ def test_survival_day_and_buffer_by_arithmetic(tmp_path, firm):
 
 
 def test_contractual_behavioural_separation_sums_to_total(tmp_path, firm):
+    """Proves that contractual flows plus each behavioural module equal the total stressed flow every day."""
     snap = snapshot(deposits=[{"maturity_amount": 1000.0, "maturity_bucket": "Open"}, {"maturity_amount": 300.0, "maturity_bucket": "Day 20"}],
                     wholesale=[{"maturity_amount": 100.0, "maturity_bucket": "Day 3"}],
                     inflows=[{"maturity_amount": 80.0, "maturity_bucket": "Day 10"}],
@@ -83,6 +93,7 @@ def test_contractual_behavioural_separation_sums_to_total(tmp_path, firm):
 
 
 def test_monetisation_daily_cap_binds(tmp_path, firm):
+    """Proves that HQLA monetisation stops at the daily cap, so the cash path follows the capped schedule."""
     snap = snapshot(deposits=[{"maturity_amount": 1000.0, "maturity_bucket": "Open"}],
                     wholesale=[{"maturity_amount": 100.0, "maturity_bucket": "Day 3"}])
     out = [50 * min(d, 10) + (100 if d >= 3 else 0) for d in range(366)]
@@ -103,6 +114,7 @@ def test_monetisation_daily_cap_binds(tmp_path, firm):
 
 @pytest.mark.parametrize("notch,expected", [(0, 0.0), (1, 10 + 1), (2, 25 + 2), (3, 45 + 3), (4, 70 + 4)])
 def test_downgrade_trigger_by_notch(tmp_path, firm, notch, expected):
+    """Proves that the downgrade notch selects exactly one FR 2052a trigger product and trigger deposits run off only when notches > 0 (D-91)."""
     oo = [{"product": p, "maturity_amount": a, "maturity_bucket": "Open", "collateral_class": "A-0-Q", "collateral_value": a}
           for p, a in (("O.O.13", 10.0), ("O.O.14", 25.0), ("O.O.15", 45.0), ("O.O.16", 70.0), ("O.O.9", 1.0), ("O.O.10", 2.0), ("O.O.11", 3.0), ("O.O.12", 4.0))]
     trig_dep = {"maturity_amount": 50.0, "maturity_bucket": "Open", "product": "O.D.6", "counterparty": "Non-Financial Corporate", "insured": "Uninsured", "trigger": "Y"}
@@ -125,6 +137,7 @@ def test_downgrade_trigger_by_notch(tmp_path, firm, notch, expected):
 
 
 def test_pre_vs_post_management_actions(tmp_path, firm):
+    """Proves that management actions (for example FHLB borrowing) appear only in the POST layer and extend survival."""
     snap = snapshot(deposits=[{"maturity_amount": 1000.0, "maturity_bucket": "Open"}], fhlb_capacity=400.0,
                     inflows=[{"maturity_amount": 60.0, "maturity_bucket": "Day 10"}])
     acts = actions(
@@ -155,6 +168,7 @@ def test_pre_vs_post_management_actions(tmp_path, firm):
 
 
 def test_reverse_stress_reproduces_breaking_point(tmp_path, firm):
+    """Proves that the reverse-stress multiplier found by bisection (repeated halving of the search range) reproduces the breaking point."""
     # deposit 1000, N(d) = 0.01 d (curve {30: 0.3, 365: 1.0} is 0.01d to day 30). Resources 300.
     # wall when 10 m d > 300; survival < 30 <=> wall day <= 29 <=> m > 300 / 290.
     snap = snapshot(deposits=[{"maturity_amount": 1000.0, "maturity_bucket": "Open"}])
@@ -178,6 +192,7 @@ def test_reverse_stress_reproduces_breaking_point(tmp_path, firm):
 
 
 def test_reverse_stress_breaks_at_zero(tmp_path, firm):
+    """Proves that a firm already short without any stress is reported as breaking at multiplier 0."""
     # an inflow-free firm whose committed-line purchased cannot help, and a contractual outflow with no behaviour: owned by contractual_only (O.O.22)
     snap = snapshot(oo=[{"product": "O.O.22", "maturity_amount": 500.0, "maturity_bucket": "Day 5"}])
     cfg, inp = _setup(tmp_path, firm, snap, [scenario()])
@@ -186,6 +201,7 @@ def test_reverse_stress_breaks_at_zero(tmp_path, firm):
 
 
 def test_ihc_buffer_external_plus_internal(tmp_path, firm):
+    """Proves that an IHC buffer adds the external need (100) and the peak intragroup need (80)."""
     ihc = dataclasses.replace(firm, entity_type="IHC", category="III")
     # external: deposit 1000 runs 10% by day 30 -> 100. Affiliate (parent FBO, outside the consolidation scope):
     # unsecured borrowing 80 maturing day 5 and a placement 50 maturing day 12 -> cumulative intragroup need peaks at 80 (days 5-11).
@@ -203,6 +219,7 @@ def test_ihc_buffer_external_plus_internal(tmp_path, firm):
 
 
 def test_no_value_from_purchased_lines_within_30_days(tmp_path, firm):
+    """Proves that purchased credit lines give no buffer value within 30 days."""
     snap = snapshot(oo=[{"product": "O.O.22", "maturity_amount": 10.0, "maturity_bucket": "Day 5"}])
     snap["I.O"] = __import__("helpers").frame("I.O", [{"product": "I.O.4", "counterparty": "Bank", "maturity_amount": 500.0, "maturity_bucket": "Open", "internal": "N", "currency": "USD"}])
     sc = scenario()
@@ -231,6 +248,7 @@ def test_no_value_from_purchased_lines_within_30_days(tmp_path, firm):
     (lambda d: d["modules"]["wholesale_rollover"]["segments"][0].update(counterparty_group="BANKS"), "not in"),
 ])
 def test_schema_rejects_bad_scenario(mutate, msg):
+    """Proves that each kind of invalid scenario file is refused with a clear message."""
     s = scenario()
     mutate(s)
     with pytest.raises(schema.IlstConfigError, match=msg):
@@ -238,6 +256,7 @@ def test_schema_rejects_bad_scenario(mutate, msg):
 
 
 def test_schema_settings_actions_and_hash(tmp_path):
+    """Proves the settings checks (required horizons) and that the configuration hash changes when content changes."""
     st = dict(SETTINGS)
     st["horizons"] = {"overnight": 1, "30-day": 30}
     with pytest.raises(schema.IlstConfigError, match="90-day"):
@@ -261,6 +280,7 @@ def test_schema_settings_actions_and_hash(tmp_path):
 
 
 def test_shipped_configs_valid_and_marked_illustrative():
+    """Proves that the shipped scenarios load and every file is marked illustrative and DRAFT."""
     c = schema.load_config()
     assert c.scenario_ids() == ["IDIOSYNCRATIC", "MARKET_WIDE", "COMBINED"]
     for f in (c.settings, *c.scenarios, c.actions):
@@ -269,6 +289,7 @@ def test_shipped_configs_valid_and_marked_illustrative():
 
 # --------------------------------------------------------------------- generated data
 def test_generated_severity_ordering_and_outputs(generated, firm):
+    """Proves on the generated data that the combined scenario is at least as severe as each single one and outputs are complete."""
     data, man = generated
     d = man["snapshots"][-1]["date"]
     snap = storage.read_snapshot(data, d)
