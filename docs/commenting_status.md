@@ -16,6 +16,8 @@ House style: see `CLAUDE.md`. Each touched file is checked with an AST compariso
 - src/liquidity_ews/config.py
 - src/liquidity_ews/vocab.py
 - src/liquidity_ews/schema.py
+- src/liquidity_ews/forecast/ladder.py
+- src/liquidity_ews/forecast/assumptions.py
 ## Remaining
 
 1. Regulatory core: lcr.py, nsfr.py, stwf.py, rules.py, buckets.py, config.py, vocab.py, schema.py, common.py
