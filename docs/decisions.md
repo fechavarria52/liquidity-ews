@@ -170,3 +170,113 @@ All divergences between the rule text and FR 2052a Appendix VIII are switches in
 - **D-76 Deposit baseline.** Same-weekday median of the last 4 log balances + EWMA drift (α 0.10), empirical 5–95% residual bands from a rolling 250-day window, no look-ahead; < 60 observations → assumptions-table fallback flagged `insufficient_history`; monitoring flag after 2 consecutive business days below the 1-day 5% band. All of it reproducible with MEDIAN / PERCENTILE.INC / EXP in Excel.
 - **D-77 Backtest.** Vintages are stored per origin, segment and horizon (1, 5, 20, 30 business days). Reported: MAPE, bias, two-sided coverage of the 5–95% band, and a Kupiec proportion-of-failures likelihood-ratio test of the **lower-tail** exceedances (actual below the 5% band) against the nominal 5% — the lower tail is the one that matters for a deposit outflow warning. Escalation when coverage < 80% or > 98%.
 - **D-78 Calibration.** With caps, add-on and unwind the full history gives BAU LCR mean 115.5% (range 106.7–122.8%) and BAU NSFR mean 111.8%; stress LCR minimum 99.0%. These are inside the target ranges, so the generator was **not** retuned (determinism unchanged).
+
+## Step 3 extension: ILST (`ilst/`)
+
+- **D-80 Illustrative parameters.** Every shock parameter, haircut, daily cap, settlement lag, management-action capacity, survival target, concentration limit and internal ratio target in `config/ilst/*.yaml` and `config/forecast.yaml` is **illustrative**. None is calibrated to firm data, and every file carries `illustrative: true` and `approval_status: DRAFT`. Before use they need calibration and approval by the firm: CRO approval of the stress-test assumptions (12 CFR 252.35(a)(7)(ii)) and independent review (252.34(d)). Each ILST output repeats this note (`ILST_ILLUSTRATIVE`), and the validation report raises it as finding F-ILST-CAL (HIGH).
+- **D-81 Exclusive record ownership.** Every flow-table record is owned by exactly one behavioural module, or is `contractual_only` or `excluded`, and the reason is recorded in `ilst_record_map`. A module changes only the records it owns, so "contractual + Σ modules = stressed flow" holds exactly and nothing is shocked twice (tested). Ownership is as follows:
+  - O.D → deposit_decay;
+  - O.W / O.S → wholesale_rollover;
+  - I.U / I.S / I.O flows → inflow_rollover;
+  - facility products → facility_drawdown;
+  - downgrade / MTM / deliverable items → collateral_triggers;
+  - consolidated intragroup → excluded, because it has no consolidated cash (D-42);
+  - affiliates outside the consolidation scope and forward-starting items → contractual only.
+  
+  Reason: the owner asked for contractual run-off to stay separate from the behavioural shocks. Exclusive ownership is the simplest structure under which that separation can be checked.
+- **D-82 Collateral release not modelled.** When secured funding is not rolled, the collateral it releases is **not** added back to the monetisable HQLA pool. Reason: this is conservative, and FR 2052a does not link the O.S record to the I.A security pledged. Reported as the assumption finding `ILST_COLLATERAL_RELEASE`.
+- **D-83 Funding and monetisation rules.**
+  - Funding is need-driven: the position is brought back to zero on any day it is negative, and nothing is raised ahead of need.
+  - Each channel has a daily cap on *cumulative* market value from `start_day + settlement_lag_days`. Capacity not used on one day carries forward, but the cap is never exceeded.
+  - Sale and repo of the same asset class share one pool.
+  - Channels are drawn in priority order.
+  - PRE = HQLA monetisation only. POST = HQLA monetisation plus the funding actions, with HQLA sales ranked at priority 50 (`hqla_sale_priority_post_action`), so that in the POST view repo and FHLB come before outright sales.
+  - Survival horizon ("time-to-wall") = the first day 0..365 on which the cumulative position (opening liquidity + cumulative stressed flows + cumulative proceeds) stays negative after every channel has delivered what its cap and pool allow. If there is no such day it is reported as `>365`.
+  
+  Reason: this is the most common reading of a survival horizon, and it is reproducible day by day in Excel.
+- **D-84 Reg YY buffer: text and need measure.** The rule text was fetched from eCFR on 2026-12-11 ("up to date as of 12/09/2026") and is quoted in `ilst/buffer.py`, so it is VERIFIED, not from memory. The need is "the difference between the amount of its cash-flow need and the amount of its cash flow sources" over 30 days (252.35(b)(2)).
+  - Need and sources = the PRE-action stressed flows (contractual + behavioural) through day 30, before monetisation. Monetisation draws on the buffer itself, and management actions are not buffer assets.
+  - `need_measure: day30` (default) is the cumulative need on day 30, following the rule wording. `peak` is the largest cumulative need within the 30 days. Both are always reported, with the finding `BUFFER_PEAK_ABOVE_DAY30` when the peak is larger.
+  - Buffer = unrestricted cash + Σ market value × (1 − the scenario's monetisation haircut), per (b)(3)(iii). The part monetisable within 30 days under the scenario's caps is reported beside it (`BUFFER_NOT_MONETISABLE_30D` when smaller), per (b)(3)(iv).
+  - HQLA pledged to a central bank or FHLB with no credit extended counts as unencumbered ((b)(3)(ii); `include_pledged_undrawn_hqla`).
+  - Committed lines purchased (I.O.4) give **no value within 30 days** in any scenario ((a)(5)(iii)). The schema rejects a configuration that would give them value.
+  - Diversification ((b)(3)(v)): exemption is decided **per collateral class**. Only cash and Appendix III A-1-Q to A-5-Q (U.S. Treasury, U.S. agency, U.S. government guaranteed) and G-1-Q to G-3-Q (U.S. GSE) are exempt. Non-U.S. sovereign, MDB and central-bank classes in L1_OTHER / L2A are not exempt. The non-exempt buffer value of any asset class above `concentration_limit` (25%, illustrative) raises `BUFFER_CONCENTRATION`. The settings flag `diversification_exempt` may be true only for a class made up entirely of exempt collateral classes; otherwise the configuration is rejected. A first cut marked L1_OTHER / L2A exempt as a whole and was corrected. Single-issuer concentration inside a class is not tested, because FR 2052a has no issuer field.
+  - Binding scenario = the one with the smallest surplus.
+- **D-85 IHC variant (252.157(c)(2)).** Selected when `FirmConfig.entity_type` is an IHC.
+  - Need = external need + internal need. Internal need = max(0, the largest cumulative net intragroup outflow on any day 0..30).
+  - Intragroup = records with Internal = Y whose counterparty is outside the consolidation scope.
+  - Intragroup flows secured by highly liquid assets (L1 / L2A / L2B collateral) count as neither external nor internal ((c)(2)(iv)(D)).
+  - The generated BHC has no affiliate flows. An IHC run on such data reports `IHC_NO_INTRAGROUP_DATA`, and the variant is tested on a hand-built ladder.
+  - The 14-day U.S. branch / agency buffer ((c)(3)) is out of scope because there are no branch data.
+- **D-86 (see reconciliation below).**
+- **D-87 Open deposits on day 0.** The contractual ladder places non-maturity deposits on day 0 (Open = demand, D-70). The deposit_decay module reverses that amount and replaces it with the decay curve. The 30-day waterfall therefore shows a large negative `contractual` line and a large positive `deposit_decay` line (e.g. −136bn / +112bn in COMBINED on 2026-12-10). Reason: it keeps the contractual view, which the owner asked to keep separate, identical to the forecast ladder. The behavioural line is then the deposits that stay.
+- **D-88 Management actions** (`config/ilst/actions.yaml`, a separate layer).
+  - Repo of L1 in all scenarios. Repo of L2A in IDIOSYNCRATIC only, because markets are assumed frozen in MARKET_WIDE and COMBINED.
+  - FHLB and discount-window draws use the undrawn lendable value of **non-HQLA** collateral pledged (I.A.2). This avoids double counting with the buffer, which already includes pledged-undrawn HQLA.
+  - Asset sales of non-HQLA securities: 25% haircut, 3-day lag.
+  - "Wholesale issuance curtailment" is implemented as **curtailment of wholesale re-lending**: maturing non-financial wholesale loans are not re-lent from day 5. Curtailing the firm's *own* issuance would reduce cash, not raise it. The issuance side is already in wholesale_rollover (failure to roll).
+  - Every action is its own waterfall line, in the POST layer only.
+- **D-89 Reverse stress.**
+  - The multiplier m scales every behavioural module of the scenario: rates become min(1, m × rate) and collateral amounts become m × amount. Contractual flows, opening cash and the monetisation parameters are not scaled.
+  - Rates saturate at 100%, so a breaking point may not exist below `multiplier_max` (20). It is then reported as `>20` (`NOT_REACHED`).
+  - Bisection runs to tolerance 1e-4, and both bracket ends are verified.
+  - The binding driver is module(m) − module(0) through the wall day (or day 30 for the buffer). Raw module adjustments would make deposit_decay look like an inflow because of D-87.
+- **D-90 (see audit log below).**
+- **D-91 Downgrade triggers by notch.** O.O.13–O.O.16 (collateral required) and O.O.9–O.O.12 (loss of rehypothecation rights) are cumulative by notch in FR 2052a. The configured notch selects exactly one product (notch 4 = "change in financial condition"), so notches are never summed. Collateral is posted evenly over `posting_days` from `downgrade_day`. Open deposits flagged Trigger = Y run off at `trigger_deposit_runoff` on the downgrade day, and only when notches > 0. O.O.8 MTM collateral is spread over days 1–30 × `mtm_collateral_share`. S.DC.13/15/16 deliverables fall on day 1 × `required_deliverables_share`.
+
+## Step 3 extension: controls (`controls/`)
+
+- **D-86 Reconciliation units and tolerance.**
+  - Data are USD millions with two decimals; non-USD amounts are converted at the fixed FX rates (D-41).
+  - The tolerance is one **cent** in absolute US dollars: a check fails when |engine − independent| × 1,000,000 > 0.01, i.e. 1e-8 in data units.
+  - The independent side reads the raw CSVs with the `csv` module and computes in `Decimal` (precision 50). Engine floats are converted exactly with `Decimal(float)`.
+  - Float noise on the largest totals is about 1e-9 USD mn ($0.001). That is far below the tolerance, but close enough that a float-only comparison would not be safe.
+  - Ratios are compared at 1e-9 absolute.
+  - Result over all 250 dates: 2,327,590 checks, all pass, max |variance| $0.000057.
+- **D-92 What the reconciliation takes from the engine.** Only the *assignment* of a record to a rule or line is taken from the engine (the mapping step, tested separately). Amounts, FX, factors (read from the mapping CSVs), weighting, aggregation, caps, unwind, add-on day table, TNCO, ASF / RSF, §249.107 T-values and ratios are all re-performed independently. Three NSFR derivative terms are taken from the engine: the IM / DFC top-up share, the excess-VM RSF and the agent-cleared IM RSF. Their inputs are classification-dependent (D-60 to D-62), and the T-value inputs behind them *are* re-aggregated. Also checked:
+  - engine-scored records missing from the raw snapshot ("phantom" records);
+  - completeness by count and amount per table and product;
+  - row counts against the manifest;
+  - ladder + excluded = raw maturity amount per flow table.
+- **D-93 Publication gate and overrides.**
+  - `ratios` writes LCR / NSFR outputs only when the reconciliation passes. Otherwise it writes `publication_status.json` = BLOCKED, logs RECONCILIATION + THRESHOLD_BREACH + PUBLICATION, and exits with code **3**.
+  - An override (target `RECONCILIATION:<date>`) needs a reason code, a justification, an expiry not in the past, and an approver different from the actor (maker-checker). It changes the publication status to PUBLISHED_UNDER_OVERRIDE. The computed status stays FAIL in the log, and the governed value is recorded beside it.
+  - Overrides can be revoked; the revocation is a new record, nothing is edited.
+- **D-90 Audit log design and its limit.**
+  - The log is a JSONL file under `<data>/audit/`. Each record has the B.3.5 fields (reviewer / approver / escalation fields are present and null, ready for step 4), plus `details`, `prev_hash` and `record_hash` = SHA-256 of the canonical JSON (sorted keys, compact separators) of every other field.
+  - `audit_head.json` anchors the last seq and hash, so truncation of the tail is detected. Appends use an exclusive `fcntl` lock and refuse to write when the head anchor and the file disagree.
+  - Large content (config files at registration, diffs) is stored by hash in `blobs/`.
+  - **Limit:** the log is tamper-evident, not tamper-proof. Someone able to rewrite the whole file *and* the anchor consistently is not detected. Production needs WORM storage or external anchoring of the head hash (control-matrix gap 4).
+- **D-94 Events logged automatically.**
+  - ENGINE_RUN for ratios / forecast / backtest / ilst / reconcile, with snapshot hash, git SHA (+dirty), config and assumption hashes and an outputs hash.
+  - ASSUMPTION_REGISTERED / ASSUMPTION_CHANGE (unified diff, actor, reason, version) whenever a governed file (mapping CSVs, firm.yaml, forecast.yaml, behavioural assumptions, ILST configs) differs from its last registration. A change without `--reason` is flagged `unattributed`, and a content change without a version bump is flagged `version_unchanged`.
+  - THRESHOLD_BREACH for LCR / NSFR < 100% (BREACH), below the internal targets of `forecast.yaml` (TARGET: 110% / 105%), ILST survival below target, buffer shortfall, and reconciliation failure.
+  - OVERRIDE / OVERRIDE_REVOKED, RECONCILIATION, PUBLICATION and VALIDATION_RUN.
+- **D-95 Lineage** (`trace`). Lineage starts from a metric: `lcr.hqla | lcr.outflows | lcr.inflows | lcr.line:<id> | lcr.paragraph:<cite> | nsfr.asf | nsfr.rsf | nsfr.rule:<id> | nsfr.derivatives | ilst:<SCENARIO>[:<module>[:<days>]]`. It returns the rule ids, the snapshot record ids with amounts (optionally the raw CSV fields), the post-aggregation steps (caps, RBR, OAP) and the snapshot and file SHA-256s.
+  - Record sums equal the reported number for additive metrics (tested).
+  - HQLA lists holdings before caps, with the cap steps.
+  - Derivative T-value inputs are not additive to the derivatives RSF, and the trace says so.
+
+## Step 3 extension: independent challenge (`validation/`)
+
+- **D-96 Sensitivity conventions.**
+  - Rate shocks are relative and capped at 1: f′ = min(1, f(1 ± 10%)).
+  - NSFR ASF moves through the *unstable share*: f′ = max(0, 1 − (1 − f)(1 ± 10%)). A run-off shock then moves LCR and NSFR consistently. The result is asymmetric: rates already at 100% cannot rise, and 0% ASF items gain ASF under the favourable shock (−10%: +8.3pp LCR versus −4.2pp for +10%).
+  - HQLA haircut shifts move |factor| by ∓5pp within [0, 1] and keep the sign of deduction lines (HQLA pledged out). A first version shifted negative factors the wrong way and was fixed. Level 1 cannot go below a 0% haircut, so −5pp on L1 is a no-op for the LCR.
+  - NSFR RSF factors are regulatory weights, not market haircuts, so haircut shifts leave them unchanged.
+  - ILST haircuts shift by the same pp on the scenario's monetisation classes.
+  - OAP / category switch = avg wSTWF $80bn (Cat III ≥ $75bn, OAP and RSF adjustment 85% → 100%).
+  - The App VI / VIII switches are the existing `LcrOptions` / `NsfrOptions`.
+  - Expected direction: an adverse shock never improves LCR, NSFR, survival or surplus, and a favourable shock never worsens them.
+- **D-97 Validation independence and grading.**
+  - The validator never reads first-line outputs or edits first-line configuration. It reruns the public engine API, uses the Decimal reconciliation path and recomputes the backtest. It does share the code base: limitation V-LIM-01, finding F-INDEP (MEDIUM).
+  - Component classification (model / deterministic calculation / tool) is the project's reading of the SR 26-2 model definition recorded in spec 04 A.4.1. The ratio engines are deterministic calculations. The ILST behavioural modules, buffer, reverse stress, projection and deposit baseline are models.
+  - Grading:
+    - failed benchmark → HIGH;
+    - failed stability → MEDIUM;
+    - backtest failures outside the stress window → MEDIUM (the bands are too narrow);
+    - backtest failures inside the stress window → LOW (expected for a BAU baseline; it is the EWS signal);
+    - a single sensitivity turning the buffer surplus into a shortfall → HIGH, or removing > 50% of it → MEDIUM;
+    - a single sensitivity taking LCR / NSFR below 100% → MEDIUM;
+    - uncalibrated ILST parameters → HIGH.
+  - Limitations are pulled from this file by keyword (approximation, not implemented, not testable, judgment, illustrative, proxy, scope, pending, ...).

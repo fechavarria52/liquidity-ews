@@ -50,10 +50,38 @@ Branch `step-3-ratios-forecast`. Base: `main` @ c07256d (step 2). Run everything
   projected LCR goes negative (-77% at day 90). By design (spec 04 B.2.3); read `first_day_shortfall`, not the ratio.
 - Caps / inflow cap never bind on the generated history; only the hand-built tests exercise them.
 
-## Step 3 extension: ILST, controls, validation (2026-12-11, in progress)
-- [x] `ilst/` package: schema (YAML configs `config/ilst/*.yaml`, validation, versions, SHA-256), inputs (baseline ladder,
-  365 days), pluggable shock modules, monetisation with haircuts + daily caps, PRE/POST actions, buffer, reverse stress, run.
-  Smoke run 2026-12-10: survival PRE idio 98 / market >365 / combined 42; buffer binding COMBINED surplus 4.5bn.
-- [x] `controls/audit.py`: hash-chained append-only log, verify_chain, overrides, assumption registration/diff.
-- [x] tests: test_ilst.py (27), test_audit.py (8).
-- [ ] reconciliation; lineage/trace; CLI; validation; control matrix; docs.
+## Step 3 extension: ILST, controls, validation (2026-12-11/12, complete)
+- [x] `ilst/`:
+  - schema: YAML configs in `config/ilst/*.yaml`, validated, versioned, SHA-256;
+  - inputs: baseline ladder to 365 days, exclusive record ownership;
+  - pluggable shock modules;
+  - monetisation with haircuts and daily caps;
+  - PRE/POST management actions;
+  - Reg YY buffer (BHC and IHC);
+  - reverse stress;
+  - run and audit logging.
+  
+  A first cut marked whole asset classes as diversification-exempt. This was corrected: exemption is now decided per collateral class (A-1..A-5-Q, G-1..G-3-Q only), and a wrong flag is rejected.
+- [x] `controls/audit.py`: hash-chained, append-only log; `verify_chain`; overrides (maker-checker, expiry); assumption registration with diff; B.3.5 schema.
+- [x] `controls/reconciliation.py`: independent Decimal re-aggregation at record, rule, category and total level, plus counts, completeness, phantom records and ladder; $0.01 tolerance. Wired into `ratios` as a publication gate (exit 3, override log). All 250 dates: 2,327,590 checks, 0 fail, max |variance| $0.000057, 87 s.
+  - The 250-date run was made before the phantom-record check was added. That check was then verified on sampled dates.
+- [x] `controls/governance.py`: ratio breach logging (BREACH below 100%, TARGET below 110% / 105%), governed-file registration, publication records.
+- [x] `controls/lineage.py` with the `trace` CLI. Record sums equal the reported numbers (tested).
+- [x] `validation/`:
+  - sensitivities (19);
+  - benchmarks: recon, projection day 0, ILST identity, ladder, severity ordering, reverse-stress bracket;
+  - outcomes (backtest);
+  - stability;
+  - limitations from decisions.md;
+  - report (Markdown, CSV, JSON) and the `validate-model` CLI.
+  
+  On 2026-12-10, 26 of 40 checks pass. The 12 failures are all deposit-baseline backtest checks (known: the bands are too narrow).
+- [x] CLI: `ilst`, `reconcile`, `trace`, `validate-model`, `audit verify|show`, `override add|revoke|list`. `forecast`, `backtest` and `ratios` write audit records.
+- [x] Docs: methodology.md §7–§12, decisions.md D-80..D-97, control_matrix.md/.csv, README.
+- [x] Tests: test_ilst.py (28), test_audit.py (8), test_reconciliation.py (12), test_validation.py (4). Full suite: **203 tests, 136 s**.
+
+Open / known issues of the extension:
+- All ILST parameters are illustrative and uncalibrated (D-80). The ILST has no outcomes analysis.
+- The IHC internal need is tested only on hand-built ladders, because the generated firm is a BHC with no affiliate flows. The 14-day branch buffer is out of scope.
+- The audit log is tamper-evident, not tamper-proof (D-90). Actor and approver identities are self-declared strings.
+- Validation and first line share one code base (F-INDEP).

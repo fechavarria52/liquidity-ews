@@ -2,7 +2,7 @@
 
 A liquidity early-warning engine that runs on **synthetic** FR 2052a data. The firm ("Lakeshore Example Bancorp", a fictional Category III U.S. BHC with about $300bn of assets), its counterparties and every balance are invented.
 
-This repository contains **step 2** (the data foundation) and **step 3** (the regulatory ratios and the liquidity forecast). Step 2 modules:
+This repository contains **step 2** (the data foundation) and **step 3** (the regulatory ratios, the liquidity forecast, the Reg YY internal liquidity stress test and the control layer). Step 2 modules:
 
 | Module | Purpose |
 |---|---|
@@ -30,7 +30,19 @@ Step 3 modules (method: `docs/methodology.md`; judgment calls D-41..D-78 in `doc
 | `forecast.projection` | Roll-forward projection re-using the LCR/NSFR engines: daily LCR (30 / 90 days), weekly NSFR, min, day of min, first day below target / 100%, survival day. |
 | `forecast.baseline`, `forecast.backtest` | Deposit baseline per segment (same-weekday median + EWMA drift, empirical 5–95% bands, 2-day flag) and its backtest (vintages, t+1/5/20/30, MAPE, bias, coverage, Kupiec). |
 
-Out of scope here: **step 4** (indicator scoring and the Excel workbook) and the internal liquidity stress-testing engine, which will build on `forecast.ladder` and `forecast.assumptions`.
+Step 3 extension: internal liquidity stress test (ILST), controls and independent challenge (method: `docs/methodology.md` §7–§11; judgment calls D-80..D-97; standards mapping: `docs/control_matrix.md`):
+
+| Module | Purpose |
+|---|---|
+| `ilst` | Reg YY ILST (12 CFR 252.35 for a BHC, 252.157 for an IHC, chosen by `entity_type`). It uses YAML scenario configs validated against a schema, versioned and hashed (`config/ilst/`), across Idiosyncratic, Market-Wide and Combined scenarios and the overnight, 30-day, 90-day and 1-year horizons. Contractual flows stay separate from the pluggable behavioural modules: deposit decay, wholesale rollover failure, inflow rollover, facility drawdown, and downgrade triggers by notch. HQLA monetisation uses haircuts and daily caps by asset class. Outputs: a daily cumulative waterfall, the survival horizon, the Reg YY buffer (need, buffer, binding scenario, surplus), a reverse-stress solver, and management actions reported PRE and POST, never blended. |
+| `controls.reconciliation` | Publication gate. It re-aggregates the LCR and NSFR independently in Decimal from the raw CSVs at record, rule, category and total level, and checks counts, completeness and ladder totals. Any variance above $0.01 fails, and `ratios` then exits with code 3 unless an approved override exists. |
+| `controls.audit`, `controls.governance` | Append-only, SHA-256 hash-chained audit log with `verify_chain()`. It records engine runs, assumption and config changes (with diffs), overrides (maker-checker, expiry, governed value beside the computed one), threshold breaches, reconciliations, publications and validations. The record schema follows spec B.3.5, ready for step-4 sign-off. |
+| `controls.lineage` | `trace`: traces a reported number back to its rule ids, snapshot record ids and file hashes. |
+| `validation` | Independent (2LoD) challenge: sensitivities, benchmark and challenger checks, outcomes analysis, stability checks, and limitations taken from decisions.md. It produces the Model Validation Summary Report (Markdown, CSV and JSON). |
+
+> **All ILST shock parameters, haircuts, daily caps, management-action capacities and thresholds (including the internal LCR/NSFR targets) are illustrative. They need calibration and approval by the firm before any use.**
+
+Out of scope here: **step 4** (indicator scoring, reviewer sign-off and the Excel workbook).
 
 ## Quick start
 
@@ -43,7 +55,12 @@ python -m liquidity_ews ratios                   # latest date: itemised LCR / N
 python -m liquidity_ews ratios --all             # all 250 dates -> data/results/ratios_timeseries.csv (about 1 min, 4 cores)
 python -m liquidity_ews forecast                 # ladder, BAU + REG_STRESS projection (90 days), deposit baseline (about 45 s)
 python -m liquidity_ews backtest                 # baseline backtest over the history (about 7 s)
-python -m pytest                                 # 151 tests, about 70 s
+python -m liquidity_ews reconcile --all         # independent reconciliation of all 250 dates (about 90 s)
+python -m liquidity_ews ilst --reverse-stress    # ILST, 3 scenarios x PRE/POST, buffer, reverse stress (about 17 s)
+python -m liquidity_ews trace --metric lcr.outflows --out trace.csv   # lineage of a reported number
+python -m liquidity_ews validate-model           # Model Validation Summary Report -> data/reports/validation/<date>/ (about 60 s)
+python -m liquidity_ews audit verify             # verify the audit hash chain
+python -m pytest                                 # 203 tests, about 2.5 min
 ```
 
 Options:
@@ -53,12 +70,19 @@ Options:
 - `ratios`: `--date` or `--all`, `--workers`, `--out-dir` (default `data/results/`). One date writes `<date>/lcr_*.csv`, `nsfr_*.csv`, `stwf_*.csv` (summary, HQLA, lines with rule id and cite, categories, add-on table, findings, coverage); `--all` writes `ratios_timeseries.csv`, `ratios_long.csv`, `lcr_categories.csv` (outflow/inflow categories per date) and `findings.csv`.
 - `forecast`: `--date`, `--scenario`, `--horizon` (projection days), `--ladder-horizon` (1..365), `--workers`, `--settings`, `--out-dir`. Writes `forecast/<date>/` (ladders contractual and per scenario, projection paths and summary, baseline, assumptions used).
 - `backtest`: `--settings`, `--out-dir`. Writes `backtest/` (`forecast_vintages.csv`, `backtest_metrics.csv`, `baseline_monitor.csv`, `baseline_params.csv`).
-- all: `--config` (firm YAML), `--data` (data directory).
+- `ratios` also runs the reconciliation. It writes `reconciliation_checks.csv`, `reconciliation_summary.json` and `publication_status.json`, and writes the ratio files only when publication is allowed.
+- `ilst`: `--date`, `--scenario` (repeatable), `--horizon overnight|30-day|90-day|1-year`, `--actions pre|post|both`, `--reverse-stress`, `--target-days`, `--ilst-settings`, `--out-dir` (default `data/results/ilst/<date>/`).
+- `reconcile`: `--date` or `--all`, `--detail` (keep passing record-level checks), `--workers`, `--out-dir`.
+- `trace`: `--date`, `--metric` (`lcr.hqla`, `lcr.outflows`, `lcr.inflows`, `lcr.line:<id>`, `lcr.paragraph:<cite>`, `nsfr.asf`, `nsfr.rsf`, `nsfr.rule:<id>`, `nsfr.derivatives`, `ilst:<SCENARIO>[:<module>[:<days>]]`), `--raw`, `--out`.
+- `validate-model`: `--date`, `--stability-step`, `--validator`, `--out-dir`.
+- `audit verify` / `audit show [--last N] [--event-type T] [--json]`; `override add|revoke|list` (maker-checker: `--approver` must differ from `--actor`).
+- all: `--config` (firm YAML), `--data` (data directory), `--audit-dir` (default `<data>/audit/`), `--actor`, `--reason` (recorded with configuration or assumption changes).
 
 Exit codes:
 - `0`: success.
 - `1`: validation errors or integrity problems.
 - `2`: configuration or usage error.
+- `3`: control failure. Publication is blocked by a failed reconciliation with no approved override.
 
 Note: in some Debian-packaged Python environments, building the package with the system setuptools fails (`install_layout` error). If that happens, run with `PYTHONPATH=src python -m liquidity_ews ...`. Tests set `pythonpath = src` themselves.
 
@@ -103,4 +127,5 @@ Products not generated, with the reasons, are in `synth.NOT_GENERATED` and in th
 - `docs/spec/`: the design spec (FR 2052a schema, LCR rules, NSFR/STWF rules, Reg YY EWS design).
 - `docs/decisions.md`: every choice made where the spec leaves a point open.
 - `docs/methodology.md`: plain-language, cited description of the LCR, NSFR, wSTWF and forecast methods, with the as-of figures.
+- `docs/control_matrix.md` / `.csv`: BCBS 239 and SR 26-2 (with SR 11-7 correspondence) mapped to controls, tests and log events, with the gaps (the mapping is the project's interpretation).
 - `docs/step3_status.md`: step-3 progress log and known issues.

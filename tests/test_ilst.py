@@ -295,3 +295,24 @@ def test_generated_severity_ordering_and_outputs(generated, firm):
     p = res.inputs.pieces
     assert r0.modules["collateral_triggers"][365] == pytest.approx(float(p.loc[p["trigger_deposit"].astype(bool), "amount_usd"].sum()))
     assert r0.modules["facility_drawdown"][30] == pytest.approx(0.0)
+
+
+def test_diversification_exemption_by_collateral_class(tmp_path):
+    """252.35(b)(3)(v): only U.S. Treasury / agency / GSE securities are exempt; a class mixing in non-U.S. sovereigns cannot be marked exempt."""
+    import copy
+
+    import yaml
+
+    from liquidity_ews.ilst import schema
+
+    from pathlib import Path
+
+    src = Path(schema.DEFAULT_DIR)
+    for f in src.glob("*.yaml"):
+        (tmp_path / f.name).write_text(f.read_text())
+    st = yaml.safe_load((tmp_path / "settings.yaml").read_text())
+    bad = copy.deepcopy(st)
+    bad["asset_classes"]["L1_OTHER"]["diversification_exempt"] = True  # holds S-1-Q / CB-1-Q
+    (tmp_path / "settings.yaml").write_text(yaml.safe_dump(bad))
+    with pytest.raises(schema.IlstConfigError, match="diversification_exempt"):
+        schema.load_config(tmp_path / "settings.yaml")

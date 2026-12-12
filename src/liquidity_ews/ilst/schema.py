@@ -344,7 +344,14 @@ def load_config(settings_path: str | Path | None = None) -> IlstConfig:
         raise IlstConfigError(f"duplicate scenario ids: {ids}")
     acts = load_file(_rel(base, st.data["actions_file"]), "actions")
     classes = set(st.data["asset_classes"])
-    probs = []
+    from .inputs import US_EXEMPT_COLLATERAL
+
+    probs: list[str] = []
+    for cname, spec in st.data["asset_classes"].items():
+        bad = sorted(set(spec["collateral_classes"]) - US_EXEMPT_COLLATERAL)
+        if spec["diversification_exempt"] and bad:
+            probs.append(f"{st.path}: asset class {cname} is marked diversification_exempt but holds {bad}; only U.S. Treasury / agency / GSE classes "
+                         f"{sorted(US_EXEMPT_COLLATERAL)} are exempt (12 CFR 252.35(b)(3)(v))")
     for s in scen:
         mc = set(s.data["hqla_monetisation"]["classes"])
         if mc != classes:

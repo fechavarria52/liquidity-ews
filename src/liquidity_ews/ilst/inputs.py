@@ -45,6 +45,9 @@ from ..forecast import ladder as L
 from ..forecast.assumptions import collateral_level
 
 HORIZON = 365
+#: 12 CFR 252.35(b)(3)(v): cash and securities issued or guaranteed by the United States, a U.S. government
+#: agency or a U.S. GSE are exempt from the diversification requirement (FR 2052a Appendix III classes).
+US_EXEMPT_COLLATERAL = frozenset({"A-1-Q", "A-2-Q", "A-3-Q", "A-4-Q", "A-5-Q", "G-1-Q", "G-2-Q", "G-3-Q"})
 NDAYS = HORIZON + 1  # days 0..365
 
 FACILITY_PRODUCTS = ("O.O.4", "O.O.5", "O.O.6", "O.O.7", "O.O.17", "O.O.18")
@@ -189,7 +192,7 @@ def build_inputs(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, asset_c
         inv = pd.concat([inv, pl], ignore_index=True)
     inv["asset_class"] = inv["collateral_class"].map(lambda c: cls_of[c][0])
     inv["level"] = inv["collateral_class"].map(lambda c: cls_of[c][1])
-    inv["diversification_exempt"] = inv["collateral_class"].map(lambda c: cls_of[c][2])
+    inv["diversification_exempt"] = inv["collateral_class"].isin(list(US_EXEMPT_COLLATERAL))
     inv = inv.rename(columns={"amount_usd": "mv_usd"})[["record_id", "product", "sub_product", "collateral_class", "asset_class", "level", "diversification_exempt", "pledged_undrawn", "mv_usd"]]
     hqla_all = set(rules.COLLATERAL_SETS["HQLA"])
     nonh = ia[(ia["product"] == "I.A.1") & ia["encumbrance_type"].isna() & fs_empty & ~ia["collateral_class"].isin(list(hqla_all))]

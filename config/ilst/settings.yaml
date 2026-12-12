@@ -16,10 +16,11 @@ horizons:            # planning horizons, 252.35(a)(4): overnight, 30-day, 90-da
 survival_target_days: 30        # internal limit: survival horizon must exceed this (reverse-stress target)
 scenario_files: [idiosyncratic.yaml, market_wide.yaml, combined.yaml]
 actions_file: actions.yaml
-asset_classes:       # HQLA monetisation classes (collateral classes of FR 2052a Appendix III)
+asset_classes:       # HQLA monetisation classes (collateral classes of FR 2052a Appendix III); diversification_exempt only
+                     # when every class is U.S. Treasury / agency / GSE (252.35(b)(3)(v)); otherwise exemption is per collateral class
   L1_UST:   {level: L1,  diversification_exempt: true,  collateral_classes: [A-1-Q]}
-  L1_OTHER: {level: L1,  diversification_exempt: true,  collateral_classes: [A-2-Q, A-3-Q, A-4-Q, A-5-Q, CB-1-Q, CB-2-Q, S-1-Q, S-2-Q, S-3-Q, S-4-Q]}
-  L2A:      {level: L2A, diversification_exempt: true,  collateral_classes: [G-1-Q, G-2-Q, G-3-Q, CB-3-Q, S-5-Q, S-6-Q, S-7-Q]}
+  L1_OTHER: {level: L1,  diversification_exempt: false,  collateral_classes: [A-2-Q, A-3-Q, A-4-Q, A-5-Q, CB-1-Q, CB-2-Q, S-1-Q, S-2-Q, S-3-Q, S-4-Q]}
+  L2A:      {level: L2A, diversification_exempt: false,  collateral_classes: [G-1-Q, G-2-Q, G-3-Q, CB-3-Q, S-5-Q, S-6-Q, S-7-Q]}
   L2B:      {level: L2B, diversification_exempt: false, collateral_classes: [E-1-Q, E-2-Q, IG-1-Q, IG-2-Q]}
 buffer:
   need_measure: day30            # day30 = cumulative net need through day 30 (252.35(b)(2) text); peak = largest cumulative need within 30 days

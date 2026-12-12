@@ -93,10 +93,157 @@ From 2026-12-10: BAU stays flat at 100.6% (by construction: a like-for-like book
 
 **Backtest** (`backtest.py`). Every day's forecast is stored (vintage) and compared with the outcome at 1, 5, 20 and 30 business days: MAPE, bias, band coverage, and a Kupiec test of lower-band breaches. Before the stress: MAPE 0.7–2.4%, coverage 84–88% (target 90%; the Kupiec test rejects — the bands are slightly too narrow). In the stress window coverage falls to 46–79% with a positive bias (forecasts too high), which is the intended early-warning signal; 47 segment-days are flagged, the first on 2026-04-30.
 
-## 7. Limits a reviewer should know
+## 7. Internal liquidity stress test (12 CFR 252.35 / 252.157) — `liquidity_ews.ilst`
+
+> **All shock parameters, haircuts, daily caps, settlement lags, management-action capacities, survival targets and thresholds in `config/ilst/` are illustrative.** None is calibrated. Each needs calibration and approval by the firm: CRO approval and independent review under 252.35(a)(7)(ii) and 252.34(d) (D-80). Every output carries this note.
+
+**Configuration** (`config/ilst/*.yaml`).
+- The files are: `settings.yaml` (horizons, survival target, HQLA asset classes, buffer options, reverse-stress options), one file per scenario, and `actions.yaml`.
+- Every file is validated against a declarative schema when loaded (`ilst/schema.py`). Unknown keys, missing catch-all segments, non-monotone curves and unknown asset classes are errors, and so is any facility segment that gives I.O.4 purchased lines value. The schema also checks that the four planning horizons are present.
+- Each file carries `version`, `owner` and `approval_status`. Its SHA-256 and the combined configuration hash are written to `ilst_config` and to the audit log.
+- Scenarios follow 252.35(a)(3)(i): IDIOSYNCRATIC, MARKET_WIDE and COMBINED. Horizons follow (a)(4): overnight (day 1), 30, 90 and 365 days.
+- The rule (252.35 for a BHC, 252.157 for an IHC) is chosen by `FirmConfig.entity_type`.
+
+**Ladder and ownership.**
+- The ILST starts from the contractual component of the FR 2052a ladder (`forecast.ladder`, days 0..365). Open maturities sit on day 0; range buckets are spread evenly.
+- Each flow record belongs to exactly one behavioural module, or is contractual-only, or is excluded with a reason (D-81, `ilst_record_map`).
+- Contractual flows are never changed. Each module adds its own signed adjustment, so the stressed flow is contractual + Σ module adjustments.
+
+**Behavioural modules.** Each module is pluggable (`register_module`) and has its own parameters.
+
+| Module | Records | Parameters | Closed form (cumulative, through day h) |
+|---|---|---|---|
+| `deposit_decay` | O.D | decay curve N(d) per segment (product × counterparty group × insured; most specific segment wins) | open balance B: +B − B·N(h) (reverses the day-0 contractual outflow, D-87); term piece a due T: a·[T≤h] − a·N(⌊h/T⌋·T) |
+| `wholesale_rollover` | O.W, O.S | rollover-failure curve per counterparty group × collateral level | as above |
+| `inflow_rollover` | I.U, I.S, I.O | share r of maturing loans re-lent | received a·(1 − r^K), K = ⌊h/T⌋ |
+| `facility_drawdown` | O.O.4–7, 17–18 | draw curve D(d) per segment | −U·D(h); I.O.4 purchased lines give nothing within 30 days (252.35(a)(5)(iii)) |
+| `collateral_triggers` | O.O.8–16, S.DC.13/15/16, O.D trigger deposits | notches (0–4), downgrade day, posting days, MTM share, deliverables share, trigger-deposit run-off | the configured notch picks one cumulative product (O.O.13–16 plus O.O.9–12), posted evenly (D-91) |
+
+**Monetisation and survival.**
+- The HQLA inventory is unencumbered I.A.1 under treasury control. HQLA pledged to a central bank or FHLB with no credit drawn (I.A.2) is added, per 252.35(b)(3)(ii).
+- The inventory is grouped into asset classes: L1_UST, L1_OTHER, L2A and L2B.
+- Each scenario gives every class a haircut, a **daily cap** on market value and a settlement lag.
+- Funding is need-driven. On each day a negative cumulative position is covered by the channels in priority order, each within its cumulative cap (D-83).
+- The **survival horizon** is the first day the position stays negative after all channels are used, or `>365` if there is none.
+
+**Outputs.**
+- `ilst_daily`: daily cumulative waterfall, days 0..365.
+- `ilst_waterfall`: per horizon. Lines run opening liquidity → contractual → each behavioural module → [management actions] → monetisation by class → closing position, and sum exactly to the closing position.
+- `ilst_summary`, `ilst_contributions` (per record and module, the lineage), `ilst_monetisation` and `ilst_findings`.
+
+### 7.1 Reg YY buffer (`ilst/buffer.py`)
+
+The rule text was read on eCFR on 2026-12-11 and is VERIFIED (D-84).
+- **Need.** Under 252.35(b)(2), the net stressed cash-flow need is cash-flow need minus cash-flow sources over the 30-day horizon. It uses the PRE-action stressed flows through day 30, before monetisation, because monetisation draws on the buffer and management actions are not buffer assets.
+  - `day30` is the default. `peak` (the largest cumulative need within 30 days) is reported beside it.
+- **IHC need** (252.157(c)(2)). It is external need plus internal need. Internal need = max(0, the largest daily cumulative net intragroup outflow). Intragroup flows secured by highly liquid assets are left out (D-85).
+- **Buffer.** Cash plus Σ market value × (1 − scenario haircut) of unencumbered highly liquid assets. The amount that can be monetised within 30 days, given the scenario's caps, is reported beside it.
+- **Constraints applied:**
+  - no value from lines of credit within 30 days;
+  - a diversification test by asset class on the non-exempt part (U.S. Treasury, agency and GSE are exempt, (b)(3)(v));
+  - pledged-undrawn HQLA counts as unencumbered.
+- **Result.** Surplus or shortfall per scenario. The **binding scenario** is the one with the smallest surplus. A shortfall is logged as a THRESHOLD_BREACH.
+
+### 7.2 Reverse stress (`ilst/reverse.py`)
+
+- A multiplier m scales every behavioural module of a scenario. Rates become min(1, m·rate) and collateral becomes m·amount. Contractual flows and monetisation are not scaled.
+- Bisection on [0, 20] to a tolerance of 1e-4 finds two values: m where survival first falls below the target (30 days, PRE and POST), and m where the need equals the buffer (PRE).
+- The solver checks the bracket first. It reports 0 if the target is breached with no behavioural shock, and `>20` if it is not reached.
+- The **binding driver** is the module whose shock adds the most outflow at the breaking point, measured as module(m) − module(0) (D-89).
+
+### 7.3 Management actions (`config/ilst/actions.yaml`)
+
+- **Actions:**
+  - repo of L1 (all scenarios) and of L2A (idiosyncratic only);
+  - FHLB and discount-window draws within the undrawn **non-HQLA** pledged capacity (I.A.2 lendable value, so no double count with the buffer);
+  - curtailment of wholesale re-lending (D-88);
+  - sale of non-HQLA securities with a 25% haircut and a 3-day lag.
+- Each action has a haircut, a daily cap, a start day and a priority.
+- Actions form a **separate layer**. Every scenario is run PRE (HQLA monetisation only) and POST (with actions; HQLA sales rank after repo and FHLB). The two runs are reported side by side and never blended.
+
+### 7.4 Results on the generated data (illustrative parameters)
+
+| Date | Scenario | Survival PRE / POST (days) | 30-day net stressed need | Buffer | Surplus | Reverse stress m: survival PRE / POST / buffer |
+|---|---|---|---|---|---|---|
+| 2026-12-10 (stress) | IDIOSYNCRATIC | 98 / >365 | 33,654 | 52,471 | 18,818 | 1.397 / 2.197 / 1.372 |
+| | MARKET_WIDE | >365 / >365 | 18,439 | 49,419 | 30,980 | 1.849 / 3.119 / 1.824 |
+| | **COMBINED (binding)** | 42 / >365 | 44,949 | 49,419 | 4,470 | 1.081 / 1.643 / 1.071 |
+| 2026-10-01 (pre-stress) | IDIOSYNCRATIC | 182 / >365 | 40,283 | 69,270 | 28,987 | 1.566 / 2.440 / 1.536 |
+| | MARKET_WIDE | >365 / >365 | 23,243 | 65,970 | 42,727 | 2.113 / 3.486 / 2.074 |
+| | **COMBINED (binding)** | 62 / >365 | 52,029 | 65,970 | 13,941 | 1.216 / 1.840 / 1.201 |
+
+- USD millions throughout.
+- The binding driver is `deposit_decay` in every case.
+- The pre-stress need is *higher* than the as-of need, partly because the deposits that ran during the episode are no longer on the balance sheet to run again. The buffer has fallen by more (−16.6bn), so the surplus shrinks from 13.9bn to 4.5bn.
+
+## 8. Reconciliation control — `liquidity_ews.controls.reconciliation`
+
+- **How it works.**
+  - Each run re-reads the raw snapshot CSVs with the standard-library `csv` module and parses every amount as an exact `Decimal`.
+  - It re-aggregates independently of the engines: FX, factors from the mapping CSVs, weighting, sums by rule, by §249.32/33 paragraph or NSFR factor, and the totals including the Level 2 caps, unwind, add-on table, TNCO, ASF/RSF, §249.107 derivative terms and ratios.
+  - It compares the result with the engine's itemised output at the record, rule, category and total levels.
+  - It also checks:
+    - row counts against the engine load and the manifest;
+    - the completeness identity per table and product (scored + informational + reported unmapped = raw, by count and amount, with no engine record missing from the raw file);
+    - ladder + excluded = raw maturity amount per flow table.
+- **Tolerance (D-86).**
+  - Data are USD millions. A check fails when |engine − independent| × 10⁶ > $0.01.
+  - Both sides are exact Decimals: engine floats are converted exactly, so float noise (≈ $0.001 on the largest totals) can never mask or create a one-cent break.
+- **Result.** Over all 250 dates: 2,327,590 checks, 0 failures, max |variance| $0.000057.
+- **Publication gate (D-93).** `ratios` publishes only on PASS. On FAIL it writes `publication_status.json` = BLOCKED, logs the failure as a breach and exits with code 3. The exception is an unexpired, maker-checker-approved override of `RECONCILIATION:<date>`, which publishes with status PUBLISHED_UNDER_OVERRIDE.
+
+## 9. Audit log and lineage — `liquidity_ews.controls.audit`, `controls.lineage`
+
+- **The log.**
+  - Append-only JSONL with one record per event, carrying `prev_hash` and `record_hash` = SHA-256 of the canonical JSON.
+  - `audit_head.json` anchors the tail. `verify_chain()` recomputes every hash and detects any edit, deletion, reordering or truncation.
+  - The record schema carries every spec B.3.5 field, including reviewer, approver and escalation fields for step 4.
+- **Events written automatically:**
+  - ENGINE_RUN: snapshot hash, git SHA, config and assumption hashes, outputs hash;
+  - ASSUMPTION_REGISTERED / ASSUMPTION_CHANGE: unified diff, who, why, version, plus a flag when the version did not change;
+  - OVERRIDE: reason code, justification, expiry and approver. The computed value is unchanged and the governed value sits beside it;
+  - THRESHOLD_BREACH: LCR/NSFR < 100% or below the internal targets, survival below target, buffer shortfall, reconciliation failure;
+  - RECONCILIATION, PUBLICATION and VALIDATION_RUN.
+- **Limit.** The log is tamper-evident, not tamper-proof (D-90).
+- **Lineage.** `trace --metric …` returns, for any reported LCR/NSFR total, line, paragraph or ILST scenario/module, the rule ids and snapshot record ids (optionally with raw fields) that produce it, together with the file hashes (D-95).
+
+## 10. Independent challenge — `liquidity_ews.validation`
+
+`validate-model` writes the **Model Validation Summary Report** (`data/reports/validation/<date>/`: Markdown, CSV tables and JSON for the step-4 workbook). It contains:
+- scope;
+- a component inventory classified as model, deterministic calculation or tool;
+- checks with pass/fail against stated tolerances:
+  - independent re-aggregation;
+  - projection day 0 = actual;
+  - ILST waterfall identity;
+  - ILST vs ladder;
+  - severity ordering;
+  - reverse-stress bracket;
+  - backtest coverage and Kupiec;
+  - stability and determinism;
+  - local continuity;
+- sensitivities (D-96);
+- severity-graded findings;
+- limitations pulled from this repository's decisions.md;
+- a blank sign-off block.
+
+Headline on 2026-12-10:
+- Deposit run-off +10% gives LCR −4.2pp (to 96.4%), NSFR −2.7pp (99.5%) and buffer surplus −4.0bn (−90%). −10% gives +8.3pp, +5.0pp and +4.0bn.
+- L1 / L2A / L2B haircut +5pp gives LCR −3.4 / −1.7 / −0.5pp, with NSFR unchanged.
+- The category switch to 100% OAP gives LCR 85.5% and NSFR 86.9%.
+- 26 of 40 checks pass. The 12 failures are all deposit-baseline backtest checks: the bands are too narrow before the stress and are breached in the stress window.
+- HIGH finding: uncalibrated ILST parameters.
+
+## 11. Control matrix
+
+`docs/control_matrix.md` / `.csv` map the BCBS 239 principles and the SR 26-2 elements (with their SR 11-7 counterparts) to the controls, tests and log events above, and state the gaps. The mapping is the project's interpretation.
+
+## 12. Limits a reviewer should know
 
 - Synthetic data, fixed FX rates (D-41); the 40% / 15% caps and the inflow cap never bind on this firm, so they are tested only on hand-built cases.
 - Derivatives are not part of the §249.21(f) unwind (D-47); OAP transition periods are not modelled (D-53).
 - I.U.7 cash items in process of collection are 0% inflows (judgment, D-51).
 - The REG_STRESS projection past the survival day is mechanical (negative reserves, negative LCR) and should be read as "funding gap", not as a ratio (D-73).
 - BAU behavioural rates are illustrative, not calibrated to the firm's history.
+- ILST parameters, haircuts, caps and action capacities are illustrative (D-80); the ILST has no outcomes analysis. Collateral released by unrolled secured funding is not added back (D-82). The IHC internal need is tested only on hand-built data, and the 14-day branch buffer is out of scope (D-85).
+- The audit log is tamper-evident, not tamper-proof (D-90). The validation shares the code base with the first line (D-97).

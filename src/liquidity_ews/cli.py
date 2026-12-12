@@ -461,9 +461,12 @@ def cmd_ilst(args: argparse.Namespace) -> int:
         b = res.buffer
         print(f"Reg YY buffer: binding scenario {b['binding_scenario']}: need {b['need']:,.1f}, buffer {b['buffer']:,.1f}, {b['status'].lower()} {b['surplus']:,.1f}")
         wf = frames["ilst_waterfall"]
-        w30 = wf[wf["through_day"] == 30].pivot_table(index=["order", "line"], columns=["scenario", "layer"], values="amount_usd", sort=False)
-        print("30-day waterfall (USD mn):")
-        print(w30.droplevel(0).round(0).to_string())
+        w = wf[wf["through_day"] == 30]
+        rank = {"stock": 0, "contractual": 1, "behavioural": 2, "monetisation": 3, "management_action": 4, "result": 5}
+        key = w.assign(r=w["line_type"].map(rank)).groupby("line").agg(r=("r", "min"), o=("order", "min")).sort_values(["r", "o"])
+        w30 = w.pivot_table(index="line", columns=["scenario", "layer"], values="amount_usd", sort=False).reindex(key.index)
+        print("30-day waterfall (USD mn; blank = line not in that layer):")
+        print(w30.round(0).to_string(na_rep=""))
         if res.reverse is not None:
             print("Reverse stress (multiplier on behavioural shocks):")
             print(res.reverse[["scenario", "layer", "target", "multiplier_label", "status", "driver", "detail"]].to_string(index=False))

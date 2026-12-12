@@ -61,16 +61,19 @@ def buffer_assets(inputs: IlstInputs, cfg: IlstConfig, scenario: dict[str, Any])
     mon = scenario["hqla_monetisation"]["classes"]
     st = cfg.settings.data
     rows = [{"asset_class": "CASH", "level": "cash", "diversification_exempt": True, "market_value": inputs.cash0, "haircut": 0.0,
-             "buffer_value": inputs.cash0, "monetisable_30d": inputs.cash0}]
+             "buffer_value": inputs.cash0, "monetisable_30d": inputs.cash0, "non_exempt_value": 0.0}]
     for c, spec in st["asset_classes"].items():
         mv = float(inputs.inventory.loc[inputs.inventory["asset_class"] == c, "mv_usd"].sum())
         h, cap, lag = float(mon[c]["haircut"]), float(mon[c]["daily_cap_mv"]), int(mon[c]["settlement_lag_days"])
         sellable = min(mv, cap * max(0, 30 - lag + 1))
+        inv = inputs.inventory[inputs.inventory["asset_class"] == c]
+        mv_ne = float(inv.loc[~inv["diversification_exempt"].astype(bool), "mv_usd"].sum())
         rows.append({"asset_class": c, "level": spec["level"], "diversification_exempt": bool(spec["diversification_exempt"]), "market_value": mv,
-                     "haircut": h, "buffer_value": mv * (1 - h), "monetisable_30d": sellable * (1 - h)})
+                     "haircut": h, "buffer_value": mv * (1 - h), "monetisable_30d": sellable * (1 - h), "non_exempt_value": mv_ne * (1 - h)})
     df = pd.DataFrame(rows)
     tot = df["buffer_value"].sum()
     df["share_of_buffer"] = df["buffer_value"] / tot if tot > 0 else 0.0
+    df["non_exempt_share_of_buffer"] = df["non_exempt_value"] / tot if tot > 0 else 0.0
     return df
 
 
@@ -124,13 +127,14 @@ def buffer_requirement(inputs: IlstInputs, cfg: IlstConfig, runs: dict[str, Any]
         if mon30 < need:
             findings.append(Finding("warning", "BUFFER_NOT_MONETISABLE_30D", f"{sid}: only {mon30:,.1f} of the buffer can be monetised within 30 days under the scenario's daily caps (need {need:,.1f})", mon30, "12 CFR 252.35(b)(3)(iv)"))
         lim = float(st["concentration_limit"])
-        conc = ba[(~ba["diversification_exempt"]) & (ba["share_of_buffer"] > lim)]
+        conc = ba[ba["non_exempt_share_of_buffer"] > lim]
         for r in conc.itertuples(index=False):
-            findings.append(Finding("warning", "BUFFER_CONCENTRATION", f"{sid}: {r.asset_class} is {r.share_of_buffer:.1%} of the buffer (limit {lim:.0%}, not exempt)", r.buffer_value, "12 CFR 252.35(b)(3)(v)"))
+            findings.append(Finding("warning", "BUFFER_CONCENTRATION", f"{sid}: non-exempt securities of {r.asset_class} are {r.non_exempt_share_of_buffer:.1%} of the buffer "
+                                    f"(limit {lim:.0%})", r.non_exempt_value, "12 CFR 252.35(b)(3)(v)"))
     t = pd.DataFrame(rows)
     b = t.loc[t["surplus"].idxmin()]
-    findings.append(Finding("info", "BUFFER_DIVERSIFICATION", "cash and U.S. Treasury / agency / GSE classes are exempt from the concentration test (252.35(b)(3)(v)); "
-                            "the asset-class view does not test single-issuer concentration inside a class", None, "12 CFR 252.35(b)(3)(v)"))
+    findings.append(Finding("info", "BUFFER_DIVERSIFICATION", "cash and securities issued or guaranteed by the U.S., a U.S. agency or a U.S. GSE (Appendix III A-1-Q..A-5-Q, G-1-Q..G-3-Q) "
+                            "are exempt from the concentration test (252.35(b)(3)(v)); the test is by asset class on the non-exempt part and does not test single-issuer concentration", None, "12 CFR 252.35(b)(3)(v)"))
     findings.append(Finding("info", "BUFFER_NO_LINES_OF_CREDIT", "committed lines purchased (I.O.4) have no value within 30 days in every scenario; management actions are not buffer assets", None, "12 CFR 252.35(a)(5)(iii)"))
     return {"regime": rg, "by_scenario": t, "assets": pd.concat(assets, ignore_index=True), "binding_scenario": str(b["scenario"]),
             "need": float(b["need"]), "buffer": float(b["buffer"]), "surplus": float(b["surplus"]),
