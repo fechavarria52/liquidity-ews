@@ -1,6 +1,25 @@
-"""Canonical vocabulary for every enumerated FR 2052a value, plus the alias map.
+"""Define one canonical (official, agreed) spelling for every enumerated FR 2052a value, plus the alias map.
 
-The FR 2052a instructions do not fix a literal encoding (spec 01 §7 item 2): the
+Plain-English summary:
+    An enumerated value is a field that may only hold values from a fixed
+    list (an "enum"): counterparty types, products, sub-products, collateral
+    classes, maturity buckets, Y/N flags. The same value is often spelt
+    differently in different parts of the FR 2052a instructions. This module
+    fixes one spelling for each, lists the known variants (aliases), and
+    provides the lookups other modules need (product -> table, product ->
+    sub-products, collateral class -> HQLA level).
+
+    What goes in: the reference CSVs shipped in ``src/liquidity_ews/reference/``.
+    What comes out: lists, lookup dictionaries and :func:`canonical`. It never
+    changes data by itself (Decision D-09): validation reports a variant
+    spelling as an error, and only ``schema.normalize_frame`` rewrites.
+
+How it fits:
+    Used by the rule parser (rules.py) so that a rule and a record compare the
+    same stored value, by schema validation, and by the data generator.
+
+Background (spec 01 §7 item 2):
+    The FR 2052a instructions do not fix a literal encoding (spec 01 §7 item 2): the
 same value is spelt differently in the body text, in Appendix II-a/II-b, in
 Appendix VI (LCR) and in Appendices VII/VIII (STWF/NSFR). This module chooses
 **one canonical spelling per value** and maps every known variant to it.
@@ -23,6 +42,10 @@ Canonical choices (documented in ``docs/decisions.md`` D-01 .. D-08):
   compares ``LE:0.2``/``GT:0.5``.
 * **NULL**: an empty cell / missing value. No sentinel strings.
 * Dashes: en/em dashes are normalised to ASCII ``-`` before alias lookup.
+
+Reading tip: many functions below carry ``@lru_cache``, a decorator (a line
+starting with @ that adds behaviour to the function below it) that remembers
+the result of the first call, so each reference CSV is read only once.
 """
 
 from __future__ import annotations
@@ -32,8 +55,10 @@ from functools import lru_cache
 
 from . import reference_data as ref
 
+# Text that counts as an empty (NULL) value (Decision D-07).
 NULL_TOKENS = ("", "NULL")
 
+# Flags are stored as "Y" / "N" (Decision D-05); the aliases map other spellings to them.
 FLAG_VALUES: tuple[str, ...] = ("Y", "N")
 FLAG_ALIASES: dict[str, str] = {
     "Yes": "Y", "YES": "Y", "yes": "Y", "True": "Y", "TRUE": "Y", "true": "Y", "1": "Y",
@@ -47,6 +72,7 @@ FLAG_COLUMNS: tuple[str, ...] = (
     "treasury_control", "internal", "unencumbered", "rehypothecated", "trigger", "netting_eligible",
 )
 
+# Currencies the FR 2052a reports separately (plus USD).
 CURRENCIES: tuple[str, ...] = ("USD", "EUR", "GBP", "CHF", "JPY", "AUD", "CAD")
 
 #: Sub-product spellings used outside Appendix II-a -> canonical II-a value.
@@ -90,7 +116,10 @@ _SPACES = re.compile(r"\s+")
 
 
 def normalize_text(value: str) -> str:
-    """Normalise dashes to ASCII hyphen and collapse whitespace (no other changes)."""
+    """Normalise dashes to ASCII hyphen and collapse whitespace (no other changes).
+
+    Example: "S.L.3 – Level 2a" (en dash, double space) -> "S.L.3 - Level 2a" (Decision D-08).
+    """
     return _SPACES.sub(" ", _DASHES.sub("-", value)).strip()
 
 
@@ -108,6 +137,7 @@ def product_names() -> dict[str, str]:
 
 @lru_cache(maxsize=None)
 def table_of_pid() -> dict[str, str]:
+    """PID (product id) -> FR 2052a table code, e.g. "O.D.1" -> "O.D"."""
     return {pid: row["table"] for pid, row in products_by_pid().items()}
 
 
@@ -130,6 +160,7 @@ def sub_products(pid: str) -> tuple[str, ...]:
 
 @lru_cache(maxsize=None)
 def all_sub_products() -> frozenset[str]:
+    """Every sub-product spelling used by any product (Appendix II-a)."""
     out: set[str] = set()
     for pid in products_by_pid():
         out.update(sub_products(pid))
@@ -138,6 +169,7 @@ def all_sub_products() -> frozenset[str]:
 
 @lru_cache(maxsize=None)
 def sub_product2_values() -> tuple[str, ...]:
+    """Allowed values of the S.DC "Sub-Product 2" field (field_values.csv)."""
     return field_value_list("Sub-Product 2")
 
 
@@ -177,7 +209,11 @@ def field_value_list(field: str) -> tuple[str, ...]:
 
 #: Enumerated text columns -> allowed canonical values (built lazily).
 def enum_values(column: str) -> tuple[str, ...] | None:
-    """Allowed canonical values of an enumerated column, or None for free text / numeric."""
+    """Allowed canonical values of an enumerated column, or None for free text / numeric.
+
+    Example: ``enum_values("internal")`` -> ("Y", "N"); ``enum_values("maturity_amount")`` -> None.
+    """
+    # Imported here rather than at the top to avoid a circular import (buckets imports reference data too).
     from . import buckets
 
     if column in FLAG_COLUMNS:
@@ -215,6 +251,7 @@ def enum_values(column: str) -> tuple[str, ...] | None:
     return None
 
 
+# Settlement values: secured tables and the FX table use different lists.
 SETTLEMENT_SECURED: tuple[str, ...] = ("FICC", "Triparty", "Other", "Bilateral")
 SETTLEMENT_FX: tuple[str, ...] = ("CLS", "Other", "Bilateral")
 
@@ -230,7 +267,11 @@ def canonical(column: str, value: str) -> str:
     :func:`liquidity_ews.schema.normalize_frame` for user-supplied data. The data
     generator always writes canonical values, so validation treats any
     non-canonical spelling in data as an error rather than silently fixing it.
+
+    Example: ``canonical("counterparty", "Government Sponsored Entity")`` -> "GSE";
+    ``canonical("internal", "Yes")`` -> "Y"; an unknown value raises.
     """
+    # Step 1: tidy dashes and spaces, find the allowed list for the column.
     v = normalize_text(value)
     allowed = enum_values(column)
     if column == "settlement":
@@ -239,6 +280,7 @@ def canonical(column: str, value: str) -> str:
         return v
     if v in allowed:
         return v
+    # Step 2: not already canonical, so look it up in the alias map for this column.
     candidates: dict[str, str] = {}
     if column in FLAG_COLUMNS:
         candidates = FLAG_ALIASES

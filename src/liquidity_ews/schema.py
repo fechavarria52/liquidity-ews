@@ -1,4 +1,33 @@
-"""FR 2052a table schema, canonical column names and record validation.
+"""Describe the FR 2052a tables (fields, column names, types) and validate snapshot records against the instructions.
+
+Plain-English summary:
+    A schema is the agreed shape of a table: which columns it has, what type
+    each holds, which are mandatory and which values are allowed. This
+    module holds that shape for the 13 FR 2052a tables (plus Comments), and
+    :func:`validate` checks a table of records against it, returning a list
+    of findings (errors and warnings) with the record id, column and value.
+
+    What goes in: one snapshot table (a DataFrame: a table of rows and
+    columns, like a spreadsheet tab, from the pandas library) and optionally
+    the firm configuration. What comes out: a list of ``Finding`` objects; an
+    empty list means clean. Validation never changes data (Decision D-09);
+    :func:`normalize_frame` is the explicit opt-in that rewrites known alias
+    spellings, and reports each change.
+
+Regulatory basis:
+    FR 2052a Appendix I (field list, mandatory fields, aggregation of
+    identical rows, 0.01 reporting floor), Appendix II-a to II-d (sub-products,
+    counterparty groups, collateral classes, forward-start exclusions),
+    Appendix III / IV-a (value lists), Appendix IV-b (bucket tailoring).
+    Decisions D-15 (mandatory-field reliefs), D-16 (duplicate rows), D-17
+    (extension columns), D-24 (counterparty_id).
+
+How it fits:
+    Called by the ``validate`` CLI command on every snapshot, and by tests;
+    rules.py and the engines assume validated (canonical) data.
+
+Run it:
+    ``PYTHONPATH=src python -m liquidity_ews validate --all``
 
 Column naming: each FR 2052a field gets one snake_case column name (see
 :data:`FIELD_TO_COLUMN`); e.g. "Maturity Bucket" -> ``maturity_bucket``,
@@ -32,6 +61,8 @@ import pandas as pd
 from . import buckets, reference_data as ref, vocab
 from .config import FirmConfig
 
+# Reading tip: ``# noqa: F401`` tells the style checker (linter) that importing
+# names without using them here is deliberate.
 # Re-export bucket helpers so ``schema`` is the single entry point (step 3 relies on them).
 from .buckets import (  # noqa: F401
     BUCKETS, GT30, LE30, NSFR_TOKENS, STWF_TOKENS, allowed_buckets, bucket_for_days, bucket_midpoint_days,
@@ -108,8 +139,13 @@ def column_for(field_name: str) -> str:
     raise KeyError(f"unknown FR 2052a field {field_name!r}")
 
 
+# Reading tip: ``@dataclass(frozen=True)`` is a decorator (a line starting with @
+# that adds behaviour) making the class a dataclass (a simple named container
+# for related fields) that cannot be changed after creation.
 @dataclass(frozen=True)
 class FieldSpec:
+    """One field of one table, from ``reference/fields.csv`` (Appendix I)."""
+
     table: str
     field: str
     column: str
@@ -144,6 +180,7 @@ def table_columns(table: str) -> tuple[str, ...]:
 
 @lru_cache(maxsize=None)
 def numeric_columns(table: str) -> tuple[str, ...]:
+    """Columns of a table that hold numbers (amounts, percentages)."""
     return tuple(f.column for f in table_fields(table) if f.data_type in ("numeric", "percent"))
 
 
@@ -162,6 +199,7 @@ def coerce_types(table: str, df: pd.DataFrame) -> pd.DataFrame:
     """
     out = df.copy()
     num = set(numeric_columns(table))
+    # ``errors="coerce"`` turns text that is not a number into NaN ("not a number", i.e. missing).
     for c in out.columns:
         if c in num:
             out[c] = pd.to_numeric(out[c], errors="coerce").astype("float64")
@@ -180,7 +218,11 @@ def to_fr2052a_shape(table: str, df: pd.DataFrame) -> pd.DataFrame:
 # ===================================================================== findings
 @dataclass(frozen=True)
 class Finding:
-    """One validation result. ``severity`` is "error" or "warning"."""
+    """One validation result. ``severity`` is "error" or "warning".
+
+    ``code`` is a short stable identifier such as ``E_MANDATORY_NULL``; the
+    E_ / W_ prefix repeats the severity.
+    """
 
     severity: str
     code: str
@@ -192,10 +234,12 @@ class Finding:
     value: str | None = None
 
     def to_dict(self) -> dict[str, str | None]:
+        """The finding as a dictionary (field name -> value)."""
         return asdict(self)
 
 
 def findings_frame(findings: Iterable[Finding]) -> pd.DataFrame:
+    """Validation findings as a table, one row per finding."""
     cols = ["severity", "code", "table", "product", "column", "value", "record_id", "message"]
     rows = [f.to_dict() for f in findings]
     return pd.DataFrame(rows, columns=cols)
@@ -203,18 +247,22 @@ def findings_frame(findings: Iterable[Finding]) -> pd.DataFrame:
 
 # ===================================================================== helpers
 def _null(s: pd.Series) -> pd.Series:
+    """True where a value is NULL: missing, or blank text (Decision D-07)."""
     if s.dtype.kind in "fiu":
         return s.isna()
     return s.isna() | (s.astype(str).str.strip() == "")
 
 
 def _rid(df: pd.DataFrame) -> pd.Series:
+    """Record ids to quote in findings ("row0", "row1", ... if the table has none)."""
     if "record_id" in df.columns:
         return df["record_id"].astype(str)
     return pd.Series([f"row{i}" for i in range(len(df))], index=df.index)
 
 
 class _Collector:
+    """Gathers findings for one table, capping each check at ``max_per_check`` rows so output stays readable."""
+
     def __init__(self, table: str, df: pd.DataFrame, max_per_check: int) -> None:
         self.table = table
         self.df = df
@@ -224,6 +272,7 @@ class _Collector:
         self.max_per_check = max_per_check
 
     def add_mask(self, mask: pd.Series, severity: str, code: str, column: str | None, msg: str) -> None:
+        """Add one finding per row where ``mask`` (a True/False column) is True, quoting the offending value."""
         idx = mask[mask.fillna(False).astype(bool)].index
         n = len(idx)
         for k, i in enumerate(idx):
@@ -237,12 +286,17 @@ class _Collector:
             self.out.append(Finding(severity, code, self.table, msg, self.rid.at[i], self.prod.at[i], column, val))
 
     def add(self, severity: str, code: str, msg: str, column: str | None = None) -> None:
+        """Add one table-level finding (not tied to a row)."""
         self.out.append(Finding(severity, code, self.table, msg, None, None, column, None))
 
 
 # Mandatory-field reliefs stated in the field definitions (spec 01 §2.2).
 def _mandatory_relief(table: str, column: str, df: pd.DataFrame) -> pd.Series:
-    """Rows where a mandatory field may legitimately be NULL."""
+    """Rows where a mandatory field may legitimately be NULL (Decision D-15).
+
+    Example: in O.S, "Rehypothecated" is "not set for unsettled trades", so an
+    unsettled O.S.7 record with Rehypothecated blank is not an error.
+    """
     none = pd.Series(False, index=df.index)
     fs_set = ~_null(df["forward_start_bucket"]) if "forward_start_bucket" in df.columns else none
     if table == "I.S" and column == "unencumbered":
@@ -259,7 +313,9 @@ def _mandatory_relief(table: str, column: str, df: pd.DataFrame) -> pd.Series:
     return none
 
 
+# S.B.5 / S.B.6 balance-sheet adjustments may be negative; every other amount may not.
 _NONNEG_EXEMPT = {("S.B", "S.B.5"), ("S.B", "S.B.6")}
+# Products whose definition names an Internal Counterparty even when Internal = N.
 _IC_WITHOUT_INTERNAL_OK = {"S.L.1", "S.L.2", "S.L.7", "S.L.8", "S.I.5", "S.I.6"}
 _AMOUNT_COLUMNS = ("market_value", "maturity_amount", "collateral_value", "maturity_amount_currency1")
 
@@ -281,6 +337,13 @@ def validate(table: str, df: pd.DataFrame, config: FirmConfig | None = None, max
     [E_ENCUMBRANCE]; S.B.5 sign [E_SB5_SIGN]; aggregation of identical data
     elements [W_DUPLICATE_ELEMENT]; amounts below the 0.01 reporting floor
     [W_BELOW_REPORTING_FLOOR].
+
+    Inputs: the table code (e.g. "O.D"), the records, the firm configuration
+    (needed for the Appendix IV-b tailoring and the legal-entity master) and
+    a cap on findings per check. Output: the list of findings.
+    Pattern used throughout: build a boolean mask (a True/False column, one
+    value per record) for "this row breaks the check", then ``col.add_mask``
+    turns each True row into a finding.
     """
     col = _Collector(table, df, max_per_check)
     if table == COMMENTS_TABLE:
@@ -301,12 +364,12 @@ def validate(table: str, df: pd.DataFrame, config: FirmConfig | None = None, max
     if df.empty:
         return col.out
 
-    # record ids
+    # Step 1: record ids present and unique (Decision D-17).
     rid = df["record_id"]
     col.add_mask(_null(rid), "error", "E_RECORD_ID", "record_id", "record_id is empty")
     col.add_mask(rid.duplicated(keep="first") & ~_null(rid), "error", "E_RECORD_ID", "record_id", "record_id is not unique")
 
-    # product
+    # Step 2: each product (PID) belongs to this table.
     pids_of_table = {pid for pid, t in vocab.table_of_pid().items() if t == table}
     prod = df["product"]
     bad_prod = ~prod.isin(pids_of_table)
@@ -314,14 +377,17 @@ def validate(table: str, df: pd.DataFrame, config: FirmConfig | None = None, max
     ok = ~bad_prod
     pinfo = vocab.products_by_pid()
 
-    # mandatory
+    # Step 3: mandatory fields (Appendix I, fields.csv ``required``) with the reliefs of Decision D-15.
     for f in specs:
         if f.required != "mandatory":
             continue
         relief = _mandatory_relief(table, f.column, df)
         col.add_mask(_null(df[f.column]) & ~relief & ok, "error", "E_MANDATORY_NULL", f.column, f"mandatory field {f.field!r} is NULL (Appendix I)")
 
-    # numerics
+    # Step 4: numbers are numbers; amounts are not negative (except S.B.5 / S.B.6);
+    # Risk Weight is a decimal fraction (Decision D-06) up to 12.5 (1250%, the
+    # largest risk weight); amounts below 0.01 (USD 10,000 in millions) are
+    # below the Appendix I reporting floor. 12.5 and 0.01 are written here.
     for c in numeric_columns(table):
         raw = df[c]
         num = pd.to_numeric(raw, errors="coerce")
@@ -340,7 +406,8 @@ def validate(table: str, df: pd.DataFrame, config: FirmConfig | None = None, max
         amt = pd.concat([pd.to_numeric(df[c], errors="coerce").abs() for c in present_amounts], axis=1).max(axis=1)
         col.add_mask(amt < 0.01, "warning", "W_BELOW_REPORTING_FLOOR", present_amounts[0], "aggregate amount rounds below 0.01 (10,000 currency units) and should not be reported (Appendix I)")
 
-    # enumerations
+    # Step 5: enumerated values. A known alias is E_NOT_CANONICAL (the canonical
+    # spelling exists, Decision D-09); anything else is E_INVALID_VALUE.
     for c in df.columns:
         if c in ("product", "record_id", "counterparty_id"):
             continue
@@ -363,7 +430,7 @@ def validate(table: str, df: pd.DataFrame, config: FirmConfig | None = None, max
             col.add_mask(bad & alias_ok, "error", "E_NOT_CANONICAL", c, f"{c} uses a non-canonical spelling (see liquidity_ews.vocab)")
             col.add_mask(bad & ~alias_ok, "error", "E_INVALID_VALUE", c, f"{c} value is not in the allowed list")
 
-    # sub-product (Appendix II-a)
+    # Step 6: sub-product (Appendix II-a) and Sub-Product 2 (S.DC.1-10).
     if "sub_product" in df.columns:
         sp = df["sub_product"]
         sp_null = _null(sp)
@@ -381,7 +448,7 @@ def validate(table: str, df: pd.DataFrame, config: FirmConfig | None = None, max
         col.add_mask(need2 & _null(sp2) & ok, "error", "E_SUBPRODUCT2_REQUIRED", "sub_product2", "Sub-Product 2 is required for S.DC.1-10")
         col.add_mask(~need2 & ~_null(sp2) & ok, "error", "E_SUBPRODUCT2_NOT_APPLICABLE", "sub_product2", "Sub-Product 2 applies only to S.DC.1-10")
 
-    # counterparty (Appendix II-b)
+    # Step 7: counterparty (Appendix II-b), including the counterparty_id extension (Decision D-24).
     if "counterparty" in df.columns:
         cp = df["counterparty"]
         cp_null = _null(cp)
@@ -403,7 +470,8 @@ def validate(table: str, df: pd.DataFrame, config: FirmConfig | None = None, max
             retail = cp.isin(["Retail", "Small Business"])
             col.add_mask(~_null(df["counterparty_id"]) & retail, "error", "E_COUNTERPARTY_ID", "counterparty_id", "counterparty_id is not used for aggregated Retail / Small Business records (synthetic extension, docs/decisions.md D-24)")
 
-    # collateral class (Appendix II-c)
+    # Step 8: collateral class (Appendix II-c): required, not applicable, or "dependent"
+    # (class and value must be given together).
     if "collateral_class" in df.columns:
         cc_null = _null(df["collateral_class"])
         status = prod.map(lambda p: pinfo.get(p, {}).get("collateral_class_required"))
@@ -417,7 +485,7 @@ def validate(table: str, df: pd.DataFrame, config: FirmConfig | None = None, max
     elif "collateral_value" in df.columns:  # pragma: no cover - no such table
         pass
 
-    # forward start (Appendix II-d)
+    # Step 9: forward start (Appendix II-d). ``^`` is "exclusive or": exactly one of the two is NULL.
     fs_cols = [c for c in ("forward_start_amount", "forward_start_bucket") if c in df.columns]
     if len(fs_cols) == 2:
         fa_null, fb_null = _null(df["forward_start_amount"]), _null(df["forward_start_bucket"])
@@ -432,7 +500,7 @@ def validate(table: str, df: pd.DataFrame, config: FirmConfig | None = None, max
         # S.FX.3: a settled near leg keeps its amounts without a bucket (spec 01 §4 S.FX.3)
         col.add_mask(~fb_null & fa, "error", "E_FORWARD_START_INCOMPLETE", "forward_start_bucket", "forward start bucket without near-leg amounts")
 
-    # maturity bucket tailoring (Appendix IV-b)
+    # Step 10: maturity bucket tailoring (Appendix IV-b, Decision D-14).
     if config is not None and "maturity_bucket" in df.columns:
         grp = config.bucket_tailoring_group
         allowed_cache: dict[str, frozenset[str]] = {}
@@ -446,7 +514,7 @@ def validate(table: str, df: pd.DataFrame, config: FirmConfig | None = None, max
             bad.append(b not in allowed_cache[p])
         col.add_mask(pd.Series(bad, index=df.index), "error", "E_BUCKET_TAILORING", "maturity_bucket", f"bucket not allowed under Appendix IV-b for tailoring group {grp} (aggregate_long_buckets={config.aggregate_long_buckets})")
 
-    # internal / internal counterparty
+    # Step 11: Internal / Internal Counterparty consistency, against the legal-entity master.
     if "internal" in df.columns and "internal_counterparty" in df.columns:
         ic_null = _null(df["internal_counterparty"])
         col.add_mask((df["internal"] == "Y") & ic_null, "error", "E_INTERNAL_COUNTERPARTY", "internal_counterparty", "Internal = Y requires Internal Counterparty")
@@ -456,6 +524,7 @@ def validate(table: str, df: pd.DataFrame, config: FirmConfig | None = None, max
             known = {e.name for e in config.legal_entities}
             col.add_mask(~ic_null & ~df["internal_counterparty"].isin(known), "error", "E_INTERNAL_COUNTERPARTY", "internal_counterparty", "Internal Counterparty is not in the legal-entity master")
 
+    # Step 12: table-specific checks.
     # I.A encumbrance: I.A.7 needs an Encumbrance Type; I.A.1-I.A.6 are unencumbered by definition
     if table == "I.A":
         et_null = _null(df["encumbrance_type"])
@@ -472,7 +541,7 @@ def validate(table: str, df: pd.DataFrame, config: FirmConfig | None = None, max
         )
         col.add_mask(bad_ref, "error", "E_INVALID_VALUE", "product_reference", "Product Reference is not a product of the Collection Reference table")
 
-    # aggregation: identical non-numeric values must be one row (Appendix I)
+    # Step 13: aggregation: identical non-numeric values must be one row (Appendix I, Decision D-16)
     # Risk Weight is a characteristic of the exposure, not an additive amount, so it is part of the key.
     nonnum = [c for c in df.columns if (c not in numeric_columns(table) or c == "risk_weight") and c != "record_id"]
     key = df[nonnum].astype(str)
@@ -482,16 +551,19 @@ def validate(table: str, df: pd.DataFrame, config: FirmConfig | None = None, max
 
 @lru_cache(maxsize=None)
 def _canonical_cp_list_cached(raw: str) -> frozenset[str] | None:
+    """Parse a product's "applicable counterparties" list (Appendix II-b) into canonical names; None = any."""
     if not raw:
         return None
     return frozenset(vocab.canonical("counterparty", v) for v in raw.split("|"))
 
 
 def _canonical_cp_list(raw: str) -> frozenset[str] | None:
+    """Cached wrapper of the function above."""
     return _canonical_cp_list_cached(raw)
 
 
 def _validate_comments(df: pd.DataFrame, col: _Collector) -> list[Finding]:
+    """Checks for the Comments table: columns present, mandatory fields, product belongs to the named table."""
     expected = ["record_id"] + [f.column for f in table_fields(COMMENTS_TABLE)]
     for c in expected:
         if c not in df.columns:
