@@ -163,7 +163,7 @@ def sheet_forecast(ctx: Ctx) -> None:
         return
     r = 5
     # ---- projection summary (formulas over the path tables written further down)
-    w.section(r, "1. Projected LCR / NSFR summary (formulas over the paths in section 4; target from Config)", 10)
+    w.section(r, "1. Projected LCR / NSFR summary (formulas over the paths in section 3; target from Config)", 10)
     r += 1
     w.header(r, 1, ["Scenario", "Horizon (days)", "LCR day 0", "Minimum LCR", "Day of minimum", "First day below internal target", "First day below 100%",
                     "LCR at horizon end", "Minimum NSFR (weekly)", "First day NSFR below target"])
@@ -208,7 +208,7 @@ def sheet_forecast(ctx: Ctx) -> None:
                 ctx.rec("Forecast", f"REG_STRESS behavioural cumulative gap through day {dd}", "ladder", A("Forecast", "P", rr), float(ls.iloc[i]["behavioural_cumulative"]))
     r = l0 + len(lb) + 1
     # ---- projection paths
-    w.section(r, "4. Projected LCR / NSFR paths (engine roll-forward; BAU and REG_STRESS)", 10)
+    w.section(r, "3. Projected LCR / NSFR paths (engine roll-forward; BAU and REG_STRESS)", 10)
     r += 1
     w.header(r, 1, ["Day", "Date", "BAU LCR", "REG_STRESS LCR", "Internal LCR target", "100% minimum", "BAU below target (1/0)", "REG_STRESS below target (1/0)",
                     "BAU below 100% (1/0)", "REG_STRESS below 100% (1/0)", "Chart axis label"])
@@ -278,12 +278,15 @@ def sheet_forecast(ctx: Ctx) -> None:
     ctx.refs["proj_summary_r0"] = str(sum_r0)
     # ---- assumptions and bands (section 3 placed after the paths to keep the ladder near the top)
     r = q1 + 3
-    w.section(r, "3. Behavioural assumptions used (ILLUSTRATIVE; config/assumptions/behavioural_assumptions.csv is the system of record)", 12)
+    w.section(r, "4. Behavioural assumptions used (ILLUSTRATIVE; config/assumptions/behavioural_assumptions.csv is the system of record)", 12)
     r += 1
     au = F.get("assumptions_used")
     if au is not None:
-        cols = ["version", "scenario", "product", "counterparty_group", "insured", "collateral", "behaviour", "runoff_30d", "runoff_90d", "rollover_30d", "rollover_90d",
-                "draw_30d", "draw_90d", "haircut", "cite", "source", "owner", "approval_date", "notes"]
+        e0 = au.iloc[0]
+        w.put(r, 1, f"Version {e0.get('version')}; source {e0.get('source')}; owner {e0.get('owner')}; approval {e0.get('approval_date')}", "note")
+        r += 1
+        cols = ["scenario", "product", "counterparty_group", "insured", "collateral", "behaviour", "runoff_30d", "runoff_90d", "rollover_30d", "rollover_90d",
+                "draw_30d", "draw_90d", "haircut", "cite", "notes"]
         cols = [c for c in cols if c in au.columns]
         fm = {c: F_PCT for c in ("runoff_30d", "runoff_90d", "rollover_30d", "rollover_90d", "draw_30d", "draw_90d", "haircut")}
         kinds = {c: "input" for c in fm}
@@ -317,9 +320,10 @@ def sheet_forecast(ctx: Ctx) -> None:
         r = b0 + len(after) + 1
         w.put(r, 1, "Coverage is measured in-sample on synthetic history; the widening is conservative parameterisation pending empirical backtesting "
                     "against actual deposit outflow data (ISS-04, MI-06).", "note")
-    w.widths([12, 14, 14, 14, 14, 16, 14, 14, 14, 14, 14, 14, 14, 14, 14, 16, 22, 22, 40])
+    w.widths([12, 14, 14, 14, 14, 16, 14, 14, 14, 14, 14, 14, 14, 14, 14, 16])
     ws.freeze_panes = "C5"
     print_setup(ws)
+    ws.print_area = f"A1:P{ws.max_row}"
     protect(ws)
 
 
@@ -399,6 +403,7 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
     r = 5
     w.section(r, "1. Survival horizon and headline per scenario: PRE and POST management actions side by side", 2 + 2 * len(scen))
     r += 1
+    ws.row_dimensions[r].height = 30
     w.put(r, 1, "Item", "header")
     w.put(r, 2, "Basis", "header")
     for j, s in enumerate(scen):
@@ -446,7 +451,7 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
                     f, fmt = f"={S}!${cols['close']}${b1}", F_USD
                 else:
                     f, fmt = f"=MAX(0,-MIN({S}!${cols['net']}${day(0)}:${cols['net']}${day(30)}))", F_USD
-                w.put(rr, col, f, "formula" if key in ("survival", "peak") else "link", fmt)
+                w.put(rr, col, f, "formula" if key in ("survival", "peak") else "link", fmt, align="right" if key == "survival" else None)
                 ref = A("ILST", get_column_letter(col), rr)
                 ctx.refs[f"ilst.{s}.{lay}.{key}"] = ref
                 if summ is not None and (s, lay) in summ.index:
@@ -460,6 +465,7 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
     # ---- day-30 waterfall
     w.section(r, "2. Waterfall through day 30 (cumulative, USD mn): contractual vs each behavioural shock vs actions vs monetisation", 2 + 2 * len(scen))
     r += 1
+    ws.row_dimensions[r].height = 30
     w.put(r, 1, "Line", "header")
     w.put(r, 2, "Type", "header")
     for j, s in enumerate(scen):
@@ -531,8 +537,8 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
     if rv is not None:
         w.section(r, "4. Reverse stress: shock multiplier that breaks the target (engine solver; PRE and POST)", 10)
         r += 1
-        cols_rv = [c for c in ["scenario", "layer", "target", "multiplier", "status", "driver", "drivers", "detail"] if c in rv.columns]
-        r = df_table(w, r, 1, rv[cols_rv], formats={"multiplier": "0.0000"}, wrap_cols=("drivers", "detail")) + 2
+        cols_rv = [c for c in ["scenario", "layer", "target", "multiplier", "status", "driver", "detail", "drivers"] if c in rv.columns]
+        r = df_table(w, r, 1, rv[cols_rv], formats={"multiplier": "0.0000"}) + 2
     # ---- monetisation channels
     mo = I.get("ilst_monetisation")
     if mo is not None:
@@ -707,19 +713,19 @@ def sheet_review(ctx: Ctx) -> None:
     w.section(r, "B. Review queue for the as-of date", 14)
     r += 1
     q = T["review_queue_asof"]
-    qcols = [c for c in ["item_id", "indicator_id", "name", "computed_status", "governed_status", "value", "rule_fired", "top_driver", "escalation_tier", "sla_due", "sla_met",
-                         "requires_2lod_approval", "review_state", "last_decision", "last_reviewer", "approval", "approver_id", "explanation_state"] if c in q.columns]
+    qcols = [c for c in ["item_id", "indicator_id", "name", "computed_status", "governed_status", "review_state", "value", "escalation_tier", "sla_due", "sla_met",
+                         "requires_2lod_approval", "last_decision", "last_reviewer", "approval", "approver_id", "explanation_state", "top_driver", "rule_fired"] if c in q.columns]
     q0 = r + 1
     if q.empty:
         w.put(r, 1, "No review items for this date.", "note")
         r += 2
         q1 = q0
     else:
-        r = df_table(w, r, 1, q[qcols], formats={"value": "0.0000"}, wrap_cols=("rule_fired",))
+        r = df_table(w, r, 1, q[qcols], formats={"value": "0.0000"})
         q1 = r
         st_col = get_column_letter(qcols.index("review_state") + 1)
         ctx.ranges["review_state"] = rng("Review", st_col, q0, q1)
-        status_colours(ws, f"D{q0}:E{q1}")
+        status_colours(ws, f"D{q0}:F{q1}")
         r += 2
     w.put(r, 1, "Open review items (OPEN + AWAITING_2LOD)", "label_b")
     if "review_state" in ctx.ranges:
@@ -734,21 +740,22 @@ def sheet_review(ctx: Ctx) -> None:
     ex = T["explanations_asof"]
     if not ex.empty:
         ecols = [c for c in ["indicator_id", "computed_status", "label", "explanation_state", "reviewed", "drafter", "model_id", "prompt_template_version", "checks_passed",
-                             "checks_json", "payload_hash", "output_hash", "explanation_text"] if c in ex.columns]
+                             "payload_hash", "output_hash", "explanation_text"] if c in ex.columns]
         e0 = r + 1
-        r = df_table(w, r, 1, ex[ecols], wrap_cols=("explanation_text", "checks_json"))
-        for rr in range(e0, r + 1):
-            ws.row_dimensions[rr].height = 75
+        r = df_table(w, r, 1, ex[ecols])
+        status_colours(ws, f"B{e0}:B{r}")
+        r += 1
+        w.put(r, 1, "Full C3 check results per draft (checks_json) are in the audit log EXPLANATION_DRAFT records (Audit tab) and results/ews/explanations.csv.", "note")
         r += 2
     # ---- decisions / overrides / approvals
     w.section(r, "D. Decisions, overrides (governed status beside computed status) and 2nd-line approvals (audit-log records)", 14)
     r += 1
     if not rl.empty:
         lcols = [c for c in ["seq", "timestamp_utc", "event_type", "item_id", "as_of_date", "indicator_id", "decision", "reviewer_id", "reviewer_role", "computed_status",
-                             "governed_status", "override_expiry", "reason_code", "approver_id", "approval_timestamp_utc", "cfp_stage_declared", "synthetic", "comment",
-                             "record_hash"] if c in rl.columns]
+                             "governed_status", "override_expiry", "reason_code", "approver_id", "approval_timestamp_utc", "cfp_stage_declared", "synthetic", "record_hash",
+                             "comment"] if c in rl.columns]
         d0 = r + 1
-        r = df_table(w, r, 1, rl[lcols], wrap_cols=("comment",))
+        r = df_table(w, r, 1, rl[lcols])
         status_colours(ws, f"J{d0}:K{r}")
         r += 2
     # ---- sign-off block
@@ -761,7 +768,7 @@ def sheet_review(ctx: Ctx) -> None:
         for c in range(2, 6):
             w.put(r, c, None, "input")
         ws.row_dimensions[r].height = 30
-    w.widths([24, 16, 30, 16, 16, 14, 40, 22, 12, 14, 14, 12, 14, 14, 14, 14, 12, 50, 20])
+    w.widths([24, 22, 34, 16, 16, 16, 14, 12, 18, 14, 14, 14, 14, 14, 18, 16, 22, 30, 30])
     ws.freeze_panes = "B5"
     print_setup(ws)
     protect(ws)
@@ -779,13 +786,13 @@ def sheet_model_inventory(ctx: Ctx) -> None:
     r = 5
     w.section(r, "1. SR 26-2 mapping of the quantitative deposit / LCR / NSFR / ILST components, with the SR 10-6 pairing", 6)
     r += 1
-    w.header(r, 1, ["Inventory id", "Component", "SR 26-2", "SR 10-6 anchor (paired with SR 26-2)", "Classification", "Status"])
+    w.header(r, 1, ["Inventory id", "Component", "Module", "Classification", "SR 26-2", "SR 10-6 anchor (paired with SR 26-2)"])
     sel = mi[mi["inventory_id"].isin(["MI-06", "MI-05", "MI-07", "MI-08", "MI-01", "MI-02"])]
     for i, d in enumerate(sel.to_dict("records")):
         rr = r + 1 + i
-        for j, k in enumerate(["inventory_id", "component", "sr26_2_mapping", "sr10_6_anchor", "classification", "status"]):
+        for j, k in enumerate(["inventory_id", "component", "module", "classification", "sr26_2_mapping", "sr10_6_anchor"]):
             w.put(rr, 1 + j, d[k], "engine", wrap=True)
-        ws.row_dimensions[rr].height = 60
+        ws.row_dimensions[rr].height = 64
     r = r + len(sel) + 2
     w.put(r, 1, "SR 10-6 pairing: behavioural run-off assumptions (MI-05, MI-06) - para 15 (behavioural assumptions, e.g. retail and brokered deposits, reasonable, "
                 "documented and periodically approved); buffer and stress assumptions (MI-07, MI-08) - para 12 (target amounts of unencumbered liquid asset reserves) "
@@ -811,7 +818,7 @@ def sheet_model_inventory(ctx: Ctx) -> None:
     w.section(r, "4. Full model inventory", 12)
     r += 1
     df_table(w, r, 1, mi, wrap_cols=tuple(mi.columns))
-    w.widths([12, 34, 50, 44, 20, 26, 22, 22, 22, 40, 50, 14])
+    w.widths([11, 34, 26, 18, 52, 44, 20, 20, 22, 40, 50, 12])
     ws.freeze_panes = "A5"
     print_setup(ws)
     protect(ws)
@@ -1025,7 +1032,7 @@ def sheet_readme(ctx: Ctx) -> None:
     r += 1
     for t in ["1. Dashboard LCR -> named range LCR -> LCR tab (row 'Liquidity coverage ratio') -> HQLA and TNCO lines above it.",
               "2. Each LCR line is SUMIFS over LCR_Data (weighted = USD amount x rate). The rate comes from Rules by rate key; FX from Config.",
-              "3. LCR_Data column A (row number) links to the FR 2052a record (column C) on the FR2052a tab. Section 7 of the LCR tab totals every rule line.",
+              "3. LCR_Data column A (row number) links to the FR 2052a record (column B) on the FR2052a tab. Section 7 of the LCR tab totals every rule line.",
               "4. Reconciliation shows each Excel line beside the engine value at $0.01. Use Formulas > Trace Precedents in Excel to walk the chain.",
               "What-if: change a yellow input (Config category, a Rules rate) and watch LCR / NSFR move; the engine is not changed. See docs/workbook_guide.md."]:
         w.put(r, 1, t, wrap=True)
