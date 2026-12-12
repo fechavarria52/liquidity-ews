@@ -17,6 +17,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=7.4"]
+ai = ["anthropic"]  # optional: Anthropic API explanation drafter (step 4); the template drafter needs nothing
 
 [project.scripts]
 liquidity-ews = "liquidity_ews.cli:main"

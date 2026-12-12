@@ -82,6 +82,12 @@ def seed(audit: AuditLog, queue: pd.DataFrame, roles: W.Roles | None = None, ban
             if "comment" in kw:
                 kw["comment"] = TAG + kw["comment"]
             now = _at(date, hhmm, days)
+            # seeds adapt to the data they are written against (e.g. the short test history): skip a step whose
+            # precondition does not hold instead of failing
+            if kind == "approve" and it["review_state"] != "AWAITING_2LOD":
+                continue
+            if kind == "decide" and kw.get("governed_status") == it["computed_status"]:
+                break
             if kind == "decide":
                 out.append(W.decide(audit, it, user, what, roles=roles, now=now, synthetic=True, **kw))
             elif kind == "approve":

@@ -34,7 +34,12 @@ TOP_N = 5
 FORBIDDEN_KEY_PARTS = ("record_id", "counterparty_id", "counterparty_name", "customer", "account", "cusip", "isin", "loan_id",
                        "lei", "name_of", "single_name", "collateral_id", "trade_id", "internal_id")
 #: value patterns that look like record- or single-name identifiers of the synthetic data
-FORBIDDEN_VALUE_PATTERNS = (re.compile(r"\bCP-?\d{3,}\b"), re.compile(r"\bREC-?\d+\b"), re.compile(r"\b[A-Z]{2}[A-Z0-9]{9}\d\b"))
+FORBIDDEN_VALUE_PATTERNS = (
+    re.compile(r"\b[IOS]\.[A-Z]{1,3}-\d{4,}\b"),          # FR 2052a record ids of the synthetic data (e.g. O.D-000123)
+    re.compile(r"\b[A-Z]{2,5}-\d{4}\b(?![.\d])"),         # synthetic single-name counterparty ids (e.g. INV-0001)
+    re.compile(r"\bREC-?\d+\b"),
+    re.compile(r"\b[A-Z]{2}[A-Z0-9]{9}\d\b"),              # ISIN-like
+)
 
 
 class PayloadError(ValueError):
@@ -89,11 +94,9 @@ def build(status_row: Mapping[str, Any], attribution: pd.DataFrame | None, indic
     att = []
     if attribution is not None and not attribution.empty:
         a = attribution[(attribution["indicator_id"] == r["indicator_id"]) & (attribution["date"] == r["date"]) & attribution["lag"].isin(LAGS)]
-        a = a[a["dimension"].isin(ATTRIB_DIMS + ("residual",)) | a["group"].astype(str).str.startswith("(")]
+        a = a[a["dimension"].isin(ATTRIB_DIMS)]  # the free-text "detail" dimension is never sent
         for x in a.itertuples(index=False):
-            if x.dimension not in ATTRIB_DIMS and str(x.group) != "(residual)":
-                continue
-            if x.dimension in ATTRIB_DIMS and str(x.group) != "(residual)" and int(x.rank) > TOP_N:
+            if str(x.group) not in ("(residual)", "(other groups)") and int(x.rank) > TOP_N:
                 continue
             c = _f(x.contribution)
             att.append({"lag": int(x.lag), "compare_date": str(x.compare_date), "dimension": str(x.dimension), "group": str(x.group),
@@ -128,6 +131,7 @@ def _walk(obj: Any, path: str = ""):
             yield from _walk(v, f"{path}.{k}" if path else str(k))
     elif isinstance(obj, (list, tuple)):
         for i, v in enumerate(obj):
+            yield f"{path}[{i}]", "", v
             yield from _walk(v, f"{path}[{i}]")
 
 
@@ -143,7 +147,7 @@ def validate(p: Mapping[str, Any]) -> None:
         bad = set(a) - set(ATTRIB_KEYS)
         if bad:
             raise PayloadError(f"payload attribution: keys not allowed {sorted(bad)}")
-        if a["dimension"] not in ATTRIB_DIMS + ("residual",) and a["group"] != "(residual)":
+        if a["dimension"] not in ATTRIB_DIMS:
             raise PayloadError(f"payload attribution: dimension {a['dimension']!r} not allowed")
     for path, k, v in _walk(p):
         if path.startswith("context.ilst_survival_days_by_scenario.") or path.startswith("thresholds."):
@@ -179,7 +183,7 @@ def numbers(p: Mapping[str, Any]) -> list[float]:
 DATE_RX = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 ID_RX = re.compile(r"\bEWI-[A-Z]?\d{1,2}(?:\.[A-Z]\d)?\b")
 CODE_RX = re.compile(r"\b[IOS]\.[A-Z]{1,3}(?:\.\d{1,2})?\b")
-REF_RX = re.compile(r"\b\d{3}\.\d{1,3}(?:\([a-z0-9]+\))*")  # CFR section references, e.g. 249.30(b)
+REF_RX = re.compile(r"\b(?:249|252|217|225)\.\d{1,3}(?:\([a-z0-9]+\))*(?![\d%])")  # 12 CFR section references, e.g. 249.30(b)
 NUM_RX = re.compile(r"(?<![A-Za-z])-?\d[\d,]*(?:\.\d+)?")
 
 

@@ -2,7 +2,7 @@
 
 A liquidity early-warning engine that runs on **synthetic** FR 2052a data. The firm ("Lakeshore Example Bancorp", a fictional Category III U.S. BHC with about $300bn of assets), its counterparties and every balance are invented.
 
-This repository contains **step 2** (the data foundation) and **step 3** (the regulatory ratios, the liquidity forecast, the Reg YY internal liquidity stress test and the control layer). Step 2 modules:
+This repository contains **step 2** (the data foundation), **step 3** (the regulatory ratios, the liquidity forecast, the Reg YY internal liquidity stress test and the control layer) and **step 4** (early-warning indicators, AI / template explanations, reviewer workflow, gated daily run, governance registers and the tables for the Excel workbook). Step 2 modules:
 
 | Module | Purpose |
 |---|---|
@@ -42,7 +42,25 @@ Step 3 extension: internal liquidity stress test (ILST), controls and independen
 
 > **All ILST shock parameters, haircuts, daily caps, management-action capacities and thresholds (including the internal LCR/NSFR targets) are illustrative. They need calibration and approval by the firm before any use.**
 
-Out of scope here: **step 4** (indicator scoring, reviewer sign-off and the Excel workbook).
+Step 4 (method: `docs/methodology.md` §13-§15; judgment calls D-98..D-108; tables for the workbook: `docs/report_tables.md`):
+
+| Module | Purpose |
+|---|---|
+| `ews` | The 25 catalogue indicators plus 4 manual market inputs; versioned, hashed `config/thresholds.yaml` (ILLUSTRATIVE - UNCALIBRATED); GREEN / AMBER / RED plus BREACH (LCR / NSFR < 100% actual or projected); overall state and escalation tier (spec B.3.6); deterministic driver attribution with explicit residual; THRESHOLD_BREACH audit events. |
+| `explain` | Allow-listed payload (no record / counterparty data), template drafter (default) and optional Anthropic API drafter (`pip install .[ai]`, `ANTHROPIC_API_KEY`; model `claude-opus-5-5`), C3 checks, "explanation unavailable" fallback, EXPLANATION_DRAFT audit records. No write path from a draft to any number or status. |
+| `review` | Review queue, 1LoD decisions, 2LoD approvals (separation of duties), overrides with governed status beside the computed one, SLA, CFP stage only as entered by a human, synthetic example decisions. |
+| `daily` | Gated daily run: input -> reconciliation -> ratios -> forecast -> ILST -> indicators -> attribution -> explanations -> review queue. |
+| `report_tables` | `build_report_tables(as_of) -> dict[str, DataFrame]` for the Excel workbook (built separately). |
+| `controls.registers` | Model inventory, issues log and interim controls (`docs/model_inventory.*`, `docs/issues_log.*`, `docs/interim_controls.csv`). |
+
+Governance statements (identical in the docs, the validation report and the workbook tables):
+- **AI scope:** Footnote 3 of SR 26-2 carves generative AI and agentic AI out of its scope (the guidance applies to "traditional statistical and quantitative models and non-generative, non-agentic AI models"; spec 04 A.4.1). The AI explanation layer (liquidity_ews.explain) is therefore governed under the firm's internal AI / end-user-computing (EUC) risk controls rather than SR 26-2. Controls implemented here: (1) no write path - the drafter receives a JSON string and returns text that is stored only in an explanation text field; no code path leads from a draft to any number, status, threshold or assumption; (2) automated C3 checks on every draft (numbers match the payload within rounding, status words equal the stored status, only listed drivers are named, mandatory label, no CFP / approval recommendation); (3) human approval of every output - each draft is labelled "AI-drafted; not reviewed" until a reviewer acknowledges or edits it, and RED / BREACH items also need 2nd-line approval; (4) logging - model id, prompt template version, payload hash, output hash and check results go to the hash-chained audit log; (5) template fallback - a failed draft is marked "explanation unavailable" and the deterministic template / manual path is used; (6) input minimisation - an allow-listed payload with no record-level or counterparty-level data.
+- **Interim compensating control IC-01:** Deposit-baseline band widening (forecast.yaml baseline.band_inflation = 1.25, parameterisation BL-2026.12-v2-conservative): interim compensating control / conservative parameterization pending empirical backtesting against actual deposit outflow data.
+- **Open Material Risk Issue MRI-01:** The validation module (2nd line) and the first-line engines share one repository, one code base and one author; this requires structural separation before production sign-off.
+
+Step 4 commands: `ews --all | --date D`, `explain --all [--drafter template|auto|anthropic]`, `review list|decide|approve|cfp-stage|seed`, `daily-run --date D`, `backtest --compare-bands`.
+
+The Excel workbook itself is built by a separate worker from `build_report_tables`.
 
 ## Quick start
 
@@ -129,3 +147,6 @@ Products not generated, with the reasons, are in `synth.NOT_GENERATED` and in th
 - `docs/methodology.md`: plain-language, cited description of the LCR, NSFR, wSTWF and forecast methods, with the as-of figures.
 - `docs/control_matrix.md` / `.csv`: BCBS 239 and SR 26-2 (with SR 11-7 correspondence) mapped to controls, tests and log events, with the gaps (the mapping is the project's interpretation).
 - `docs/step3_status.md`: step-3 progress log and known issues.
+- `docs/model_inventory.md` / `.csv`, `docs/issues_log.md` / `.csv`, `docs/interim_controls.csv`: model inventory (SR 26-2 / SR 10-6 mapping), risk issue register with the open MRI, interim compensating controls.
+- `docs/report_tables.md`: the tables `build_report_tables` returns for the workbook.
+- `docs/step4_status.md`: step-4 progress log.
