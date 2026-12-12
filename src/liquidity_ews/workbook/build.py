@@ -14,7 +14,7 @@ from .recon_sheet import add_count_checks, sheet_reconciliation
 
 #: Final tab order (reviewer-friendly; README first, Metadata last).
 SHEET_ORDER = ["README", "Dashboard", "Config", "FR2052a", "LCR_Data", "NSFR_Data", "Deriv_Data", "STWF_Data", "Rules", "LCR", "NSFR", "wSTWF",
-               "Forecast", "ILST", "ILST_Daily", "Indicators", "Ratio_History", "Review", "Model_Inventory", "Issues", "Validation",
+               "Forecast", "ILST", "ILST_Daily", "Indicators", "Indicator_History", "Ratio_History", "Review", "Model_Inventory", "Issues", "Validation",
                "Reconciliation", "Audit", "Metadata"]
 
 KEY_NAMES = ("LCR", "NSFR", "HQLA", "TNCO", "ASF", "RSF", "OAP")
@@ -43,7 +43,7 @@ def build(inp: WorkbookInputs, with_reports: bool = True) -> tuple[Workbook, cs.
     add_count_checks(ctx)
     sheet_reconciliation(ctx)
     if with_reports:
-        rs.sheet_dashboard_finish(ctx)
+        rs.finish(ctx)
     order = [n for n in SHEET_ORDER if n in wb.sheetnames] + [n for n in wb.sheetnames if n not in SHEET_ORDER]
     wb._sheets = [wb[n] for n in order]  # noqa: SLF001 - openpyxl has no public reorder
     for nm, ref in sorted(ctx.names.items()):
@@ -62,3 +62,57 @@ def write(inp: WorkbookInputs, out: str | Path, with_reports: bool = True) -> tu
     wb, ctx = build(inp, with_reports)
     wb.save(out)
     return out, ctx
+
+
+# ----------------------------------------------------------------------------- generate + verify
+def default_output(as_of: str, root: Path | None = None) -> Path:
+    from ..report_tables import ROOT
+
+    return (root or ROOT) / "data" / "workbook" / f"liquidity_ews_{as_of}.xlsx"
+
+
+def verify_values(values: dict, ctx: cs.Ctx) -> dict:
+    """Checks on a recalculated workbook: error cells, ratios vs engine, reconciliation status."""
+    from . import recalc
+
+    errs = recalc.scan_errors(values)
+    lcr_x = recalc.value(values, ctx.names["LCR"])
+    nsfr_x = recalc.value(values, ctx.names["NSFR"])
+    r0, r1 = map(int, ctx.refs["recon_rows"].split(":"))
+    R = values["Reconciliation"]
+    fails = [(R.get(f"B{r}"), R.get(f"C{r}"), R.get(f"E{r}"), R.get(f"F{r}"), R.get(f"G{r}")) for r in range(r0, r1 + 1) if R.get(f"I{r}") != "PASS"]
+    usd = [R.get(f"G{r}") for r in range(r0, r1 + 1) if R.get(f"J{r}") == "usd" and isinstance(R.get(f"G{r}"), (int, float))]
+    eng_l, eng_n = ctx.inp.lcr.ratio, ctx.inp.nsfr.ratio
+    return {
+        "errors": errs, "n_errors": len(errs), "lcr_excel": lcr_x, "nsfr_excel": nsfr_x, "lcr_engine": eng_l, "nsfr_engine": eng_n,
+        "lcr_diff": abs(lcr_x - eng_l) if isinstance(lcr_x, (int, float)) and eng_l is not None else None,
+        "nsfr_diff": abs(nsfr_x - eng_n) if isinstance(nsfr_x, (int, float)) and eng_n is not None else None,
+        "recon_status": recalc.value(values, ctx.names["RECON_STATUS"]), "recon_checks": r1 - r0 + 1, "recon_fails": fails,
+        "max_usd_diff": max(usd) if usd else None,
+    }
+
+
+def generate(as_of: str, out: str | Path | None = None, recalculate: bool = True, inputs: WorkbookInputs | None = None) -> dict:
+    """Build the workbook; when LibreOffice is available recalculate, verify and store cached values in the file."""
+    from . import recalc
+    from .inputs import collect
+
+    inp = inputs or collect(as_of)
+    out = Path(out) if out else default_output(as_of)
+    path, ctx = write(inp, out)
+    report: dict = {"path": str(path), "as_of": as_of, "recalculated": False, "sheets": list(ctx.wb.sheetnames), "notes": list(inp.notes)}
+    if recalculate:
+        try:
+            import tempfile
+
+            with tempfile.TemporaryDirectory(prefix="lews_wb_") as td:
+                rc = recalc.recalculate(path, td)
+                values = recalc.read_values(rc)
+            report.update(verify_values(values, ctx))
+            recalc.inject_cached_values(path, values)
+            report["recalculated"] = True
+        except recalc.RecalcUnavailable as exc:
+            report["recalc_error"] = str(exc)
+    report["size_bytes"] = path.stat().st_size
+    report["ctx"] = ctx
+    return report

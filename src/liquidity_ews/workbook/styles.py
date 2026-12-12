@@ -55,8 +55,8 @@ KINDS: dict[str, dict[str, Any]] = {
 #: Legend rows (kind, sample text, meaning) for the README tab.
 LEGEND = [
     ("input", "1.00", "Input / assumption a reviewer may change for a what-if (unlocked). Changing it recalculates the dependent formulas."),
-    ("formula", "=SUMIFS(...)", "Live formula computed inside this workbook (locked)."),
-    ("link", "=LCR!D60", "Live formula that pulls a result from another tab (locked)."),
+    ("formula", "SUMIFS(...)", "Live formula computed inside this workbook (locked)."),
+    ("link", "LCR!D60", "Live formula that pulls a result from another tab (locked)."),
     ("engine", "1,234.56", "Engine output: value written by the Python engine (system of record), pasted as a value (locked). Never edit."),
     ("label", "§249.21(a)", "Label, heading, regulatory cite or row key (including numeric row keys such as day numbers or factor buckets)."),
     ("check", "PASS", "Control formula returning PASS / FAIL (green / red)."),
