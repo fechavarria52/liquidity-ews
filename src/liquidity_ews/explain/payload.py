@@ -1,5 +1,23 @@
 """The allowed input payload of an explanation (input minimisation, spec 04 B.3.3).
 
+Plain-English summary:
+    Builds the only data a drafter (template or AI) ever sees for one indicator on
+    one date, and checks it. "Input minimisation" means sending as little as
+    needed: aggregated figures only, never single records or named counterparties.
+    The payload is a dict (a set of named entries) turned into a JSON string (a
+    plain-text format for structured data). This module also formats numbers for
+    display and extracts every number in a payload for the C3 number check.
+
+Regulatory basis:
+    Spec 04 B.3.3 (input minimisation, no counterparty-level data); Decision D-106.
+
+How it fits:
+    :mod:`liquidity_ews.explain.run` calls :func:`build`; the drafters receive
+    :func:`canonical` (the JSON string); :mod:`.checks` uses :func:`numbers`,
+    :func:`drivers` and the regexes below.
+
+Details:
+
 Allowed: indicator definition, current / prior values, status and rule fired, thresholds, aggregated
 attribution (table / product / counterparty *type* / currency / maturity bucket), a forecast / ILST summary,
 the previous explanation and reviewer comments. Forbidden: any record-level or counterparty-level data
@@ -18,6 +36,9 @@ import pandas as pd
 
 PAYLOAD_VERSION = "EXP-PAYLOAD-v1"
 
+# The allow-list: the only keys permitted in each section of the payload. Any other
+# key makes :func:`validate` refuse the payload.
+
 TOP_KEYS = ("payload_version", "as_of_date", "indicator", "current", "thresholds", "attribution", "context", "history")
 INDICATOR_KEYS = ("indicator_id", "name", "category", "formula", "regulatory_hook", "calibration_status", "threshold_set_version", "attribution_base")
 CURRENT_KEYS = ("status", "prior_status", "status_changed", "rule_fired", "rules_fired", "primary_metric", "display", "value", "prior_value",
@@ -27,6 +48,8 @@ CONTEXT_KEYS = ("lcr", "nsfr", "lcr_text", "nsfr_text", "lcr_projected_min", "hq
                 "ilst_survival_days_by_scenario", "ilst_buffer_surplus_usd_mn", "overall_state", "escalation_tier")
 HISTORY_KEYS = ("previous_explanation", "previous_explanation_date", "reviewer_comments")
 ATTRIB_DIMS = ("table", "product", "counterparty", "currency", "maturity_bucket")
+# Attribution lags sent (1 and 5 business days, as computed by the EWS run) and the
+# number of top drivers per dimension.
 LAGS = (1, 5)
 TOP_N = 5
 
@@ -43,10 +66,12 @@ FORBIDDEN_VALUE_PATTERNS = (
 
 
 class PayloadError(ValueError):
+    """Raised when a payload contains a key that is not allowed or something that looks like record-level data."""
     pass
 
 
 def _f(x: Any) -> float | None:
+    """Convert to a float (a decimal number), or None if missing or not a number."""
     try:
         v = float(x)
     except (TypeError, ValueError):
@@ -55,7 +80,12 @@ def _f(x: Any) -> float | None:
 
 
 def fmt(value: float | None, display: str) -> str | None:
-    """Display text used by both drafters and by the C3 number check."""
+    """Display text used by both drafters and by the C3 number check.
+
+    Examples: ``fmt(1.1237, "pct")`` gives "112.37%"; ``fmt(-0.031, "pp")`` gives
+    "-3.10pp"; ``fmt(-2500, "usd_mn")`` gives "-$2,500mn"; ``fmt(42, "days")`` gives
+    "42 days".
+    """
     if value is None:
         return None
     if display == "pct":
@@ -70,10 +100,12 @@ def fmt(value: float | None, display: str) -> str | None:
 
 
 def _change_display(display: str) -> str:
+    """How a change is shown: a change in a percentage is in percentage points (pp); others keep their unit."""
     return {"pct": "pp", "pp": "pp"}.get(display, display)
 
 
 def _base(ind: str) -> str | None:
+    """Plain-text attribution base of an indicator (from ews/metrics.py BASES), for example "LCR = HQLA amount / ..."."""
     from ..ews.metrics import BASES
 
     b = BASES.get(ind)
@@ -84,7 +116,16 @@ def build(status_row: Mapping[str, Any], attribution: pd.DataFrame | None, indic
           threshold_set_version: str, calibration_status: str, context: Mapping[str, Any] | None = None,
           previous_explanation: str | None = None, previous_explanation_date: str | None = None,
           reviewer_comments: list[str] | None = None) -> dict[str, Any]:
-    """Assemble and validate the payload of one indicator-date."""
+    """Assemble and validate the payload of one indicator-date.
+
+    Inputs: the status row, the attribution table, the indicator definition from
+    the catalogue, the thresholds applied, the threshold set version and
+    calibration status, a context summary (LCR, NSFR, ILST), the previous
+    explanation and reviewer comments. Output: the payload dict, already checked
+    by :func:`validate`. Only the top 5 attribution groups per dimension plus
+    "(other groups)" and "(residual)" are included, and the free-text "detail"
+    dimension is never sent.
+    """
     r = dict(status_row)
     disp = str(r.get("display") or "")
     v, pv = _f(r.get("value")), _f(r.get("prior_value"))
@@ -125,6 +166,13 @@ def build(status_row: Mapping[str, Any], attribution: pd.DataFrame | None, indic
 
 
 def _walk(obj: Any, path: str = ""):
+    """Visit every key and value at every depth of the payload, giving (path, key, value).
+
+    Reading tip: a function that uses ``yield`` is a generator (it produces values
+    one at a time as the caller loops over it, instead of building a full list).
+    ``yield from`` passes on everything another generator produces; here the
+    function calls itself (recursion) to go into nested dicts and lists.
+    """
     if isinstance(obj, Mapping):
         for k, v in obj.items():
             yield f"{path}.{k}" if path else str(k), k, v
@@ -136,7 +184,14 @@ def _walk(obj: Any, path: str = ""):
 
 
 def validate(p: Mapping[str, Any]) -> None:
-    """Allow-list of keys at every level plus a deny-list scan of keys and string values."""
+    """Allow-list of keys at every level plus a deny-list scan of keys and string values.
+
+    Why: spec 04 B.3.3 forbids record- or counterparty-level data in the
+    explanation input. Two layers: (1) only listed keys may appear; (2) every key
+    and text value is scanned for forbidden words (FORBIDDEN_KEY_PARTS) and
+    identifier-like patterns (FORBIDDEN_VALUE_PATTERNS). Raises
+    :class:`PayloadError` on the first problem.
+    """
     allowed = {"": TOP_KEYS, "indicator": INDICATOR_KEYS, "current": CURRENT_KEYS, "context": CONTEXT_KEYS, "history": HISTORY_KEYS}
     for sect, keys in allowed.items():
         obj = p if sect == "" else p.get(sect, {})
@@ -149,6 +204,8 @@ def validate(p: Mapping[str, Any]) -> None:
             raise PayloadError(f"payload attribution: keys not allowed {sorted(bad)}")
         if a["dimension"] not in ATTRIB_DIMS:
             raise PayloadError(f"payload attribution: dimension {a['dimension']!r} not allowed")
+    # Note for reviewers: the ``if ...: pass`` below does nothing (no path is
+    # exempted); every key and value is scanned.
     for path, k, v in _walk(p):
         if path.startswith("context.ilst_survival_days_by_scenario.") or path.startswith("thresholds."):
             pass
@@ -160,10 +217,12 @@ def validate(p: Mapping[str, Any]) -> None:
 
 
 def canonical(p: Mapping[str, Any]) -> str:
+    """The payload as one JSON string with sorted keys and no spaces, so the same payload always gives the same text."""
     return json.dumps(p, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
 
 
 def payload_hash(p: Mapping[str, Any]) -> str:
+    """SHA-256 hash (a short fingerprint; any change gives a different value) of the canonical payload, stored with each explanation."""
     return hashlib.sha256(canonical(p).encode("utf-8")).hexdigest()
 
 
@@ -180,6 +239,9 @@ def numbers(p: Mapping[str, Any]) -> list[float]:
     return out
 
 
+# Regexes (text patterns) for tokens that are not "numbers" in the C3 sense:
+# dates (2026-12-10), indicator ids (EWI-07), FR 2052a codes (O.D.6) and 12 CFR
+# section cites (249.30(b)). NUM_RX then finds the numbers left over.
 DATE_RX = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 ID_RX = re.compile(r"\bEWI-[A-Z]?\d{1,2}(?:\.[A-Z]\d)?\b")
 CODE_RX = re.compile(r"\b[IOS]\.[A-Z]{1,3}(?:\.\d{1,2})?\b")
@@ -195,4 +257,5 @@ def strip_tokens(s: str) -> str:
 
 
 def drivers(p: Mapping[str, Any]) -> set[str]:
+    """The attribution group names in the payload (for example "O.D.6", "EUR"), excluding "(residual)"."""
     return {a["group"] for a in p.get("attribution", []) if a["group"] != "(residual)"}

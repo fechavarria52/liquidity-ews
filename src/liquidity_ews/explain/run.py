@@ -1,5 +1,27 @@
 """Run the explanation layer over flagged indicator-dates; C3 checks; audit logging.
 
+Plain-English summary:
+    For each flagged indicator on each date, in date order: build the payload,
+    ask the drafter for text, add the label, run the C3 checks, and keep the
+    result as an :class:`ExplanationRecord`. A draft that fails is not shown as an
+    explanation; the record says "explanation unavailable" and keeps the failed
+    text for the audit trail. Each explanation is logged in the audit log with the
+    model, prompt version and hashes of its input and output.
+
+    It never changes a status, number, threshold or assumption.
+
+Regulatory basis:
+    Spec 04 B.3.3 (control C3); Decision D-106.
+
+How it fits:
+    Called by the ``explain`` and ``daily-run`` CLI commands after the EWS run; the
+    records go to the review queue (:mod:`liquidity_ews.review`).
+
+Run it:
+    ``PYTHONPATH=src python -m liquidity_ews explain --date 2026-12-10``
+
+Details:
+
 Output is one :class:`ExplanationRecord` per flagged indicator-date. A record holds text and references only:
 the stored computed status is *copied in* for display and is never read back by any engine. When the drafter
 fails or a C3 check fails, the record says ``explanation unavailable`` and carries the template draft (or
@@ -22,8 +44,12 @@ from .drafters import Draft, Drafter, TemplateDrafter
 UNAVAILABLE = "explanation unavailable"
 
 
+# Reading tip: ``@dataclass(frozen=True)`` makes a dataclass (a simple named
+# container for related fields) that cannot be changed after creation.
 @dataclass(frozen=True)
 class ExplanationRecord:
+    """One explanation: ids, the copied status, text, label, state (DRAFTED or UNAVAILABLE), drafter and model,
+    hashes of payload and output, C3 results, the template fallback text and any rejected draft."""
     explanation_id: str
     date: str
     indicator_id: str
@@ -45,13 +71,20 @@ class ExplanationRecord:
     reviewed: bool = False
 
     def as_row(self) -> dict[str, Any]:
+        """The record as a dict, one row of the explanations table."""
         return asdict(self)
 
 
+# Column names of the explanations table, in the field order of ExplanationRecord.
 COLUMNS = list(ExplanationRecord.__dataclass_fields__)
 
 
 def indicator_definitions() -> dict[str, dict[str, Any]]:
+    """The indicator catalogue (reference/indicators.csv) as a dict keyed by indicator id.
+
+    Reading tip: ``with ... as f:`` opens the file and closes it automatically at
+    the end of the block, even if an error happens (a context manager).
+    """
     with resources.files("liquidity_ews.reference").joinpath("indicators.csv").open() as f:
         df = pd.read_csv(f, dtype=str)
     return {r["id"]: r for r in df.to_dict("records")}
@@ -62,6 +95,7 @@ def context_from_metrics(wide_row: Mapping[str, Any] | None, overall_row: Mappin
     w = dict(wide_row or {})
 
     def g(k):
+        """Read one metric as a float, or None if missing or not a number."""
         v = w.get(k)
         try:
             v = float(v)
@@ -92,11 +126,18 @@ def context_from_metrics(wide_row: Mapping[str, Any] | None, overall_row: Mappin
 
 
 def _sha(s: str) -> str:
+    """SHA-256 hash (a short fingerprint of the text) as hexadecimal characters."""
     return hashlib.sha256(s.encode("utf-8")).hexdigest()
 
 
 def explain_one(p: Mapping[str, Any], drafter: Drafter, vocabulary: set[str] | None = None) -> ExplanationRecord:
-    """Draft, label, check. The drafter sees only ``payload.canonical(p)`` (a string)."""
+    """Draft, label, check. The drafter sees only ``payload.canonical(p)`` (a string).
+
+    Three outcomes: the drafter fails (UNAVAILABLE, error kept); C3 fails
+    (UNAVAILABLE, the draft kept as ``rejected_draft``); C3 passes (DRAFTED). In
+    the two failure cases the template text is offered as ``fallback_text`` when
+    the drafter was not already the template.
+    """
     pj = P.canonical(p)
     ph = _sha(pj)
     d: Draft = drafter.draft(pj)
@@ -121,7 +162,10 @@ def build_payloads(status: pd.DataFrame, attribution: pd.DataFrame, wide: pd.Dat
                    overall: pd.DataFrame | None = None, dates: Iterable[str] | None = None, previous: Mapping[str, Mapping[str, Any]] | None = None,
                    comments: Mapping[tuple[str, str], list[str]] | None = None) -> list[dict[str, Any]]:
     """Payloads for every flagged (or status-changed) indicator-date. ``previous`` maps indicator_id to the last
-    explanation row before each date (filled in as the run progresses in :func:`run_explanations`)."""
+    explanation row before each date (filled in as the run progresses in :func:`run_explanations`).
+
+    Note: only rows with ``flagged`` True are selected here.
+    """
     defs = indicator_definitions()
     st = status[status["flagged"].astype(bool)]
     if dates is not None:
@@ -140,7 +184,12 @@ def build_payloads(status: pd.DataFrame, attribution: pd.DataFrame, wide: pd.Dat
 def run_explanations(status: pd.DataFrame, attribution: pd.DataFrame, wide: pd.DataFrame | None, threshold_set_version: str, calibration_status: str,
                      drafter: Drafter | None = None, overall: pd.DataFrame | None = None, dates: Iterable[str] | None = None,
                      comments: Mapping[tuple[str, str], list[str]] | None = None) -> pd.DataFrame:
-    """Explanations for flagged indicator-dates (chronological; each payload carries the previous explanation)."""
+    """Explanations for flagged indicator-dates (chronological; each payload carries the previous explanation).
+
+    Dates are processed in order so that each day's payload can include the last
+    explanation that passed C3 for the same indicator. Output: one row per
+    explanation (columns as :data:`COLUMNS`).
+    """
     drafter = drafter or TemplateDrafter()
     vocab = C3.driver_vocabulary()
     previous: dict[str, dict[str, Any]] = {}
@@ -158,7 +207,11 @@ def run_explanations(status: pd.DataFrame, attribution: pd.DataFrame, wide: pd.D
 
 
 def summary(expl: pd.DataFrame) -> pd.DataFrame:
-    """C3 results by check (count of failures) and overall pass rate."""
+    """C3 results by check (count of failures) and overall pass rate.
+
+    Example output rows: ("all", 12, 1), ("numbers", 12, 1), ("status", 12, 0), ...,
+    ("draft_failed", 12, 0).
+    """
     if expl.empty:
         return pd.DataFrame(columns=["check", "n", "n_failed"])
     ch = expl["checks_json"].map(json.loads)

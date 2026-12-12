@@ -1,5 +1,23 @@
 """Pluggable explanation drafters.
 
+Plain-English summary:
+    A drafter turns one payload (the JSON text built by :mod:`.payload`) into a
+    short explanation. "Pluggable" means any object with the same ``draft`` method
+    can be swapped in. Two exist: a fixed template (the default, no AI) and an
+    Anthropic (Claude) drafter that is used only when its software and key are
+    installed. Neither can read or write any engine result, file or log: text in,
+    text out.
+
+Regulatory basis:
+    Spec 04 B.3.3; Decision D-106 (explanation layer). The model id and request
+    options below are recorded there.
+
+How it fits:
+    :mod:`liquidity_ews.explain.run` calls ``draft`` and then the C3 checks in
+    :mod:`.checks` on the result.
+
+Details:
+
 Every drafter implements ``draft(payload_json: str) -> Draft``: it receives the payload as a JSON *string*
 and returns text. It has no handle on any engine, frame, file or audit log (no write path).
 
@@ -21,10 +39,16 @@ from typing import Any, Protocol
 from . import payload as P
 from .checks import AI_LABEL, TEMPLATE_LABEL
 
+# Version labels stored with every explanation so a reviewer knows which prompt or
+# template produced it. The default model can be changed by the
+# LIQUIDITY_EWS_EXPLAIN_MODEL environment variable or the --model option (D-106).
 PROMPT_TEMPLATE_VERSION = "EXP-PROMPT-v1"
 TEMPLATE_VERSION = "EXP-TEMPLATE-v1"
 DEFAULT_MODEL = "claude-opus-5-5"
 
+# The fixed instructions sent to the AI model with every request. They repeat the
+# C3 rules (numbers, status, drivers, no CFP or approval recommendations) so the
+# model is told the rules that :mod:`.checks` will enforce afterwards.
 SYSTEM_PROMPT = f"""You draft short, plain-language explanations of liquidity early-warning indicators for a bank's
 treasury and liquidity-risk reviewers. You receive one indicator's data as JSON. Rules:
 1. Use plain language; at most 120 words; no headings or lists.
@@ -40,8 +64,11 @@ treasury and liquidity-risk reviewers. You receive one indicator's data as JSON.
 Output only the explanation text."""
 
 
+# Reading tip: ``@dataclass(frozen=True)`` makes a dataclass (a simple named
+# container for related fields) whose fields cannot be changed after creation.
 @dataclass(frozen=True)
 class Draft:
+    """One drafting attempt: whether it worked, the text, which drafter and model, the prompt version, any error and metadata."""
     ok: bool
     text: str
     drafter: str
@@ -52,13 +79,25 @@ class Draft:
 
 
 class Drafter(Protocol):
+    """What every drafter must look like: a ``name``, a ``label`` and a ``draft(payload_json)`` method.
+
+    Reading tip: a ``Protocol`` describes the shape an object must have, without
+    sharing code; any class with these members counts as a Drafter.
+    """
     name: str
     label: str
 
+    # Every drafter returns a Draft for one payload JSON string. The ``...`` body
+    # means "no code here": a Protocol only states the method's shape.
     def draft(self, payload_json: str) -> Draft: ...
 
 
 def _drivers_text(p: dict[str, Any]) -> str:
+    """Sentence naming the top 3 one-day drivers by product (or by table if none), plus the residual.
+
+    Example: "Largest contributions to the change in LCR = ... since 2026-12-09:
+    O.D.6 (-1.20pp), O.W.9 (-0.40pp); the unexplained residual is 0.01pp."
+    """
     rows = [a for a in p["attribution"] if a["lag"] == 1 and a["dimension"] == "product" and a["group"] not in ("(residual)", "(other groups)", "NA")]
     if not rows:
         rows = [a for a in p["attribution"] if a["lag"] == 1 and a["dimension"] == "table" and a["group"] not in ("(residual)", "(other groups)", "NA")]
@@ -81,6 +120,7 @@ class TemplateDrafter:
     label = TEMPLATE_LABEL
 
     def draft(self, payload_json: str) -> Draft:
+        """Build the explanation from fixed sentences: status, value against the prior day, rule fired, drivers, context."""
         p = json.loads(payload_json)
         c, ind = p["current"], p["indicator"]
         s = [f"{ind['indicator_id']} ({ind['name']}) is {c['status']} on {p['as_of_date']}"]
@@ -111,12 +151,19 @@ class AnthropicDrafter:
     label = AI_LABEL
 
     def __init__(self, client: Any = None, model: str | None = None, max_tokens: int = 16000, effort: str = "medium", use_fallbacks: bool = True):
+        """Set the model (argument, then environment variable, then default), limits and options.
+
+        ``client`` lets tests pass a stub (a stand-in object) instead of a live API
+        client.
+        """
         self.model = model or os.environ.get("LIQUIDITY_EWS_EXPLAIN_MODEL", DEFAULT_MODEL)
         self.max_tokens = max_tokens
         self.effort = effort
         self.use_fallbacks = use_fallbacks
         self._client = client
 
+    # Reading tip: ``@staticmethod`` marks a method that does not need an object;
+    # it can be called as ``AnthropicDrafter.available()``.
     @staticmethod
     def available() -> bool:
         """True only when the SDK is importable and ``ANTHROPIC_API_KEY`` is set."""
@@ -129,6 +176,7 @@ class AnthropicDrafter:
         return True
 
     def _get_client(self) -> Any:
+        """Return the API client, creating it on first use."""
         if self._client is None:
             import anthropic
 
@@ -137,6 +185,7 @@ class AnthropicDrafter:
 
     @staticmethod
     def _api_errors() -> tuple[type[BaseException], ...]:
+        """The SDK's error types (empty if the SDK is not installed), so they can be caught as failed drafts."""
         try:
             import anthropic
         except ImportError:
@@ -156,6 +205,12 @@ class AnthropicDrafter:
         return kw
 
     def draft(self, payload_json: str) -> Draft:
+        """Send one request and return the text; any error, refusal or empty answer is a failed draft, never a crash.
+
+        A hash of the full prompt is kept in ``meta`` for the audit log.
+        Reading tip: ``try: ... except ...:`` runs the code and, if an error of the
+        listed type happens, runs the ``except`` block instead of stopping.
+        """
         kw = self.request(payload_json)
         meta = {"prompt_sha256": P.hashlib.sha256((SYSTEM_PROMPT + kw["messages"][0]["content"]).encode()).hexdigest()}
         try:
