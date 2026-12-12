@@ -25,6 +25,7 @@ from ..config import FirmConfig
 from ..controls.audit import code_version
 from ..ilst import schema
 from ..ilst.inputs import build_inputs
+from ..controls import registers as REG
 from . import checks as C, limitations as LIM, sensitivity as S
 
 TOLERANCES = {
@@ -54,6 +55,10 @@ INVENTORY = [
     ("Reconciliation control", "liquidity_ews.controls.reconciliation", "tool (control)", "independent re-aggregation; blocks publication"),
     ("Audit log, overrides, lineage", "liquidity_ews.controls.audit / lineage / governance", "tool (control)", "record keeping; no estimation"),
     ("FR 2052a schema validation", "liquidity_ews.schema", "tool", "data quality checks"),
+    ("Early-warning indicators, thresholds, attribution (step 4)", "liquidity_ews.ews", "deterministic calculation", "rule-based status logic; thresholds are uncalibrated judgments"),
+    ("Reviewer workflow and sign-off log (step 4)", "liquidity_ews.review", "tool (control)", "record keeping, separation of duties"),
+    ("AI explanation layer (step 4)", "liquidity_ews.explain", "generative AI tool - out of SR 26-2 scope (footnote 3)",
+     "governed under internal AI / EUC controls: no write path, C3 checks, human approval, logging, template fallback, input minimisation"),
     ("Synthetic data generator", "liquidity_ews.synth", "tool", "test data only; not used in production"),
     ("CLI and history runner", "liquidity_ews.cli / history", "tool", "orchestration"),
 ]
@@ -74,9 +79,18 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
     oa = failed[failed["category"] == "outcomes"]
     for sample, g in oa.groupby(oa["check_id"].str.extract(r"^OA-(.+)-\d+$")[0], sort=False):
         sev = "LOW" if sample == "stress window" else "MEDIUM"  # the baseline is a BAU model; a miss in the stress window is expected, but must trigger the EWS
+        rates = [float(str(v).split(" / ")[1]) for v in g["value"]]
+        if sample == "stress window":
+            why = "Expected for a BAU baseline under stress; it is the EWS signal, not a model defect, but bands should not be used as stress estimates."
+        elif all(r < 0.05 for r in rates):
+            why = (f"Lower-tail exceedances below the nominal 5%: bands conservative (wide) - Kupiec rejects in the conservative direction. Bands are widened by "
+                   f"interim compensating control {REG.INTERIM_CONTROL_ID} ({REG.INTERIM_CONTROL_LABEL}); the check criterion is unchanged.")
+        elif all(r > 0.05 for r in rates):
+            why = "Lower-tail exceedances above the nominal 5%: bands too narrow."
+        else:
+            why = "Lower-tail exceedances on both sides of the nominal 5% across horizons: band width mis-sized at some horizons."
         add(sev, f"F-OA-{sample.replace(' ', '-')}", f"Deposit baseline backtest ({sample}): band coverage / Kupiec lower-tail test outside tolerance",
-            "; ".join(f"{cid.rsplit('-', 1)[1]}d: {v}" for cid, v in zip(g["check_id"], g["value"])) + " (coverage / lower-tail exceedance rate / Kupiec p). "
-            + ("Lower-tail exceedances above the nominal 5%: bands too narrow." if sample != "stress window" else "Expected for a BAU baseline under stress; it is the EWS signal, not a model defect, but bands should not be used as stress estimates."),
+            "; ".join(f"{cid.rsplit('-', 1)[1]}d: {v}" for cid, v in zip(g["check_id"], g["value"])) + " (coverage / lower-tail exceedance rate / Kupiec p). " + why,
             ", ".join(g["check_id"]))
     bad = sens[~sens["direction_ok"]]
     for r in bad.itertuples(index=False):
@@ -105,13 +119,24 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
     add("HIGH", "F-ILST-CAL", "ILST shock parameters, haircuts, daily caps and action capacities are illustrative and uncalibrated",
         "No empirical calibration or outcomes analysis exists for the behavioural modules; results are not fit for a buffer decision until the firm calibrates and approves them.", "D-80")
     add("MEDIUM", "F-INDEP", "Validation shares the code base and data pipeline with the first line",
-        "Independent re-aggregation is a separate code path but written by the same developer; a code review by an independent validator is still required.", "V-LIM-01")
+        "Independent re-aggregation is a separate code path but written by the same developer; a code review by an independent validator is still required. "
+        f"Raised as Material Risk Issue {REG.MRI_ID} (OPEN): {REG.MRI_TEXT}", "V-LIM-01; " + REG.MRI_ID)
     add("LOW", "F-SYNTH", "All evidence is on synthetic data", "Outcomes and stability results describe the generator, not a real balance sheet.", "D-20..D-29")
     if not lims.empty:
         add("INFO", "F-LIMITS", f"{len(lims)} documented limitations / open assumptions in decisions.md", "See the limitations table.", "decisions.md")
     out = pd.DataFrame(f)
     out["_o"] = out["severity"].map(SEVERITY_ORDER)
     return out.sort_values(["_o", "finding_id"]).drop(columns="_o").reset_index(drop=True)
+
+
+def _band_comparison(data_dir: Path) -> pd.DataFrame:
+    """Before (band_inflation 1.0) / after (configured) backtest, recomputed by the validator (pre-stress and stress window)."""
+    from ..forecast import assumptions as fa, band_calibration as bc, baseline
+
+    st = storage.load_manifest(data_dir).get("stress", {})
+    start = st.get("start") if st.get("enabled") else None
+    cmp_ = bc.comparison(baseline.deposit_panel(data_dir), fa.load_settings(), start)
+    return cmp_[cmp_["sample"] != "all"].reset_index(drop=True)
 
 
 def run_validation(data_dir: str | Path, firm: FirmConfig, date: str | None = None, ilst_settings: str | Path | None = None,
@@ -127,6 +152,7 @@ def run_validation(data_dir: str | Path, firm: FirmConfig, date: str | None = No
     base, sens = S.run_sensitivities(snap, f, cfg, date)
     bm = C.benchmark_checks(data_dir, firm, date, cfg, inputs)
     oa, oa_tab = C.outcomes_analysis(data_dir)
+    band_cmp = _band_comparison(data_dir)
     stab, series = C.stability_checks(data_dir, firm, date, cfg, inputs, step=stability_step, workers=workers)
     srows = [C._row(f"SE-{r.sensitivity}", "sensitivity", f"{r.sensitivity}: {r.description}", "direction", r.direction_violations or "as expected",
                     TOLERANCES["sensitivity_direction"], bool(r.direction_ok)) for r in sens.itertuples(index=False) if r.expected != S.NEUTRAL]
@@ -160,6 +186,11 @@ def run_validation(data_dir: str | Path, firm: FirmConfig, date: str | None = No
         "summary": {"checks": len(chk), "passed": n_pass, "failed": n_fail, "info": int((chk["result"] == "INFO").sum()),
                     "findings_by_severity": fnd["severity"].value_counts().to_dict()},
         "sign_off": {"validator_name": validator or "", "validator_role": "", "date": "", "opinion": "", "conditions": "", "signature": ""},
+        "band_comparison": band_cmp,
+        "mri": REG.issues()[REG.issues()["type"].str.startswith("Material Risk Issue")].reset_index(drop=True),
+        "interim_controls": REG.INTERIM_CONTROLS.copy(),
+        "issues_log": REG.issues(),
+        "ai_scope_caveat": REG.AI_SCOPE_CAVEAT,
         "illustrative_note": "All ILST shock parameters, haircuts, caps, action capacities and thresholds are illustrative; they need calibration and approval by the firm.",
     }
 
@@ -203,6 +234,15 @@ def to_markdown(rep: dict[str, Any]) -> str:
         "survival in days (366 = beyond 365). Changes are vs base.", "",
         _md_table(sens, scols, "{:,.1f}"),
         "## 5. Findings", "", _md_table(rep["findings"], ["finding_id", "severity", "title", "detail", "reference", "status"]),
+        "## 5a. Material Risk Issues (MRI) and interim compensating controls", "",
+        "Open MRIs (from docs/issues_log.csv):", "",
+        _md_table(rep["mri"], ["issue_id", "severity", "title", "description", "status", "owner", "remediation_plan", "target_date"]),
+        "Interim compensating controls (from docs/issues_log.md):", "",
+        _md_table(rep["interim_controls"], ["control_id", "description", "linked_issue", "parameter", "sr26_2_basis", "exit_criterion", "status"]),
+        "Before / after band widening (recomputed by the validator; validation criteria unchanged):", "",
+        _md_table(rep["band_comparison"], ["parameterisation", "sample", "horizon", "coverage", "exceed_rate", "kupiec_pvalue", "median_rel_band_width_pre_stress"])
+        if "band_comparison" in rep else "_not available_\n",
+        "**AI explanation layer - scope caveat.** " + rep["ai_scope_caveat"], "",
         "## 6. Outcomes analysis (deposit baseline backtest, all segments)", "",
         _md_table(rep["outcomes"][rep["outcomes"]["segment"] == "ALL"], ["sample", "horizon", "n_banded", "mape", "bias", "coverage", "exceed_rate", "kupiec_pvalue", "escalate"]),
         "## 7. Limitations and open assumptions (from docs/decisions.md)", "",
@@ -219,7 +259,9 @@ def write_report(rep: dict[str, Any], out_dir: str | Path) -> list[Path]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     paths = []
-    for k in ("inventory", "checks", "sensitivities", "outcomes", "stability_series", "findings", "limitations"):
+    for k in ("inventory", "checks", "sensitivities", "outcomes", "stability_series", "findings", "limitations", "mri", "interim_controls", "band_comparison"):
+        if k not in rep:
+            continue
         p = out / f"validation_{k}.csv"
         rep[k].to_csv(p, index=False)
         paths.append(p)
