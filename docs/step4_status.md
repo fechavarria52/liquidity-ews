@@ -35,4 +35,16 @@ exposes its tables through `liquidity_ews.report_tables.build_report_tables(as_o
 - The Anthropic drafter was exercised only with a stub client (no SDK / key here).
 - Indicator level metrics are tested on hand-built engine stubs and small hand-built tables, not on a full hand-built FR 2052a snapshot.
 - SR 10-6 stress-testing paragraphs not recorded in spec 04: not cited (UNVERIFIED).
-- Excel workbook: separate worker.
+- Excel workbook: see the workbook section below.
+
+## Workbook (EUC front end, `liquidity_ews.workbook`)
+Design: Python is the system of record; it writes inputs, assumptions and live formulas that recompute LCR / NSFR /
+wSTWF inside Excel; a Reconciliation tab proves the Excel results tie to the engine.
+- [ ] 1. Inputs collector (engine run for the date, report tables, registers, validation report, audit) + styles
+- [ ] 2. Calculation tabs: Config, Rules, FR2052a, LCR_Data / NSFR_Data / Deriv_Data / STWF_Data, LCR, NSFR, wSTWF, Reconciliation
+- [ ] 3. Report tabs: README, Dashboard (charts), Forecast, ILST (+ daily), Indicators, Review, Model inventory, Issues, Validation, Audit, Metadata
+- [ ] 4. LibreOffice recalculation, cached values, error scan, what-if proof; CLI `workbook`
+- [ ] 5. Tests; render check; docs (workbook_guide.md, README, decisions); copy to project files
+
+### Workbook log
+- 2026-12-12: started. `forecast --date 2026-10-01` run (logged ENGINE_RUN) so the pre-stress workbook has a forecast tab.
