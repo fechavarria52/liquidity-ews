@@ -1,4 +1,17 @@
-"""Governance registers (step 4): model inventory, risk issue register (incl. the open MRI) and interim
+"""Hold the governance registers (step 4): model inventory, risk issue register (incl. the open MRI) and interim compensating controls.
+
+Plain-English summary:
+    The registers are tables of governance facts (which components are
+    models, which issues are open, which interim controls apply). They are
+    kept here, in one place, and written out to ``docs/`` and the workbook,
+    so the wording is identical everywhere. MRI = material risk issue; IC =
+    interim (compensating) control.
+
+How it fits:
+    Read by the validation report, the workbook tables and the ``registers``
+    output; ``write_csvs`` produces the CSV copies in ``docs/``.
+
+Background: model inventory, risk issue register (incl. the open MRI) and interim
 compensating controls - one source for docs/model_inventory.{md,csv}, docs/issues_log.{md,csv}, the
 validation report and the workbook tables, so the statements are worded identically everywhere.
 
@@ -175,14 +188,17 @@ INTERIM_CONTROLS = pd.DataFrame([{
 
 
 def inventory() -> pd.DataFrame:
+    """The model inventory as a table (``docs/model_inventory.*``)."""
     return pd.DataFrame(INVENTORY, columns=INVENTORY_COLUMNS)
 
 
 def issues() -> pd.DataFrame:
+    """The issues log as a table (``docs/issues_log.*``)."""
     return pd.DataFrame(ISSUES, columns=ISSUE_COLUMNS)
 
 
 def write_csvs(docs_dir: str | Path) -> list[Path]:
+    """Write the register CSVs into ``docs_dir``; returns the paths written."""
     d = Path(docs_dir)
     out = []
     for name, df in (("model_inventory.csv", inventory()), ("issues_log.csv", issues()), ("interim_controls.csv", INTERIM_CONTROLS)):

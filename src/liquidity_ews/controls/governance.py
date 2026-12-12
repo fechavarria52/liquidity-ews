@@ -1,4 +1,19 @@
-"""Glue between the engines and the audit log: governed inputs, run records, breach checks, publication.
+"""Connect the engines to the audit log: register governed input files, check ratio breaches, and log a ratios run.
+
+Plain-English summary:
+    "Glue" code: small functions the CLI calls so every run leaves an audit
+    trail without each command repeating the steps. Governed files are the
+    inputs whose changes must be logged (firm config, mapping CSVs,
+    assumption and ILST files).
+
+Regulatory basis:
+    Spec 04 B.2.6 / B.3.7 controls C1, C5, C6; breach cites 12 CFR 249.40
+    (LCR) and 12 CFR 249.110 (NSFR) as written below; Decision D-94.
+
+How it fits:
+    Called by cli.py after ``ratios`` and other engine runs.
+
+Details:
 
 Used by the CLI so that every run is logged automatically (spec 04 B.2.6 / B.3.7 C1, C5, C6):
 
@@ -21,6 +36,7 @@ REFERENCE_FILES = ("lcr_mapping.csv", "nsfr_mapping.csv", "stwf_mapping.csv", "s
 
 
 def reference_paths() -> list[Path]:
+    """File paths of the four mapping CSVs shipped with the package (``reference/``)."""
     ref = resources.files("liquidity_ews") / "reference"
     return [Path(str(ref / f)) for f in REFERENCE_FILES]
 
@@ -37,10 +53,17 @@ def register_governed_files(audit: AuditLog, files: Iterable[tuple[Path, str, st
 
 
 def ratio_files(config_path: Path) -> list[tuple[Path, str, str | None]]:
+    """The governed inputs of a ratios run: the firm config and the mapping CSVs."""
     return [(Path(config_path), "firm_config", None), *[(p, "mapping_rules", None) for p in reference_paths()]]
 
 
 def ratio_breaches(date: str, lcr: float | None, nsfr: float | None, lcr_target: float, nsfr_target: float) -> list[dict[str, Any]]:
+    """LCR / NSFR below 100% (BREACH) or below the internal target (TARGET).
+
+    The 100% is the regulatory minimum; the targets come from
+    ``config/forecast.yaml`` (illustrative, Decision D-80).
+    Example: LCR 0.99 -> BREACH; LCR 1.05 with target 1.10 -> TARGET; 1.12 -> nothing.
+    """
     out = []
     for name, v, tgt, cite in (("LCR", lcr, lcr_target, "12 CFR 249.40"), ("NSFR", nsfr, nsfr_target, "12 CFR 249.110")):
         if v is None:
@@ -55,6 +78,7 @@ def ratio_breaches(date: str, lcr: float | None, nsfr: float | None, lcr_target:
 def log_ratio_run(audit: AuditLog, date: str, snapshot_hash: str | None, config_hashes: Mapping[str, str], outputs_hash: str | None,
                   recon_summary: Mapping[str, Any], decision: Mapping[str, Any], breaches: list[dict[str, Any]], firm_summary: Mapping[str, Any],
                   headline: Mapping[str, Any], actor: str | None = None) -> str:
+    """Write ENGINE_RUN, RECONCILIATION, PUBLICATION and one THRESHOLD_BREACH per breach; return the run id."""
     run = audit.record_engine_run("ratios", date, snapshot_hash, config_hashes, outputs_hash, firm_category_config=firm_summary, actor=actor,
                                   details={"headline": dict(headline), "publication": decision["status"]})
     rid = run["run_id"]

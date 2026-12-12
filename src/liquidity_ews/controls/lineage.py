@@ -1,4 +1,25 @@
-"""Data lineage: from a reported number back to rule ids and FR 2052a snapshot record ids.
+"""Trace a reported number back to its rule ids, FR 2052a record ids and input file hashes (data lineage).
+
+Plain-English summary:
+    Data lineage means being able to show where a number came from. Given a
+    date and a metric (e.g. "lcr.paragraph:§249.32(h)"), this module re-runs
+    the engine for that date and lists every record behind the number, with
+    its rule id, amount, weighted amount and, optionally, the raw CSV values,
+    plus the SHA-256 hash (a fingerprint of the file's contents) of each input
+    file. Post-aggregation steps (caps, reserve balance requirement, OAP) are
+    listed as text steps.
+
+Regulatory basis:
+    Decision D-95 (lineage). Cites are those carried by the engine lines.
+
+How it fits:
+    Called by the ``trace`` CLI command; uses history.compute_date, the ILST
+    run and the reconciliation's raw-file reader.
+
+Run it:
+    ``PYTHONPATH=src python -m liquidity_ews trace --date 2026-12-10 --metric lcr.outflows``
+
+Details:
 
 ``trace(data_dir, firm, date, metric)`` recomputes the engine for ``date`` and returns the
 records that make up ``metric`` with their rule ids, amounts and (optionally) raw CSV rows,
@@ -35,6 +56,8 @@ from . import reconciliation as R
 
 @dataclass
 class Trace:
+    """Result of a trace: the metric's value, the records behind it, a by-rule summary, the steps and the file hashes."""
+
     date: str
     metric: str
     value: float | None
@@ -47,10 +70,12 @@ class Trace:
 
     @property
     def records_total(self) -> float:
+        """Sum of the traced records (weighted amounts, or ILST contributions); compare with ``value``."""
         col = "weighted_usd" if "weighted_usd" in self.records.columns else "contribution_usd"
         return float(self.records[col].sum()) if not self.records.empty else 0.0
 
     def summary(self) -> dict[str, Any]:
+        """Short summary for printing, with the hashes of only the files the records come from."""
         return {"date": self.date, "metric": self.metric, "value": self.value, "value_label": self.value_label,
                 "records_total": self.records_total, "n_records": len(self.records), "n_rules": len(self.by_rule),
                 "steps": self.steps, "snapshot_sha256": self.snapshot_sha256,
@@ -58,17 +83,20 @@ class Trace:
 
 
 def _snap_meta(data_dir: Path, date: str) -> tuple[str | None, dict[str, str]]:
+    """Snapshot hash and per-file hashes for a date, from the manifest."""
     s = next((s for s in storage.load_manifest(data_dir)["snapshots"] if s["date"] == date), {})
     return s.get("snapshot_sha256"), dict(s.get("file_sha256") or s.get("files") or {})
 
 
 def _by_rule(rec: pd.DataFrame, rule_col: str) -> pd.DataFrame:
+    """Records grouped by rule: count, amount and weighted amount."""
     if rec.empty:
         return pd.DataFrame(columns=[rule_col, "n_records", "amount_usd", "weighted_usd"])
     return rec.groupby(rule_col, as_index=False).agg(n_records=("record_id", "size"), amount_usd=("amount_usd", "sum"), weighted_usd=("weighted_usd", "sum"))
 
 
 def _with_raw(rec: pd.DataFrame, data_dir: Path, date: str) -> pd.DataFrame:
+    """Add the raw CSV text of key fields (``raw_<field>`` columns) to each traced record."""
     raw = R.read_raw(data_dir, date)
     idx = {(t, r["record_id"]): r for t, rows in raw.items() for r in rows}
     cols = ["maturity_amount", "market_value", "collateral_value", "currency", "maturity_bucket", "counterparty"]
@@ -79,6 +107,7 @@ def _with_raw(rec: pd.DataFrame, data_dir: Path, date: str) -> pd.DataFrame:
 
 
 def trace(data_dir: str | Path, firm, date: str, metric: str, raw_rows: bool = False, ilst_settings: str | Path | None = None) -> Trace:
+    """Trace one metric on one date (metric grammar in the module docstring)."""
     data_dir = Path(data_dir)
     m = metric.strip()
     ml = m.lower()
@@ -146,6 +175,7 @@ def trace(data_dir: str | Path, firm, date: str, metric: str, raw_rows: bool = F
 
 
 def _trace_ilst(data_dir: Path, firm, date: str, metric: str, sha: str | None, files: dict[str, str]) -> Trace:
+    """ILST trace: per-record contributions of a scenario (optionally one module, one horizon), PRE layer."""
     from ..ilst import engine, inputs as II, schema
 
     parts = metric.split(":")
