@@ -1,4 +1,29 @@
-"""ILST orchestration: all scenarios x {PRE, POST} management actions, buffer, reverse stress, outputs, audit.
+"""Run the whole internal liquidity stress test: every scenario PRE and POST management actions, the buffer, reverse stress, outputs and audit records.
+
+Plain-English summary:
+    Orchestration (the code that calls the other ILST modules in the right
+    order). For one as-of date it builds the inputs once, runs each
+    scenario in both layers, computes the Reg YY buffer from the PRE runs,
+    optionally runs the reverse stress, lists breaches (survival below
+    target, buffer shortfall) and writes the audit records.
+
+    What goes in: a snapshot, the firm configuration and the ILST
+    configuration. What comes out: an ``IlstRunResult`` with output tables.
+
+Regulatory basis:
+    12 CFR 252.35 (BHC) / 252.157 (IHC); 12 CFR 252.34(c)(6) and
+    252.35(a)(7)(ii) for the approval note on illustrative parameters
+    (Decision D-80); Decisions D-81, D-82 (collateral release not modelled),
+    D-88 (PRE / POST never blended).
+
+How it fits:
+    Called by the ``ilst`` CLI command and the daily run; feeds the
+    early-warning indicators, the validation report and the workbook.
+
+Run it:
+    ``PYTHONPATH=src python -m liquidity_ews ilst --reverse-stress``
+
+Outputs:
 
 :func:`run_ilst` returns an :class:`IlstRunResult` whose :meth:`~IlstRunResult.frames`
 are the CSV outputs (and step-4 workbook tables):
@@ -40,8 +65,12 @@ ILLUSTRATIVE_NOTE = ("All ILST shock parameters, haircuts, daily caps, managemen
                      "and require calibration and approval by the firm (12 CFR 252.34(c)(6); 252.35(a)(7)(ii)).")
 
 
+# Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
+# behaviour) making the class a dataclass (a simple named container for related fields).
 @dataclass
 class IlstRunResult:
+    """Everything one ILST run produced. ``runs`` is keyed by (scenario id, layer), e.g. ("COMBINED", "PRE")."""
+
     run_id: str
     as_of: str
     regime: str
@@ -54,6 +83,7 @@ class IlstRunResult:
     breaches: list[dict[str, Any]] = field(default_factory=list)
 
     def summary(self) -> pd.DataFrame:
+        """One row per scenario and layer (see ScenarioRun.summary)."""
         rows = [r.summary() for r in self.runs.values()]
         df = pd.DataFrame(rows)
         df.insert(0, "as_of", self.as_of)
@@ -72,6 +102,8 @@ class IlstRunResult:
         return pd.DataFrame(rows)
 
     def record_map(self) -> pd.DataFrame:
+        """Every flow-table record and its owner module per scenario (Decision D-81); trigger deposits move to
+        collateral_triggers in scenarios with a downgrade (Decision D-91)."""
         rec = self.inputs.records.copy()
         own = rec["owner"].copy()
         for sid in self.cfg.scenario_ids():
@@ -112,19 +144,24 @@ class IlstRunResult:
 def run_ilst(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, cfg: IlstConfig, scenarios: list[str] | None = None,
              layers: tuple[str, ...] = (PRE, POST), reverse: bool = False, detail: bool = True, as_of: str | None = None,
              snapshot_hash: str | None = None, target_days: int | None = None, inputs: IlstInputs | None = None) -> IlstRunResult:
+    """Run the ILST for one date (see the module docstring)."""
     as_of = as_of or str(firm.as_of_date)
     st = cfg.settings.data
     inp = inputs or build_inputs(snapshot, firm, st["asset_classes"], st["buffer"]["include_pledged_undrawn_hqla"], as_of, snapshot_hash)
     sids = scenarios or cfg.scenario_ids()
+    # Step 1: fail early on an unknown scenario id (``cfg.scenario`` raises).
     for s in sids:
         cfg.scenario(s)
+    # Step 2: every scenario in every layer.
     runs: dict[tuple[str, str], ScenarioRun] = {}
     for s in sids:
         for lay in layers:
             runs[(s, lay)] = run_scenario(inp, cfg, s, lay, 1.0, detail)
+    # Step 3: buffer from the PRE runs only (management actions are not buffer assets), then reverse stress.
     pre_runs = {s: runs[(s, PRE)] for s in sids if (s, PRE) in runs}
     buf = B.buffer_requirement(inp, cfg, pre_runs)
     rev = R.reverse_stress(inp, cfg, sids, layers, target_days) if reverse else None
+    # Step 4: standing findings: parameters illustrative, excluded records, collateral release (D-82).
     findings: list[Finding] = [Finding("info", "ILST_ILLUSTRATIVE", ILLUSTRATIVE_NOTE, None, "spec 04 Part B")]
     findings += [Finding("info", "ILST_INPUT", n, None, "") for n in inp.notes]
     exc = inp.excluded
@@ -133,6 +170,7 @@ def run_ilst(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, cfg: IlstCo
                                 float(exc["amount_usd"].sum()), "D-70; D-81"))
     findings.append(Finding("assumption", "ILST_COLLATERAL_RELEASE", "collateral released by secured funding that is not rolled is not added back to monetisable HQLA (conservative)", None, "D-82"))
     findings += buf["findings"]
+    # Step 5: breaches for the audit log: survival below ``survival_target_days`` (settings.yaml) and any buffer shortfall.
     target = int(target_days if target_days is not None else st["survival_target_days"])
     breaches = []
     for (s, lay), r in runs.items():

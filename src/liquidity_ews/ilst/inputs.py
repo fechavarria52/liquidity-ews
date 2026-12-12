@@ -1,4 +1,24 @@
-"""ILST inputs: the baseline FR 2052a cash-flow ladder and the liquidity resources of one snapshot.
+"""Prepare the ILST inputs from one snapshot: the baseline cash-flow ladder, record ownership, contingent items and liquidity resources.
+
+Plain-English summary:
+    Before any scenario runs, this module turns one day's FR 2052a snapshot
+    into the pieces every scenario shares: the contractual ladder for a
+    year, the list of records with the attributes the shock modules need and
+    the module that "owns" each record, the off-ladder contingent items, the
+    opening cash, and the securities that can be sold or pledged.
+
+    What goes in: the snapshot, the firm configuration and the asset-class
+    settings (``config/ilst/settings.yaml``). What comes out: an
+    ``IlstInputs`` object. It does not apply any shock.
+
+Regulatory basis:
+    12 CFR 252.35(b)(3)(ii) (pledged-undrawn HQLA counts), 252.35(b)(3)(v)
+    (diversification exemption for U.S. government, agency and GSE
+    securities). Decisions D-41, D-70, D-81 (exclusive ownership), D-87.
+
+How it fits:
+    Built by ilst/run.py once per date; used by engine.py, buffer.py,
+    reverse.py and the early-warning indicators.
 
 Built once per as-of date and shared by every scenario, module, action and the
 reverse-stress solver:
@@ -44,24 +64,31 @@ from ..config import FirmConfig
 from ..forecast import ladder as L
 from ..forecast.assumptions import collateral_level
 
+# The ILST runs to one year (the longest Reg YY planning horizon, set in config/ilst/settings.yaml).
 HORIZON = 365
 #: 12 CFR 252.35(b)(3)(v): cash and securities issued or guaranteed by the United States, a U.S. government
 #: agency or a U.S. GSE are exempt from the diversification requirement (FR 2052a Appendix III classes).
 US_EXEMPT_COLLATERAL = frozenset({"A-1-Q", "A-2-Q", "A-3-Q", "A-4-Q", "A-5-Q", "G-1-Q", "G-2-Q", "G-3-Q"})
 NDAYS = HORIZON + 1  # days 0..365
 
+# FR 2052a products used by the shock modules (by product id).
 FACILITY_PRODUCTS = ("O.O.4", "O.O.5", "O.O.6", "O.O.7", "O.O.17", "O.O.18")
 PURCHASED_LINES = ("I.O.4",)
 NOTCH_COLLATERAL = {1: "O.O.13", 2: "O.O.14", 3: "O.O.15", 4: "O.O.16"}  # cumulative total collateral required
 NOTCH_REHYP = {1: "O.O.9", 2: "O.O.10", 3: "O.O.11", 4: "O.O.12"}  # cumulative loss of rehypothecation rights
 MTM_PRODUCT = "O.O.8"
 SDC_DELIVERABLES = ("S.DC.13", "S.DC.15", "S.DC.16")  # disputes deliverable, sleeper deliverable, required deliverable
+# Default owner module of each flow table's records (Decision D-81); exceptions are set in build_inputs.
 MODULE_OF_TABLE = {"O.D": "deposit_decay", "O.W": "wholesale_rollover", "O.S": "wholesale_rollover",
                    "I.U": "inflow_rollover", "I.S": "inflow_rollover", "I.O": "inflow_rollover", "O.O": "contractual_only"}
 
 
+# Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
+# behaviour) making the class a dataclass (a simple named container for related fields).
 @dataclass
 class IlstInputs:
+    """Everything the ILST scenarios share for one as-of date (see the module docstring for each field)."""
+
     as_of: str
     firm: FirmConfig
     pieces: pd.DataFrame
@@ -88,6 +115,7 @@ class IlstInputs:
 
 
 def _attrs(snapshot: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
+    """One row per flow-table record with the columns the modules segment on (missing columns filled with None)."""
     rows = []
     for t in L.INFLOW_TABLES + L.OUTFLOW_TABLES:
         df = snapshot.get(t)
@@ -110,11 +138,13 @@ def build_inputs(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, asset_c
                  include_pledged_undrawn_hqla: bool = True, as_of: str | None = None, snapshot_hash: str | None = None) -> IlstInputs:
     """Ingest one snapshot for the ILST (see module docstring)."""
     as_of = as_of or str(firm.as_of_date)
+    # Step 1: the contractual ladder for 365 days, the same as the forecast ladder (Decision D-87).
     lad = L.build_ladder(snapshot, firm, horizon=HORIZON)
     det = lad["ladder_detail"]
     pieces = det[(det["component"] == L.CONTRACTUAL) & (det["day"] <= HORIZON)][["table", "product", "record_id", "direction", "bucket", "forward_start", "day", "amount_usd", "signed_usd", "spread"]].copy()
     pieces["day"] = pieces["day"].astype(int)
 
+    # Step 2: record attributes: intragroup (consolidated) vs affiliate, counterparty group, collateral level, open, forward, trigger.
     rec = _attrs(snapshot)
     rec = add_usd(rec.assign(amount=pd.to_numeric(rec["maturity_amount"], errors="coerce").fillna(0.0)), ("amount",))
     scope = consolidated_entities(firm)
@@ -128,6 +158,10 @@ def build_inputs(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, asset_c
     rec["forward"] = rec["forward_start_bucket"].map(lambda x: isinstance(x, str) and x != "")
     rec["trigger"] = rec["trigger"].fillna("N")
 
+    # Step 3: owner of each record (Decision D-81). Start from the table default, then override:
+    # consolidated intragroup -> excluded; affiliate -> contractual only; forward-starting -> contractual only;
+    # off-ladder facilities -> facility_drawdown; collateral triggers -> collateral_triggers; anything else off-ladder -> excluded.
+    # ``series.mask(condition, value)`` replaces the values where the condition is True.
     excl = lad["ladder_excluded"]
     excl_ids = set(zip(excl["table"], excl["record_id"]))
     in_ladder = [(t, r) not in excl_ids for t, r in zip(rec["table"], rec["record_id"])]
@@ -209,6 +243,7 @@ def build_inputs(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, asset_c
 
 
 def _tag_pieces(pieces: pd.DataFrame, rec: pd.DataFrame) -> pd.DataFrame:
+    """Copy each record's owner and segment attributes onto its ladder pieces (a lookup by table and record id)."""
     r = rec.set_index(["table", "record_id"])
     key = pd.MultiIndex.from_arrays([pieces["table"], pieces["record_id"]])
     p = pieces.copy()

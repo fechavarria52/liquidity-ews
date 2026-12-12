@@ -1,4 +1,33 @@
-"""Behavioural shock modules of the ILST - pluggable components, each with its own parameters.
+"""Behavioural shock modules of the ILST: pluggable components (deposit decay, wholesale rollover failure, inflow rollover, facility drawdown, collateral triggers), each with its own parameters.
+
+Plain-English summary:
+    Each module models one way a stress hurts liquidity, applied only to the
+    records it "owns". It returns, for each day 0..365, the cumulative change
+    it makes to the contractual cash flows. "Pluggable" means a new module can
+    be added without touching the others (see :func:`register_module`).
+    Parameters (run-off curves, failure rates, notches, shares) come from the
+    scenario files in ``config/ilst/`` and are illustrative (Decision D-80).
+
+Regulatory basis:
+    12 CFR 252.35(a) stress test assumptions; 12 CFR 252.35(a)(5)(iii) (no
+    value from lines of credit within 30 days); Decisions D-81 (exclusive
+    record ownership), D-87 (open deposits), D-91 (downgrade triggers by notch).
+
+How it fits:
+    Built by engine.build_modules; the multiplier is used by reverse.py and
+    the validation sensitivities.
+
+Vocabulary: a base class (``ShockModule``) defines what every module looks
+like; a subclass (e.g. ``DepositDecay(_LiabilityRunoff)``) inherits that and
+fills in the details. ``floor(h / T)`` is h divided by T rounded down.
+
+Worked example (deposit decay, open deposit): balance 1,000, cumulative
+run-off curve 20% by day 30. Contractual view: -1,000 on day 0. Module
+adjustment through day 30: +1,000 - 1,000 x 0.20 = +800, so the stressed
+cumulative flow is -200 (the run-off). With multiplier m = 2 the curve is
+min(1, 2 x 20%) = 40% and the stressed flow is -400.
+
+Design:
 
 A module owns a set of records (``IlstInputs.records.owner``; ownership is
 exclusive) and returns its **adjustment** to the contractual cash flows of those
@@ -45,16 +74,22 @@ import pandas as pd
 
 from .inputs import NDAYS, NOTCH_COLLATERAL, NOTCH_REHYP, MTM_PRODUCT, SDC_DELIVERABLES, PURCHASED_LINES, IlstInputs
 
+# Day numbers 0..365 (NDAYS = 366) as a numpy array, so curves are computed for all days at once.
 DAYS = np.arange(NDAYS)
 
 
 def curve_array(points: Mapping[int, float]) -> np.ndarray:
-    """Cumulative curve N(d), d = 0..365: 0 at day 0, linear between the points, flat after the last one."""
+    """Cumulative curve N(d), d = 0..365: 0 at day 0, linear between the points, flat after the last one.
+
+    Example: points {30: 0.2, 90: 0.35} -> N(15) = 0.10, N(30) = 0.20, N(60) = 0.275, N(200) = 0.35.
+    ``np.interp`` does the straight-line interpolation.
+    """
     xs = [0] + sorted(int(k) for k in points)
     ys = [0.0] + [float(points[k]) for k in sorted(points, key=int)]
     return np.interp(DAYS, xs, ys)
 
 
+# Specificity weights for segment matching (same scheme as forecast/assumptions.match).
 SEG_FILTERS = (("products", "product", 16), ("tables", "table", 8))
 
 
@@ -90,14 +125,19 @@ def assign_segments(recs: pd.DataFrame, segments: list[dict[str, Any]], module: 
     return score.argmax(axis=1)
 
 
+# Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
+# behaviour) making the class a dataclass (a simple named container for related fields).
 @dataclass
 class ModuleOutput:
+    """A module's result: its cumulative signed adjustment per day and, optionally, per-record detail."""
+
     name: str
     cumulative: np.ndarray  # cumulative signed adjustment through day d, d = 0..365
     detail: pd.DataFrame | None = None  # per record: table, record_id, product, segment, cum_<h> for the requested horizons
 
     @property
     def daily(self) -> np.ndarray:
+        """Day-by-day amounts (differences of the cumulative series)."""
         return np.diff(np.concatenate([[0.0], self.cumulative]))
 
 
@@ -114,6 +154,7 @@ class ShockModule:
         self.enabled = bool(params.get("enabled", True))
 
     def run(self, multiplier: float = 1.0, horizons: tuple[int, ...] = (), extra: Mapping[str, Any] | None = None) -> ModuleOutput:
+        """Compute the module's adjustment; every subclass must provide its own version."""
         raise NotImplementedError
 
     def _zero(self, horizons: tuple[int, ...]) -> ModuleOutput:
@@ -121,6 +162,7 @@ class ShockModule:
 
 
 def _detail(name: str, keys: pd.DataFrame, seg_labels: list[str], seg: np.ndarray, cum_at: Callable[[int], np.ndarray], horizons: tuple[int, ...]) -> pd.DataFrame:
+    """Per-record adjustment at each requested horizon (for lineage); ``cum_at`` is a function giving the amounts at day h."""
     d = keys[["table", "record_id", "product"]].copy()
     d.insert(0, "module", name)
     d["segment"] = [seg_labels[i] for i in seg] if len(seg) else []
@@ -145,12 +187,13 @@ class _LiabilityRunoff(ShockModule):
         p = self._records()
         if p.empty:
             return self._zero(horizons)
+        # Step 1: segment of each record, and its curve scaled by the multiplier (capped at 100%).
         segs = self.params["segments"]
         seg = assign_segments(p, segs, self.name)
         curves = np.stack([np.minimum(1.0, multiplier * curve_array(s["curve"])) for s in segs])
         a = p["amount_usd"].to_numpy(float)
         T = p["day"].to_numpy(int)
-        # aggregate by (segment, T): cumulative adjustment matrix
+        # Step 2: aggregate by (segment, T): cumulative adjustment matrix
         key = pd.DataFrame({"seg": seg, "T": T, "a": a}).groupby(["seg", "T"], as_index=False)["a"].sum()
         cum = np.zeros(NDAYS)
         for s, t, amt in key.itertuples(index=False):
@@ -164,7 +207,12 @@ class _LiabilityRunoff(ShockModule):
 
 
 def _liab_cum(N: np.ndarray, T: int) -> np.ndarray:
-    """Cumulative signed adjustment per unit amount, liability piece maturing on day T (0 = open)."""
+    """Cumulative signed adjustment per unit amount, liability piece maturing on day T (0 = open).
+
+    Example (T = 10, N(10) = 5%, N(20) = 10%): day 9 -> 0; day 10 -> 1 - 0.05
+    = 0.95 (the contractual -1 is undone except the 5% that leaves); day 20 ->
+    1 - 0.10 = 0.90.
+    """
     if T == 0:
         return 1.0 - N  # +1 on day 0 (reversal), -N(d) cumulative run-off
     K = DAYS // T
@@ -226,7 +274,12 @@ class InflowRollover(ShockModule):
 
 
 def _inflow_cum(r: float, T: int, curtail_from: float, open_in: float) -> np.ndarray:
-    """Cumulative signed adjustment per unit of a contractual inflow piece maturing on day T."""
+    """Cumulative signed adjustment per unit of a contractual inflow piece maturing on day T.
+
+    Example (T = 10, re-lend share r = 0.5): day 10 -> received 1 - 0.5 = 0.5,
+    adjustment 0.5 - 1 = -0.5; day 20 -> received 1 - 0.25 = 0.75, adjustment -0.25.
+    ``curtail_from`` (POST action) stops re-lending from that day on.
+    """
     if T == 0:
         return np.full(NDAYS, -(1.0 - open_in))
     K = DAYS // T
@@ -320,6 +373,8 @@ class CollateralTriggers(ShockModule):
 
 
 #: Registry of shock modules (pluggable: :func:`register_module` adds one; the engine runs them in this order).
+# Registry: module name (as used under ``modules:`` in the scenario YAML) -> class.
+# The order here is the order in which modules are applied and reported.
 MODULES: dict[str, type[ShockModule]] = {
     "deposit_decay": DepositDecay,
     "wholesale_rollover": WholesaleRollover,

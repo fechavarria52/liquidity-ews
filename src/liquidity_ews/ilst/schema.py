@@ -1,4 +1,30 @@
-"""ILST configuration files (``config/ilst/*.yaml``): schema, validation, versioning and hashing.
+"""Load, validate, version and hash the ILST configuration files (``config/ilst/*.yaml``).
+
+Plain-English summary:
+    Every ILST parameter (shock curves, haircuts, daily caps, management
+    actions, horizons, survival target, buffer settings) lives in YAML files
+    (YAML: a plain-text settings format of "key: value" lines and indented
+    lists), never in code. This module checks those files against a schema
+    (the agreed shape: which keys, which types, which ranges), refuses
+    unknown keys, and records each file's version and SHA-256 hash (a short
+    fingerprint of the file's contents; any change to the file changes it)
+    so every run can say exactly which parameters it used.
+
+    What goes in: the YAML files. What comes out: an ``IlstConfig`` of
+    validated ``ConfigFile`` objects, or an ``IlstConfigError`` listing every
+    problem.
+
+Regulatory basis:
+    12 CFR 252.35(a)(4) / 252.157(a)(4) planning horizons (overnight, 30
+    days, 90 days, 1 year); 252.35(a)(5)(iii) (no drawdown of purchased
+    lines within 30 days); 252.35(b)(3)(v) (diversification exemption).
+    Decision D-80 (illustrative parameters, approval needed).
+
+How it fits:
+    Loaded by ilst/run.py; hashes go to the run record and the audit log
+    (controls/audit.py).
+
+Details:
 
 Three kinds of file, each with ``kind`` and ``schema_version`` at the top:
 
@@ -32,6 +58,7 @@ from typing import Any
 
 import yaml
 
+# Repository root (three folders up) and the default config folder.
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_DIR = ROOT / "config" / "ilst"
 SCHEMA_VERSION = 1
@@ -49,23 +76,32 @@ class IlstConfigError(ValueError):
 
 
 # ----------------------------------------------------------------- spec helpers
+# One-letter helpers that build schema entries: S string, N number, I integer,
+# B true/false, L list, M mapping (a dictionary with named keys).
+# Reading tip: ``**kw`` collects extra named arguments (``**kwargs`` style),
+# e.g. ``S(enum=("A", "B"))`` gives {"type": "str", "enum": ("A", "B")}.
 def S(**kw: Any) -> dict[str, Any]:
+    """Schema entry for a text value."""
     return {"type": "str", **kw}
 
 
 def N(lo: float | None = None, hi: float | None = None, **kw: Any) -> dict[str, Any]:
+    """Schema entry for a number within [lo, hi]."""
     return {"type": "number", "min": lo, "max": hi, **kw}
 
 
 def I(lo: int | None = None, hi: int | None = None, **kw: Any) -> dict[str, Any]:  # noqa: E743
+    """Schema entry for a whole number within [lo, hi]."""
     return {"type": "int", "min": lo, "max": hi, **kw}
 
 
 def B() -> dict[str, Any]:
+    """Schema entry for true / false."""
     return {"type": "bool"}
 
 
 def L(items: dict[str, Any], min_len: int = 0) -> dict[str, Any]:
+    """Schema entry for a list whose items follow ``items``."""
     return {"type": "list", "items": items, "min_len": min_len}
 
 
@@ -84,6 +120,7 @@ SEG_KEYS = {
     "label": (S(), False),
 }
 
+# Header keys every file must carry: kind, schema version, version, owner, approval status, illustrative flag.
 META = {
     "kind": (S(), True),
     "schema_version": (I(1, 1), True),
@@ -167,6 +204,10 @@ ACTION_REQUIRED = {
 
 # ----------------------------------------------------------------- validator
 def _check(obj: Any, spec: dict[str, Any], path: str, probs: list[str]) -> None:
+    """Check one value against its schema entry, appending problems (with their path, e.g. "scenario.modules.x") to ``probs``.
+
+    Calls itself for lists and mappings (a recursive check) so the whole document is covered.
+    """
     t = spec["type"]
     if t == "str":
         if not isinstance(obj, str):
@@ -232,7 +273,12 @@ def _check(obj: Any, spec: dict[str, Any], path: str, probs: list[str]) -> None:
 
 
 def validate_document(doc: Any, kind: str) -> list[str]:
-    """Problems of one parsed YAML document of ``kind`` (empty = valid)."""
+    """Problems of one parsed YAML document of ``kind`` (empty = valid).
+
+    After the shape check, rule-based checks: catch-all segments, no I.O.4
+    drawdown segment (12 CFR 252.35(a)(5)(iii)), unique action ids, required
+    action keys, a Level 1 asset class, the four planning horizons.
+    """
     spec = {"settings": SETTINGS_SPEC, "scenario": SCENARIO_SPEC, "actions": ACTIONS_SPEC}[kind]
     probs: list[str] = []
     _check(doc, spec, kind, probs)
@@ -269,8 +315,13 @@ def validate_document(doc: Any, kind: str) -> list[str]:
 
 
 # ----------------------------------------------------------------- loaded files
+# Reading tip: ``@dataclass(frozen=True)`` is a decorator (a line starting with @
+# that adds behaviour) making the class a dataclass (a simple named container
+# for related fields) that cannot be changed after creation.
 @dataclass(frozen=True)
 class ConfigFile:
+    """One validated file: kind, path, version, SHA-256 hash of its bytes, and its parsed contents."""
+
     kind: str
     path: str
     version: str
@@ -278,14 +329,17 @@ class ConfigFile:
     data: dict[str, Any] = field(repr=False)
 
     def ref(self) -> dict[str, str]:
+        """Short reference (kind, path, version, hash) for run records and the audit log."""
         return {"kind": self.kind, "path": self.path, "version": self.version, "sha256": self.sha256}
 
 
 def sha256_bytes(b: bytes) -> str:
+    """SHA-256 hash of some bytes, as 64 hexadecimal characters."""
     return hashlib.sha256(b).hexdigest()
 
 
 def parse(text: str | bytes, kind: str, path: str = "<memory>") -> ConfigFile:
+    """Parse and validate YAML text; raise ``IlstConfigError`` on any problem."""
     raw = text.encode() if isinstance(text, str) else text
     try:
         doc = yaml.safe_load(raw)
@@ -298,6 +352,7 @@ def parse(text: str | bytes, kind: str, path: str = "<memory>") -> ConfigFile:
 
 
 def load_file(path: str | Path, kind: str) -> ConfigFile:
+    """Read one file from disk and :func:`parse` it."""
     p = Path(path)
     if not p.exists():
         raise IlstConfigError(f"ILST config file not found: {p}")
@@ -305,6 +360,7 @@ def load_file(path: str | Path, kind: str) -> ConfigFile:
 
 
 def _rel(base: Path, name: str) -> Path:
+    """A file name relative to the settings folder, unless it is already absolute."""
     p = Path(name)
     return p if p.is_absolute() else base / p
 
@@ -318,15 +374,18 @@ class IlstConfig:
     actions: ConfigFile
 
     def scenario(self, scenario_id: str) -> ConfigFile:
+        """The scenario file with this id (e.g. "COMBINED")."""
         for s in self.scenarios:
             if s.data["scenario_id"] == scenario_id:
                 return s
         raise IlstConfigError(f"unknown scenario {scenario_id!r}; configured: {self.scenario_ids()}")
 
     def scenario_ids(self) -> list[str]:
+        """All scenario ids, in the order the settings list them."""
         return [s.data["scenario_id"] for s in self.scenarios]
 
     def refs(self) -> list[dict[str, str]]:
+        """References of every file (settings, scenarios, actions)."""
         return [self.settings.ref(), *[s.ref() for s in self.scenarios], self.actions.ref()]
 
     def config_hash(self) -> str:
@@ -335,6 +394,12 @@ class IlstConfig:
 
 
 def load_config(settings_path: str | Path | None = None) -> IlstConfig:
+    """Load settings, scenarios and actions, validate each, then check them against each other.
+
+    Cross-checks: unique scenario ids; asset classes marked diversification-exempt
+    hold only U.S. Treasury / agency / GSE classes (12 CFR 252.35(b)(3)(v));
+    each scenario prices every asset class; actions name known classes and scenarios.
+    """
     sp = Path(settings_path) if settings_path else DEFAULT_DIR / "settings.yaml"
     st = load_file(sp, "settings")
     base = sp.parent
@@ -369,7 +434,11 @@ def load_config(settings_path: str | Path | None = None) -> IlstConfig:
 
 
 def with_overrides(cfg: ConfigFile, mutate) -> ConfigFile:
-    """A re-validated copy of a config file after ``mutate(data)`` (used by sensitivities / tests); hash recomputed."""
+    """A re-validated copy of a config file after ``mutate(data)`` (used by sensitivities / tests); hash recomputed.
+
+    ``mutate`` is a function passed in that changes the copied data, e.g. raises a haircut.
+    ``copy.deepcopy`` copies nested data fully, so the original is never changed.
+    """
     d = copy.deepcopy(cfg.data)
     mutate(d)
     text = yaml.safe_dump(d, sort_keys=True)
