@@ -1,4 +1,11 @@
-"""Independent challenge (2LoD): report generated, sensitivities directionally correct, limitations pulled from decisions.md."""
+"""Independent challenge (2LoD): report generated, sensitivities directionally correct, limitations pulled from decisions.md.
+
+Why it matters to a reviewer:
+    Shows the independent validation (2LoD) produces its report, that every
+    adverse sensitivity moves the ratios the expected way (Decision D-96), and that
+    the limitations listed come from docs/decisions.md rather than being typed
+    separately.
+"""
 
 from __future__ import annotations
 
@@ -24,6 +31,7 @@ def sens(generated, firm):
 
 
 def test_sensitivities_directionally_correct(sens):
+    """Proves that no adverse shock improves, and no favourable shock worsens, LCR, NSFR, survival or surplus."""
     base, t = sens
     t = t.set_index("sensitivity")
     assert t["direction_ok"].all(), t.loc[~t["direction_ok"], "direction_violations"]
@@ -52,6 +60,7 @@ def test_sensitivities_directionally_correct(sens):
 
 
 def test_haircut_shift_keeps_deduction_sign():
+    """Proves that a haircut shift moves a negative (deduction) factor the right way and keeps its sign (D-96)."""
     import pandas as pd
 
     m = pd.DataFrame({"framework": ["LCR"] * 3, "component": ["HQLA_L2A"] * 3, "table": ["I.A"] * 3, "factor": [0.85, -0.85, 0.85], "amount": [100.0, 10.0, 50.0]})
@@ -61,12 +70,14 @@ def test_haircut_shift_keeps_deduction_sign():
 
 
 def test_limitations_pulled_from_decisions():
+    """Proves that known limitation entries (D-47, D-59, D-71) are pulled from decisions.md with a summary."""
     lim = LIM.load()
     assert {"D-47", "D-59", "D-71"} <= set(lim["decision_id"])
     assert lim["summary"].str.len().gt(0).all()
 
 
 def test_validation_report_and_cli(generated, firm, tmp_path):
+    """Proves that validate-model writes the report files and the CLI returns success."""
     data, man = generated
     d = man["snapshots"][-1]["date"]
     out = tmp_path / "val"

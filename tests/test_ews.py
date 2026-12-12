@@ -1,6 +1,14 @@
 """Step 4 EWS: every indicator on hand-built inputs (expected values by arithmetic here), trend metrics,
 status / threshold logic incl. BREACH and missing manual inputs, overall state, attribution additivity and
-the stress timeline on the short generated history."""
+the stress timeline on the short generated history.
+
+Why it matters to a reviewer:
+    Every indicator value is checked against a hand calculation; statuses are
+    checked against the threshold rules, including that BREACH is kept for a firm
+    subject to the ratio and that missing data never shows GREEN (Decision D-99);
+    attribution must add up exactly to the change (Decision D-100); and on the
+    generated history the indicators must warn in order as the stress builds.
+"""
 
 from __future__ import annotations
 
@@ -121,6 +129,7 @@ def expected(tnco):
 
 
 def test_every_catalogue_indicator_on_hand_built_inputs(hand):
+    """Proves that all 25 catalogue indicators equal the values worked out by hand for a small book."""
     M, C, tnco = hand
     exp = expected(tnco)
     assert {k[0] for k in exp} == {f"EWI-{i:02d}" for i in range(1, 26)}
@@ -130,12 +139,14 @@ def test_every_catalogue_indicator_on_hand_built_inputs(hand):
 
 
 def test_components_reproduce_every_base_metric(hand):
+    """Proves that each indicator's components add up to its metric exactly."""
     M, C, _ = hand
     assert EM.check_components(M, C) == []
     assert set(C) >= {f"EWI-{i:02d}" for i in range(1, 26)} - {"EWI-22"}
 
 
 def test_trend_metrics_on_hand_built_history():
+    """Proves the trend metrics on a hand-built history: 1- and 5-day LCR changes, the 5-day draw rate (1 - 950 / 1000) and the doubling and disputes rules."""
     idx = [f"2026-01-{d:02d}" for d in range(1, 31)]
     lcr = np.linspace(1.20, 1.10, 30)
     lcr[-1] = 1.02
@@ -164,6 +175,7 @@ def _row(**kv):
 
 
 def test_threshold_set_is_versioned_hashed_and_labelled(ts):
+    """Proves that the threshold file has a version, a 64-character SHA-256 hash and the UNCALIBRATED label."""
     assert ts.version and len(ts.sha256) == 64
     assert "UNCALIBRATED" in ts.data["calibration_status"]
     lcr_rules = {r.rule_id: (r.status, r.value) for r in ts.for_indicator("EWI-01")}
@@ -176,6 +188,7 @@ def test_threshold_set_is_versioned_hashed_and_labelled(ts):
     (0.99, 0.99, 0.0, "RED"),  # firm not subject: internal LCR-equivalent, RED not BREACH
 ])
 def test_lcr_status_levels_and_breach(ts, lcr, proj, subject, status):
+    """Proves the LCR status for each level (GREEN to BREACH), including RED instead of BREACH for a firm not subject to the LCR."""
     r = ST.evaluate_indicator(ts, "EWI-01", {col("EWI-01", "lcr"): lcr, col("EWI-01", "lcr_projected_min"): proj, col("EWI-01", "lcr_subject"): subject})
     assert r["status"] == status
     if status == "RED" and subject == 0.0:
@@ -183,11 +196,13 @@ def test_lcr_status_levels_and_breach(ts, lcr, proj, subject, status):
 
 
 def test_nsfr_breach_and_missing_history(ts):
+    """Proves that NSFR 99.5% for a subject firm is BREACH and that an indicator with no history is N/A, not GREEN."""
     assert ST.evaluate_indicator(ts, "EWI-03", {col("EWI-03", "nsfr"): 0.995, col("EWI-03", "nsfr_subject"): 1.0})["status"] == "BREACH"
     assert ST.evaluate_indicator(ts, "EWI-02", {})["status"] == TH.NOT_AVAILABLE
 
 
 def test_manual_market_inputs_absent_are_not_provided_never_green(ts):
+    """Proves that missing manual market inputs show NOT_PROVIDED, never GREEN."""
     for ind in ("EWI-X1", "EWI-X2", "EWI-X3", "EWI-X4"):
         r = ST.evaluate_indicator(ts, ind, {})
         assert r["status"] == TH.NOT_PROVIDED and r["source"] == "manual input"
@@ -196,6 +211,7 @@ def test_manual_market_inputs_absent_are_not_provided_never_green(ts):
 
 
 def test_overall_state_tiers_and_no_cfp_declaration():
+    """Proves the overall state and tier rules (including 3 ambers in one category = RED) and that no CFP stage is ever declared."""
     def st(d, rows):
         return pd.DataFrame([{"date": d, "indicator_id": i, "status": s, "main_category": c} for i, s, c in rows])
     s = pd.concat([st("d1", [("A", "GREEN", "x")]), st("d2", [("A", "AMBER", "x"), ("B", "AMBER", "y")]),
@@ -218,6 +234,7 @@ def _sums_by_dim(a):
 
 
 def test_attribution_additive_sums_to_change():
+    """Proves that an additive attribution sums to the change: retail -10 and bank -5 give the total -15."""
     prev = _comp([("S", "O.D", "O.D.1", "Retail", 100.0), ("S", "O.D", "O.D.4", "Bank", 50.0)])
     cur = _comp([("S", "O.D", "O.D.1", "Retail", 90.0), ("S", "O.D", "O.D.4", "Bank", 45.0)])
     a = ATT.attribute("EWI-09", ATT.aggregate(cur), ATT.aggregate(prev), "t", "t-1", 1)
@@ -230,6 +247,7 @@ def test_attribution_additive_sums_to_change():
 
 
 def test_attribution_ratio_has_explicit_residual_and_sums_exactly():
+    """Proves that a ratio attribution has an explicit residual row and contributions plus residual equal the change."""
     prev = _comp([("N", "I.A", "I.A.1", "-", 120.0), ("D", "O.D", "O.D.1", "Retail", 100.0)])
     cur = _comp([("N", "I.A", "I.A.1", "-", 100.0), ("D", "O.D", "O.D.1", "Retail", 110.0)])
     a = ATT.attribute("EWI-01", ATT.aggregate(cur), ATT.aggregate(prev), "t", "t-1", 1)
@@ -242,6 +260,7 @@ def test_attribution_ratio_has_explicit_residual_and_sums_exactly():
 
 
 def test_stress_timeline_green_amber_red_in_order(ews_history):
+    """Proves on the generated history that the firm is mostly GREEN before the stress, not RED on its first day, and RED or worse at the end."""
     res, out = ews_history
     ov = res.overall.set_index("date")
     start = res.stress_start
@@ -262,6 +281,7 @@ def test_stress_timeline_green_amber_red_in_order(ews_history):
 
 
 def test_attribution_of_history_sums_to_change(ews_history):
+    """Proves that every attribution in the generated history adds up to its change."""
     res, _ = ews_history
     A = res.attribution
     assert len(A)
@@ -272,6 +292,7 @@ def test_attribution_of_history_sums_to_change(ews_history):
 
 
 def test_breaches_write_audit_events(ews_history, tmp_path):
+    """Proves that RED and BREACH statuses are written to the audit log as THRESHOLD_BREACH records."""
     from liquidity_ews.controls.audit import AuditLog
     from liquidity_ews.ews import run as R
 

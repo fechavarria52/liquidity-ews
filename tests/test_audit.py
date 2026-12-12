@@ -1,4 +1,12 @@
-"""Hash-chained audit log: verification detects edit / delete / reorder / truncation; events fire automatically."""
+"""Hash-chained audit log: verification detects edit / delete / reorder / truncation; events fire automatically.
+
+Why it matters to a reviewer:
+    The audit log is the evidence trail. Each record carries a hash (a short
+    fingerprint of its contents) that includes the previous record's hash, so
+    records form a chain. These tests tamper with the file in every way (edit,
+    edit with a recomputed hash, delete, reorder, truncate) and prove the check
+    catches it, and that key events are logged without anyone having to remember.
+"""
 
 from __future__ import annotations
 
@@ -25,6 +33,7 @@ def _lines(a):
 
 
 def test_chain_ok_and_schema(tmp_path):
+    """Proves that an untouched log of 5 records verifies and each record has the required fields."""
     a = _log(tmp_path)
     v = a.verify_chain()
     assert v.ok and v.n_records == 5
@@ -42,6 +51,7 @@ def test_chain_ok_and_schema(tmp_path):
 
 
 def test_detects_edit(tmp_path):
+    """Proves that editing one field of a stored record is detected."""
     a = _log(tmp_path)
     ls = _lines(a)
     r = json.loads(ls[2])
@@ -53,6 +63,7 @@ def test_detects_edit(tmp_path):
 
 
 def test_detects_edit_with_recomputed_hash(tmp_path):
+    """Proves that an edit is still detected when the forger recomputes that record's own hash (the next link breaks)."""
     from liquidity_ews.controls.audit import record_hash
     a = _log(tmp_path)
     ls = _lines(a)
@@ -65,6 +76,7 @@ def test_detects_edit_with_recomputed_hash(tmp_path):
 
 
 def test_detects_delete_middle_and_tail(tmp_path):
+    """Proves that deleting a record in the middle or at the end is detected."""
     a = _log(tmp_path)
     ls = _lines(a)
     a.path.write_text("\n".join(ls[:2] + ls[3:]) + "\n")
@@ -80,6 +92,7 @@ def test_detects_delete_middle_and_tail(tmp_path):
 
 
 def test_detects_reorder(tmp_path):
+    """Proves that swapping two records is detected."""
     a = _log(tmp_path)
     ls = _lines(a)
     ls[1], ls[2] = ls[2], ls[1]
@@ -89,6 +102,7 @@ def test_detects_reorder(tmp_path):
 
 
 def test_assumption_change_event(tmp_path):
+    """Proves that a governed file is registered once, an unchanged file logs nothing, and a change is logged as ASSUMPTION_CHANGE with actor and reason."""
     a = AuditLog(tmp_path / "audit")
     f = tmp_path / "assumptions.csv"
     f.write_text("scenario,rate\nBAU,0.10\n")
@@ -109,6 +123,7 @@ def test_assumption_change_event(tmp_path):
 
 
 def test_override_event_maker_checker_and_expiry(tmp_path):
+    """Proves that an override needs a different approver (maker-checker) and an expiry, and stops applying after it."""
     a = AuditLog(tmp_path / "audit")
     exp = (dt.date.today() + dt.timedelta(days=5)).isoformat()
     with pytest.raises(AuditError, match="maker-checker"):
@@ -127,6 +142,7 @@ def test_override_event_maker_checker_and_expiry(tmp_path):
 
 
 def test_ilst_run_and_breach_events(tmp_path, firm):
+    """Proves that an ILST run is logged with snapshot, configuration and output hashes, and that short survival and a buffer shortfall are logged as breaches."""
     snap = snapshot(deposits=[{"maturity_amount": 1000.0, "maturity_bucket": "Open"}])
     cfg = schema.load_config(write_config(tmp_path / "cfg", [scenario(deposit_curve={10: 0.5})]))
     res = run_ilst(snap, firm, cfg, snapshot_hash="abc123")

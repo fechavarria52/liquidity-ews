@@ -1,4 +1,12 @@
-"""Reconciliation control: passes on generated data, detects > $0.01, ignores < $0.01, blocks publication."""
+"""Reconciliation control: passes on generated data, detects > $0.01, ignores < $0.01, blocks publication.
+
+Why it matters to a reviewer:
+    The reconciliation re-adds the ratios from the raw CSVs with Decimal (exact
+    decimal arithmetic, no binary rounding) by separate code. These tests prove it
+    agrees with the engine on real generated data, catches a 2-cent difference,
+    ignores a half-cent one, and blocks publication when it fails (Decisions D-92,
+    D-93, D-111).
+"""
 
 from __future__ import annotations
 
@@ -40,6 +48,7 @@ def _run(parts, lcr=None, nsfr=None, raw=None, detail=False):
 
 
 def test_passes_on_generated_sample_dates(generated, firm):
+    """Proves that the reconciliation passes on the first, middle and last generated dates."""
     data, man = generated
     dates = [man["snapshots"][0]["date"], man["snapshots"][len(man["snapshots"]) // 2]["date"], man["snapshots"][-1]["date"]]
     for d in dates:
@@ -54,6 +63,7 @@ def test_passes_on_generated_sample_dates(generated, firm):
 
 
 def test_decimal_units():
+    """Proves the Decimal helpers: exact conversion, float error far below a cent, and MIN(Maturity Amount, Collateral Value) = 80.00."""
     # one cent in data units (USD millions) is 1e-8: the comparison is done on exact Decimals of both sides
     assert R.D("1234.56") == Decimal("1234.56")
     assert (R.D(0.1) - Decimal("0.1")) * R.UNITS_PER_USD < Decimal("1e-10")  # float representation error far below a cent
@@ -61,6 +71,7 @@ def test_decimal_units():
 
 
 def test_detects_two_cent_line_discrepancy_and_ignores_half_cent(parts):
+    """Proves that a 2-cent change on one line fails (either sign) and a half-cent change passes ($0.01 tolerance)."""
     d, raw, dr, *_ = parts
     for delta, should_fail in ((TWO_CENTS, True), (-TWO_CENTS, True), (HALF_CENT, False)):
         lcr = copy.copy(dr.lcr)
@@ -77,6 +88,7 @@ def test_detects_two_cent_line_discrepancy_and_ignores_half_cent(parts):
 
 
 def test_detects_record_and_total_discrepancies(parts):
+    """Proves that a changed record amount and a changed total are both caught."""
     d, raw, dr, *_ = parts
     lcr = copy.copy(dr.lcr)
     lcr.records = dr.lcr.records.copy()
@@ -95,6 +107,7 @@ def test_detects_record_and_total_discrepancies(parts):
 
 
 def test_detects_missing_record_and_raw_change(parts):
+    """Proves that a record dropped between source and engine, or a changed raw value, is caught."""
     d, raw, dr, *_ = parts
     raw2 = {t: list(rows) for t, rows in raw.items()}
     raw2["O.D"] = raw2["O.D"][1:]  # a record dropped between source and engine
@@ -108,6 +121,7 @@ def test_detects_missing_record_and_raw_change(parts):
 
 
 def test_ratios_cli_publication_gate(generated, tmp_path, monkeypatch, capsys):
+    """Proves that the ratios command refuses to publish (exit 3) when reconciliation fails, unless an approved override exists."""
     data, man = generated
     d = man["snapshots"][-1]["date"]
     audit_dir = tmp_path / "audit"
@@ -146,6 +160,7 @@ def test_ratios_cli_publication_gate(generated, tmp_path, monkeypatch, capsys):
 # ----------------------------------------------------------------------------- lineage
 @pytest.mark.parametrize("metric", ["lcr.outflows", "lcr.inflows", "nsfr.asf", "nsfr.rsf", "lcr.line:LCR001"])
 def test_trace_records_sum_to_reported_number(generated, firm, metric):
+    """Proves that the records returned by lineage tracing add up exactly to the reported number."""
     from liquidity_ews.controls import lineage
 
     data, man = generated
@@ -160,6 +175,7 @@ def test_trace_records_sum_to_reported_number(generated, firm, metric):
 
 
 def test_trace_ilst_ties_to_stressed_need_and_cli(generated, firm, tmp_path):
+    """Proves that tracing an ILST figure ties to the stressed need and works from the command line."""
     from liquidity_ews.controls import lineage
 
     data, man = generated

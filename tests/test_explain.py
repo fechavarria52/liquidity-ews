@@ -1,4 +1,12 @@
-"""Step 4 explanation layer: payload minimisation, C3 checks, no write path, Anthropic drafter with a stub client."""
+"""Step 4 explanation layer: payload minimisation, C3 checks, no write path, Anthropic drafter with a stub client.
+
+Why it matters to a reviewer:
+    The AI explanation layer must not see record-level data, must not state
+    anything the numbers do not support, and must have no way to change a number
+    or status (Decision D-106). These tests check the payload, each C3 check, the
+    failure paths and the audit trail, using a stub (a stand-in object) instead of
+    a live AI service.
+"""
 
 from __future__ import annotations
 
@@ -40,6 +48,7 @@ def _pick(payloads, with_drivers=True):
 
 
 def test_payload_contains_no_record_or_counterparty_level_fields(payloads, hist):
+    """Proves that every payload passes the allow-list and deny-list checks (no record or counterparty-level data)."""
     assert payloads
     for p in payloads:
         P.validate(p)
@@ -61,6 +70,7 @@ def test_payload_contains_no_record_or_counterparty_level_fields(payloads, hist)
 
 
 def test_template_drafts_pass_c3_on_the_history(hist):
+    """Proves that the template drafter writes one explanation per flag and every one passes C3."""
     ex = XR.run_explanations(hist.status, hist.attribution, hist.wide, hist.thresholds.version, hist.thresholds.data["calibration_status"], overall=hist.overall)
     assert len(ex) == int(hist.status["flagged"].sum())
     assert ex["checks_passed"].all(), ex.loc[~ex["checks_passed"], "checks_json"].head().tolist()
@@ -77,6 +87,7 @@ def _good_ai_text(p):
 
 
 def test_c3_catches_wrong_number_wrong_status_unlisted_driver_and_missing_label(payloads):
+    """Proves that C3 rejects a wrong number, a wrong status, an unlisted driver and a missing label, each on its own."""
     p = _pick(payloads)
     good = f"[{C3.AI_LABEL}] " + _good_ai_text(p)
     assert C3.check(good, p).passed, C3.check(good, p).problems
@@ -116,6 +127,7 @@ class _Stub:
 
 
 def test_anthropic_drafter_with_stub_client(payloads, monkeypatch):
+    """Proves the AI drafter's request (model, prompt, options) and response handling with a stub client."""
     p = _pick(payloads)
     stub = _Stub(text=_good_ai_text(p))
     dr = D.AnthropicDrafter(client=stub)
@@ -140,6 +152,7 @@ def test_anthropic_drafter_with_stub_client(payloads, monkeypatch):
 
 @pytest.mark.parametrize("stub", [_Stub(text="", stop="refusal"), _Stub(exc=RuntimeError("network down")), _Stub(text="", stop="end_turn")])
 def test_failed_draft_is_marked_unavailable_with_template_fallback(payloads, stub):
+    """Proves that a failed AI call gives 'explanation unavailable' with the template text kept as fallback."""
     p = _pick(payloads)
     rec = XR.explain_one(p, D.AnthropicDrafter(client=stub))
     assert rec.explanation_state == "UNAVAILABLE" and rec.explanation_text == XR.UNAVAILABLE
@@ -148,6 +161,7 @@ def test_failed_draft_is_marked_unavailable_with_template_fallback(payloads, stu
 
 
 def test_c3_failure_keeps_rejected_draft_and_marks_unavailable(payloads):
+    """Proves that a draft quoting an unsupported number (777.77%) is rejected, kept for audit and marked unavailable."""
     p = _pick(payloads)
     rec = XR.explain_one(p, D.AnthropicDrafter(client=_Stub(text=_good_ai_text(p).replace(p["current"]["value_text"], "777.77%"))))
     assert rec.explanation_state == "UNAVAILABLE" and "777.77%" in rec.rejected_draft and rec.error == "C3 check failed"
@@ -189,6 +203,7 @@ def test_no_write_path_from_draft_to_numbers_statuses_thresholds(hist, payloads,
 
 
 def test_explanations_logged_to_audit(hist, tmp_path):
+    """Proves that every explanation is logged as an EXPLANATION_DRAFT audit record."""
     from liquidity_ews.controls.audit import AuditLog
 
     ex = XR.run_explanations(hist.status, hist.attribution, hist.wide, hist.thresholds.version, "x", overall=hist.overall, dates=[hist.status["date"].max()])

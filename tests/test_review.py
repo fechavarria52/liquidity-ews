@@ -1,5 +1,13 @@
 """Step 4 reviewer workflow: decisions, separation of duties, override with a distinct 2LoD approver, expiry,
-governed vs computed status, SLA, CFP stage only by a human, audit chain intact, synthetic seeds."""
+governed vs computed status, SLA, CFP stage only by a human, audit chain intact, synthetic seeds.
+
+Why it matters to a reviewer:
+    The review workflow is a control: a person on the first line decides, a
+    different person on the second line approves, the computed status is never
+    changed, and only a named authority can record a CFP stage (Decision D-107).
+    These tests try each forbidden action and check it is refused, and that the
+    audit chain stays intact.
+"""
 
 from __future__ import annotations
 
@@ -36,6 +44,7 @@ def _item(a, q, date, ind):
 
 
 def test_queue_items_sla_and_approval_flags(env):
+    """Proves that the queue has one item per flag with the right SLA deadline and approval and comment flags."""
     a, q, st, roles = env
     assert len(q) == 8
     it = q[(q["indicator_id"] == "EWI-23")].iloc[0]
@@ -44,6 +53,7 @@ def test_queue_items_sla_and_approval_flags(env):
 
 
 def test_override_needs_distinct_2lod_approver_and_keeps_computed_status(env):
+    """Proves that an override takes effect only after a different 2LoD approver, and the computed status stays unchanged beside it."""
     a, q, st, roles = env
     it = _item(a, q, "2026-11-09", "EWI-23")
     kw = dict(comment="settlement timing", reason_code="TIMING_ONE_OFF", justification="VM returned T+1", governed_status="AMBER", expiry="2026-11-13",
@@ -79,6 +89,7 @@ def test_override_needs_distinct_2lod_approver_and_keeps_computed_status(env):
 
 
 def test_reviewer_cannot_approve_own_decision(env, tmp_path):
+    """Proves that a reviewer cannot approve their own decision (maker-checker), even if later given a 2LoD role."""
     a, q, st, _ = env
     import yaml
 
@@ -96,6 +107,7 @@ def test_reviewer_cannot_approve_own_decision(env, tmp_path):
 
 
 def test_edit_explanation_is_versioned_with_diff_and_ai_draft_retained(env):
+    """Proves that an edited explanation becomes version 2 with a stored diff, and the AI draft is kept."""
     a, q, _, roles = env
     q = q.copy()
     q["explanation_text"] = "[AI-drafted; not reviewed] Draft v1."
@@ -109,6 +121,7 @@ def test_edit_explanation_is_versioned_with_diff_and_ai_draft_retained(env):
 
 
 def test_escalation_rerun_and_cfp_stage_only_by_human_authority(env):
+    """Proves escalation and rerun requests, and that only a CFP_AUTHORITY user can record a CFP stage."""
     a, q, _, roles = env
     it = _item(a, q, "2026-11-10", "EWI-24")
     r = W.decide(a, it, "t.reviewer1", "ESCALATE", "worsening", roles=roles, now="2026-11-11T05:00:00+00:00")
@@ -130,6 +143,7 @@ def test_escalation_rerun_and_cfp_stage_only_by_human_authority(env):
 
 
 def test_synthetic_seeds_are_labelled_and_chain_intact(ews_history, tmp_path):
+    """Proves that seeded decisions are labelled synthetic and the audit chain still verifies."""
     res, _ = ews_history
     q = W.build_queue(res.status, res.overall, res.run_id)
     a = AuditLog(tmp_path)
@@ -142,6 +156,7 @@ def test_synthetic_seeds_are_labelled_and_chain_intact(ews_history, tmp_path):
 
 
 def test_band_widening_sign_off_in_reviewer_data(tmp_path):
+    """Proves that the band-widening assumption change (IC-01) is acknowledged by 1LoD and approved by a different 2LoD user."""
     from liquidity_ews.forecast.band_calibration import INTERIM_CONTROL_LABEL
 
     a = AuditLog(tmp_path)
