@@ -1,6 +1,20 @@
-"""Firm configuration (``config/firm.yaml``) and the category-driven derivations.
+"""Load the firm configuration (``config/firm.yaml``) and derive the category-driven regulatory settings.
 
-Derived quantities and their sources:
+Plain-English summary:
+    The firm's facts (name, Category I-IV, BHC or IHC, average wSTWF, reserve
+    balance requirement, as-of date, legal entities) are kept in a YAML file
+    (YAML: a plain-text settings format of "key: value" lines and indented
+    lists). This module reads that file into a ``FirmConfig`` object, checks
+    it, and derives from it everything the rules make depend on the
+    category: whether the LCR / NSFR apply, the outflow adjustment percentage
+    (OAP), the RSF adjustment percentage, the LCR calculation frequency, the
+    FR 2052a reporting frequency and the Appendix IV-b bucket tailoring group.
+
+    What goes in: ``config/firm.yaml``. What comes out: a frozen
+    ``FirmConfig`` the engines read. It does not compute any ratio.
+
+Regulatory basis:
+    Derived quantities and their sources:
 
 * LCR outflow adjustment percentage - 12 CFR 249.30(c) Table 1 (spec 02 §1);
 * NSFR RSF adjustment percentage - 12 CFR 249.105(b) Table 1 (spec 03 §1.2);
@@ -14,6 +28,21 @@ billions; "$75bn" tests are ``>= 75`` and "$50bn" tests are ``>= 50``, following
 the rule text ("$75 billion or more", "$50 billion or more"). Exactly $50bn
 therefore makes a Category IV firm subject to the LCR/NSFR at 70% and places it
 in Appendix IV-b group (2), which IV-b itself leaves unassigned (">" vs "<").
+
+    Decisions D-11 (threshold edges), D-12 (consolidated subsidiary of a
+    Category III firm), D-13 (reporting frequency), D-45 and D-53 (OAP, not
+    subject).
+
+How it fits:
+    Every command loads the firm configuration first; lcr.py reads
+    ``lcr_outflow_adjustment_pct`` and ``reserve_balance_requirement_mn``,
+    nsfr.py reads ``nsfr_rsf_adjustment_pct``, rules.py reads the legal-entity
+    master, schema.py reads the tailoring group and field reliefs.
+
+Note on parameters: the category thresholds ($50bn, $75bn) and the Table 1
+percentages (100% / 85% / 70%) are written in this module, with their cites,
+rather than in a reference file. The firm-specific inputs (category, average
+wSTWF, reserve balance requirement) come from ``config/firm.yaml``.
 """
 
 from __future__ import annotations
@@ -29,6 +58,9 @@ from . import bizdays, vocab
 
 CATEGORIES = ("I", "II", "III", "IV")
 ENTITY_TYPES = ("BHC", "IHC")
+# Average wSTWF thresholds in USD billions (Decision D-11): "$75 billion or more"
+# (12 CFR 249.30(c), 249.105(b); FR 2052a daily reporting for Category III) and
+# "$50 billion or more" (12 CFR 249.1(b)(1), Category IV applicability).
 WSTWF_DAILY_THRESHOLD_BN = 75.0
 WSTWF_CAT4_THRESHOLD_BN = 50.0
 
@@ -37,6 +69,9 @@ class ConfigError(ValueError):
     """Raised for an invalid or inconsistent firm configuration."""
 
 
+# Reading tip: ``@dataclass(frozen=True)`` is a decorator (a line starting with @
+# that adds behaviour to the definition below) making the class a dataclass (a
+# simple named container for related fields) that cannot be changed once built.
 @dataclass(frozen=True)
 class LegalEntity:
     """A legal entity in the firm's legal-entity master.
@@ -62,12 +97,19 @@ class ReportingFrequency:
     due_basis: str  # "business" (T+2) or "calendar" (T+10)
 
     def __str__(self) -> str:
+        """Short text form, e.g. "monthly T+2" (``__str__`` is what ``str(x)`` and printing use)."""
         return f"{self.frequency} T+{self.due_days}"
 
 
 @dataclass(frozen=True)
 class FirmConfig:
-    """Firm-level configuration. Amounts in the data are USD millions; wSTWF here is USD billions."""
+    """Firm-level configuration. Amounts in the data are USD millions; wSTWF here is USD billions.
+
+    The fields are read from ``config/firm.yaml``; the ``@property`` methods
+    below derive the regulatory settings from them. Reading tip: a
+    ``@property`` is a method read like a field, without brackets:
+    ``firm.lcr_outflow_adjustment_pct``, not ``firm.lcr_outflow_adjustment_pct()``.
+    """
 
     name: str
     category: str
@@ -83,6 +125,7 @@ class FirmConfig:
     legal_entities: tuple[LegalEntity, ...] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
+        """Check the configuration as soon as it is created; any inconsistency raises ``ConfigError``."""
         if self.category not in CATEGORIES:
             raise ConfigError(f"category must be one of {CATEGORIES}, got {self.category!r}")
         if self.entity_type not in ENTITY_TYPES:
@@ -115,6 +158,14 @@ class FirmConfig:
         return self.lcr_applicable
 
     def _adjustment_pct(self) -> float | None:
+        """Table 1 percentage shared by the OAP (§249.30(c)) and the RSF adjustment (§249.105(b)).
+
+        Why: both tables tailor the requirement by category in the same way
+        (spec 02 §1, spec 03 §1.2; Decisions D-12, D-53).
+        Example: Category III with average wSTWF of $60bn -> 0.85; the same
+        firm at $75bn -> 1.00; Category IV at $40bn -> None (not subject).
+        The percentages 1.00 / 0.85 / 0.70 are the Table 1 values, written here.
+        """
         if self.category in ("I", "II"):
             return 1.00
         if self.category == "III":
@@ -185,6 +236,7 @@ class FirmConfig:
 
     # ------------------------------------------------------------ legal entities
     def entity(self, name: str) -> LegalEntity:
+        """Look up one legal entity by name; raises ``ConfigError`` if it is not in the master."""
         for e in self.legal_entities:
             if e.name == name:
                 return e
@@ -222,6 +274,7 @@ class FirmConfig:
 
 
 def _parse_date(v: Any) -> dt.date:
+    """Accept a date written in the YAML as a date or as "YYYY-MM-DD" text."""
     if isinstance(v, dt.datetime):
         return v.date()
     if isinstance(v, dt.date):
@@ -231,6 +284,7 @@ def _parse_date(v: Any) -> dt.date:
     raise ConfigError(f"as_of_date must be an ISO date, got {v!r}")
 
 
+# The only keys allowed under ``firm:``; a misspelt key is an error, not silently ignored.
 _FIRM_KEYS = {
     "name", "category", "entity_type", "avg_wstwf_bn", "reserve_balance_requirement_mn", "as_of_date",
     "reporting_currency", "reporting_entity", "reporting_entity_type", "is_consolidated_sub_of_cat3_ge75",
@@ -249,6 +303,8 @@ def firm_from_dict(d: dict[str, Any]) -> FirmConfig:
     entities = []
     for e in d.get("legal_entities", []) or []:
         try:
+            # Reading tip: ``LegalEntity(**e)`` passes each key of the dictionary
+            # ``e`` as a named argument (``**kwargs`` style): name=..., entity_type=...
             entities.append(LegalEntity(**e))
         except TypeError as exc:
             raise ConfigError(f"invalid legal entity {e!r}: {exc}") from exc
@@ -269,6 +325,12 @@ def firm_from_dict(d: dict[str, Any]) -> FirmConfig:
 
 
 def load_yaml(path: str | Path) -> dict[str, Any]:
+    """Read a YAML file into a dictionary; the top level must be a mapping (key: value pairs).
+
+    Reading tip: ``with open(...) as fh:`` opens the file and closes it again
+    automatically when the indented block ends (a context manager).
+    ``yaml.safe_load`` reads YAML without running any code embedded in it.
+    """
     with open(path, encoding="utf-8") as fh:
         data = yaml.safe_load(fh)
     if not isinstance(data, dict):
@@ -284,4 +346,5 @@ def load_firm_config(path: str | Path) -> FirmConfig:
     return firm_from_dict(data["firm"])
 
 
+# Default location, relative to the folder the command is run from (the repository root).
 DEFAULT_CONFIG_PATH = Path("config/firm.yaml")

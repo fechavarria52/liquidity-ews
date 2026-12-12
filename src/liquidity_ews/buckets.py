@@ -1,4 +1,26 @@
-"""FR 2052a maturity buckets (Appendix IV-a) and the tailoring rules of Appendix IV-b.
+"""Work with FR 2052a maturity buckets (Appendix IV-a) and the bucket tailoring rules of Appendix IV-b.
+
+Plain-English summary:
+    FR 2052a does not report exact maturity dates; it reports a maturity
+    bucket per record ("Open", "Day 1" ... "Day 60", "61 - 67 Days", ...,
+    ">5 Yr", "Perpetual": 76 labels). This module knows every label, its
+    order and its calendar-day range, and groups labels into the sets the
+    rules use (LCR "within 30 days", NSFR "less than six months", FR Y-15
+    columns). It also says which buckets a firm may use after the Appendix
+    IV-b tailoring.
+
+    What goes in: bucket labels or day counts. What comes out: day ranges,
+    labels, True/False tests and sets of labels. It does not read records.
+
+Regulatory basis:
+    Appendix IV-a (bucket list), Appendix IV-b (tailoring by category),
+    §249.31(a)(4) and App VI fn2 (Open counts as within 30 days), App VIII
+    fn2 (Open counts as "less than" six months / one year). Decisions D-10
+    (day bounds) and D-14 (tailoring only on election).
+
+How it fits:
+    Used by validation (schema.py), the rule evaluator (rules.py), the data
+    generator (synth.py), the LCR add-on (lcr.py) and the forecast ladder.
 
 Helpers used by validation, the rule evaluator, the generator and (in step 3)
 the LCR maturity-mismatch add-on and the cash-flow ladder:
@@ -15,6 +37,10 @@ the LCR maturity-mismatch add-on and the cash-flow ladder:
 Day bounds of the yearly buckets (365/730/1095/1460/1825) are the
 ``maturity_buckets.csv`` convention (365-day years, no leap-day adjustment);
 see ``docs/decisions.md`` D-10.
+
+Reading tip: a tuple such as ``("a", "b")`` is a fixed list; a frozenset is an
+unchangeable set used for fast "is this label in the group?" tests;
+``DAY_BUCKETS[:30]`` is slicing ("the first 30 items").
 """
 
 from __future__ import annotations
@@ -28,6 +54,7 @@ PERPETUAL = "Perpetual"
 
 
 def _load() -> tuple[tuple[str, ...], dict[str, tuple[int | None, int | None]], dict[str, int]]:
+    """Read ``reference/maturity_buckets.csv``: (labels in order, label -> (from day, to day), label -> position)."""
     df = ref.maturity_buckets()
     labels: list[str] = []
     ranges: dict[str, tuple[int | None, int | None]] = {}
@@ -42,7 +69,12 @@ def _load() -> tuple[tuple[str, ...], dict[str, tuple[int | None, int | None]], 
     return tuple(labels), ranges, order
 
 
+# Loaded once when the module is first imported. The groups below are spelled
+# out so the assert can check that the reference CSV has exactly the Appendix
+# IV-a order. ``assert condition, message`` stops the program if the condition is False.
 BUCKETS, _RANGES, _ORDER = _load()
+# Reading tip: ``tuple(f"Day {i}" for i in range(1, 61))`` builds "Day 1" ... "Day 60";
+# f"..." is an f-string (text with a value inserted in {braces}), ``range(1, 61)`` is 1 to 60.
 DAY_BUCKETS: tuple[str, ...] = tuple(f"Day {i}" for i in range(1, 61))
 WEEKLY_BUCKETS: tuple[str, ...] = ("61 - 67 Days", "68 - 74 Days", "75 - 82 Days", "83 - 90 Days")
 MONTHLY_BUCKETS: tuple[str, ...] = ("91 - 120 Days", "121 - 150 Days", "151 - 179 Days")
@@ -85,6 +117,7 @@ class UnknownBucketError(ValueError):
 
 
 def _check(label: str) -> None:
+    """Raise ``UnknownBucketError`` if ``label`` is not one of the 76 Appendix IV-a labels."""
     if label not in _ORDER:
         raise UnknownBucketError(f"{label!r} is not an FR 2052a maturity bucket (Appendix IV-a)")
 
@@ -117,6 +150,7 @@ def is_le30(label: str) -> bool:
 
 
 def is_open(label: str) -> bool:
+    """True for the "Open" bucket (no contractual maturity, callable on demand)."""
     return label == OPEN
 
 
@@ -125,6 +159,8 @@ def bucket_for_days(days: int) -> str:
 
     ``days <= 0`` is not a valid residual maturity for a term item (it would be
     Open or matured) and raises ValueError; use :data:`OPEN` explicitly.
+
+    Example: 12 -> "Day 12"; 65 -> "61 - 67 Days"; 400 -> ">= 1 Yr <= 2 Yr".
     """
     if days <= 0:
         raise ValueError(f"residual maturity must be >= 1 calendar day, got {days}")
@@ -137,13 +173,21 @@ def bucket_for_days(days: int) -> str:
     raise AssertionError("unreachable")  # pragma: no cover
 
 
+# Reading tip: ``@lru_cache`` is a decorator that remembers a function's result
+# after the first call, so this lookup table is built only once.
 @lru_cache(maxsize=None)
 def _days_lookup(max_days: int = 4000) -> tuple[str, ...]:
+    """Precomputed table: position d holds the bucket for d days (position 0 = Open)."""
     return tuple([OPEN] + [bucket_for_days(d) for d in range(1, max_days + 1)])
 
 
 def buckets_for_days_array(days: "list[int] | object") -> list[str]:
-    """Vectorised :func:`bucket_for_days` for an iterable of positive ints (fast path)."""
+    """Vectorised :func:`bucket_for_days` for an iterable of positive ints (fast path).
+
+    "Vectorised" here means "for a whole list at once"; it uses the lookup
+    table above instead of searching the ranges for every value.
+    "# type: ignore" below silences a type-checker warning; it changes nothing at run time.
+    """
     table = _days_lookup()
     out = []
     for d in days:  # type: ignore[union-attr]
@@ -159,6 +203,9 @@ def bucket_midpoint_days(label: str) -> float | None:
 
     ``>5 Yr`` uses 7 years (2555 days) by convention; Perpetual returns None.
     Used for weighted-average-maturity indicators (EWI-17).
+
+    Example: "61 - 67 Days" -> 64.0. The 2555-day figure is a modelling
+    convention for an indicator, not a regulatory parameter.
     """
     lo, hi = bucket_range(label)
     if label == PERPETUAL:
@@ -191,12 +238,17 @@ def allowed_buckets(tailoring_group: int, pid: str, aggregate_long: bool) -> fro
     products ``>5 Yr`` for every non-perpetual maturity of one year or more;
     in group 3, I.A.1/I.A.2/I.A.7 use only Open, 271 - 364 Days, >5 Yr and
     Perpetual, and I.U.6/I.S.7 may use only Day 30 and >5 Yr.
+
+    Example: group 2 firm that elected aggregation, outflow product O.W.1: a
+    3-year maturity must be reported as ">= 1 Yr <= 2 Yr". Without the election
+    any label is allowed (Decision D-14).
     """
     if tailoring_group not in (1, 2, 3):
         raise ValueError(f"tailoring_group must be 1, 2 or 3, got {tailoring_group}")
     everything = frozenset(BUCKETS)
     if tailoring_group == 1 or not aggregate_long:
         return everything
+    # Inflow products (PIDs starting "I.") aggregate into ">5 Yr"; outflow and supplemental into ">= 1 Yr <= 2 Yr".
     inflow = pid.startswith("I.")
     long_bucket = ">5 Yr" if inflow else ">= 1 Yr <= 2 Yr"
     allowed = frozenset(WITHIN_1Y + (long_bucket, PERPETUAL))
