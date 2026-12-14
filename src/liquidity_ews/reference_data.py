@@ -50,6 +50,7 @@ REFERENCE_FILES: dict[str, str] = {
     "stwf_mapping": "stwf_mapping.csv",
     "indicators": "indicators.csv",
     "supplementary_rules": "supplementary_rules.csv",
+    "regulatory_parameters": "regulatory_parameters.csv",
 }
 
 #: Expected row counts, asserted on load (the spec states these counts).
@@ -149,6 +150,28 @@ def supplementary_rules() -> pd.DataFrame:
     ``rationale``. See ``docs/decisions.md`` D-50.
     """
     return load("supplementary_rules")
+
+
+def regulatory_parameters() -> pd.DataFrame:
+    """Named supervisory parameters (rates, caps, weights) the engines use outside the mapping tables, each with its cite.
+
+    Why: CLAUDE.md rule 3, no supervisory parameter is hardcoded in an engine.
+    Columns: ``parameter``, ``framework``, ``value``, ``cfr_cite``, ``source``, ``notes``.
+    """
+    return load("regulatory_parameters")
+
+
+def parameter(name: str) -> float:
+    """The value of one named parameter in ``regulatory_parameters.csv`` as a number.
+
+    Example: ``parameter("nsfr_adjustment_fallback_asset_increase_rsf")`` -> 1.0.
+    An unknown or blank name raises ``ReferenceDataError`` instead of guessing.
+    """
+    df = _load_cached("regulatory_parameters")
+    hit = df.loc[df["parameter"] == name, "value"]
+    if len(hit) != 1 or hit.iloc[0] == "":
+        raise ReferenceDataError(f"regulatory_parameters.csv has no single value for {name!r}")
+    return float(hit.iloc[0])
 
 
 def indicators() -> pd.DataFrame:

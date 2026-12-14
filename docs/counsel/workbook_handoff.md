@@ -58,3 +58,7 @@ D-109). Each entry names the sheet, the cells or formula and the exact change.
 ## Q-035 (D-147): OAP / RSF adjustment transitions
 
 No formula change is needed while no transition is configured (the shipped `config/firm.yaml` has `prior_pct` blank, so the applied OAP and RSF adjustment equal Table 1). If a transition is configured, the workbook's OAP and RSF adjustment inputs must take the applied percentage (`lcr oap`, `nsfr rsf_adjustment` in the engine summary), not a Table 1 lookup from category and wSTWF. Optional display: the engine summary now also has `oap_fully_phased`, `lcr_fully_phased`, `rsf_adjustment_fully_phased` and `nsfr_fully_phased`; a side-by-side cell would be `=HQLA / (oap_fully_phased * net_before_oap)`.
+
+## Q-007 (D-148): S.B.6 amount field and unroutable adjustments
+
+`workbook/calc_sheets.py` describes S.B.5 / S.B.6 as routed via their reference fields; no formula reads the S.B.6 field choice directly that I could find, and on the generated data the only S.B.6 reports Maturity Amount alone, so the tie is unaffected. If the workbook re-derives adjustment amounts, it should take S.B.6 from the referenced line's amount field (not Market Value by default) and include the new `ADJ-FB-*` fallback lines (RSF 100% for an asset increase, ASF 0% for a liability increase, ASF 100% on the negative amount for a liability decrease). The note text at calc_sheets.py line 439 could add: "unroutable adjustments take the conservative fallback of D-148".

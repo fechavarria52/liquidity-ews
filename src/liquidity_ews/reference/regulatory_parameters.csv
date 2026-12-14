@@ -1,0 +1,4 @@
+parameter,framework,value,cfr_cite,source,notes
+nsfr_adjustment_fallback_asset_increase_rsf,NSFR,1.00,§249.106(a)(7),"Register Q-007; Decision D-148","Unroutable S.B.5/S.B.6 adjustment that increases an asset: residual RSF factor ('an asset is assigned a 100 percent RSF factor if it is not described in paragraphs (a)(1) through (a)(6)')."
+nsfr_adjustment_fallback_liability_increase_asf,NSFR,0.00,§249.102(a); §249.103,"Register Q-007; Decision D-148","Unroutable adjustment that increases a liability: no ASF credit (conservative; the rule does not address unroutable data)."
+nsfr_adjustment_fallback_liability_decrease_asf,NSFR,1.00,§249.102(a); §249.103,"Register Q-007; Decision D-148","Unroutable adjustment that decreases a liability: deducted from ASF at the highest factor it could carry, so ASF is not left overstated (audit finding F-A-02, resolved)."

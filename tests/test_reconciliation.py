@@ -188,3 +188,26 @@ def test_trace_ilst_ties_to_stressed_need_and_cli(generated, firm, tmp_path):
     assert cli.main(["trace", "--config", str(CONFIG), "--data", str(data), "--date", d, "--metric", "lcr.hqla", "--out", str(out)]) == 0
     assert out.exists()
     assert cli.main(["trace", "--config", str(CONFIG), "--data", str(data), "--metric", "bogus"]) == 2
+
+
+def test_unroutable_adjustment_fallback_reconciles_independently(firm):
+    """Proves that the Decimal re-performance ties an unmatched S.B.6 asset increase at 100% RSF (+40 -> 40), with its own factor copy (D-148)."""
+    import math
+    import sys
+
+    sys.path.insert(0, str(ROOT / "tests"))
+    from test_nsfr import CAPITAL, CP_NFC, snap
+
+    from liquidity_ews import nsfr
+
+    s = snap(S_B=[CAPITAL, {"product": "S.B.6", "maturity_amount": 40.0, "maturity_bucket": ">2 Yr <= 3 Yr", "internal": "N",
+                            "collection_reference": "I.U", "product_reference": "I.U.6", "counterparty": CP_NFC}])
+    res = nsfr.compute_nsfr(s, firm)
+    # The raw view the reconciliation reads: every cell as text, blanks as "".
+    idx = {(t, str(r["record_id"])): {k: ("" if (v is None or (isinstance(v, float) and math.isnan(v))) else str(v)) for k, v in r.items()}
+           for t, df in s.items() for r in df.to_dict("records")}
+    ck = R._Checks("T", keep_passing=False)
+    R.reconcile_nsfr(ck, res, idx)
+    assert ck.failed == 0, ck.rows
+    assert R.independent_factor("ADJ-FB-ASSET-INCREASE+S.B.6") == Decimal("1.00")
+    assert res.rsf_lines_total == pytest.approx(40.0)

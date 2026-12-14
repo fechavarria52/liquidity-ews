@@ -250,3 +250,43 @@ def test_subsidiary_funding_deduction(firm) -> None:
     """Proves that S.L.7 subsidiary funding is deducted from ASF (§249.109): 1,000 - 70 = 930."""
     s = snap(S_B=[CAPITAL], S_L=[{"product": "S.L.7", "market_value": 70.0, "internal": "N"}])
     assert run(firm, s).asf == pytest.approx(1000.0 - 70.0)  # §249.109 / App VIII T114
+
+
+def test_carrying_value_adjustment_uses_the_referenced_line_amount_field(firm) -> None:
+    """Proves that an S.B.6 on a loan is read from Maturity Amount (the loan line's field), not Market Value (D-148)."""
+    # Maturity Amount 50, Market Value 70: the I.U.6 line aggregates Maturity Amount -> RSF 0.85 x (1000 + 50) = 892.5 (not 0.85 x 1070).
+    sb = [CAPITAL, {"product": "S.B.6", "maturity_amount": 50.0, "market_value": 70.0, "maturity_bucket": ">2 Yr <= 3 Yr", "internal": "N",
+                    "collection_reference": "I.U", "product_reference": "I.U.6", "counterparty": CP_NFC, "risk_weight": 1.0}]
+    r = run(firm, snap(S_B=sb, I_U=[loan("I.U.6", CP_NFC, 1000.0, ">2 Yr <= 3 Yr", 1.0)]))
+    assert r.rsf_lines_total == pytest.approx(892.5)
+
+
+def test_unmatched_asset_increase_takes_100_percent_rsf(firm) -> None:
+    """Proves that an S.B.6 asset increase that reaches no RSF line takes the 100% residual factor of §249.106(a)(7) (D-148)."""
+    # The I.U.6 adjustment has no risk weight, so no I.U.6 line matches: +40 x 100% = 40 RSF.
+    sb = [CAPITAL, {"product": "S.B.6", "maturity_amount": 40.0, "maturity_bucket": ">2 Yr <= 3 Yr", "internal": "N",
+                    "collection_reference": "I.U", "product_reference": "I.U.6", "counterparty": CP_NFC}]
+    r = run(firm, snap(S_B=sb))
+    assert r.rsf_lines_total == pytest.approx(40.0)
+    assert {"ADJUSTMENT_UNMATCHED", "ADJUSTMENT_FALLBACK"} <= {f.code for f in r.findings}
+    assert r.records.loc[r.records["record_id"] == "S.B-T002", "rule_id"].tolist() == ["ADJ-FB-ASSET-INCREASE+S.B.6"]
+
+
+def test_unroutable_adjustment_fallback_cases() -> None:
+    """Proves the four fallback cases: asset increase 100% RSF, liability increase 0% ASF, asset decrease excluded, liability decrease -100% ASF (D-148)."""
+    import pandas as pd
+
+    def rec(amt: float) -> pd.Series:
+        return pd.Series({"record_id": "X", "product": "S.B.6", "maturity_amount": amt, "market_value": float("nan"), "currency": "USD"})
+
+    f: list = []
+    up = nsfr._adjustment_fallback(rec(40.0), "asset", f)
+    assert (up["component"], up["weighted_amount"]) == ("RSF", pytest.approx(40.0))
+    li = nsfr._adjustment_fallback(rec(30.0), "liability", f)
+    assert (li["component"], li["weighted_amount"]) == ("ASF", pytest.approx(0.0))
+    assert nsfr._adjustment_fallback(rec(-20.0), "asset", f) is None
+    dn = nsfr._adjustment_fallback(rec(-25.0), "unknown", f)  # unknown side, decrease: treated as a liability, ASF -25 x 100% = -25
+    assert (dn["component"], dn["weighted_amount"]) == ("ASF", pytest.approx(-25.0))
+    # Both fields reported: the larger in size is used (-50, not 30).
+    both = pd.Series({"record_id": "Y", "product": "S.B.6", "maturity_amount": 30.0, "market_value": -50.0, "currency": "USD"})
+    assert nsfr._fallback_amount(both) == -50.0
