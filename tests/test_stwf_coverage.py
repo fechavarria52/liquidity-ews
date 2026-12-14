@@ -76,6 +76,17 @@ def test_item_1d_short_positions_weighted_by_own_column(firm) -> None:
     assert r.table.loc[r.table["item"] == "1.d", "weighted_usd"].sum() == pytest.approx(35.0)
 
 
+def test_dollar_rolls_secured_by_non_hqla_are_item_4(firm) -> None:
+    """Proves that O.S.3 dollar rolls secured by non-HQLA are item 4 funding: 100 Open -> 100, 100 at 45 days -> 75 (D-154)."""
+    def roll(b: str) -> dict:
+        return {"product": "O.S.3", "maturity_amount": 100.0, "maturity_bucket": b, "collateral_class": "A-3", "collateral_value": 100.0,
+                "treasury_control": "Y", "internal": "N", "settlement": "Bilateral", "rehypothecated": "N", "counterparty": "Bank", "currency": "USD"}
+    r = stwf.compute_stwf({"O.S": frame("O.S", [roll("Open"), roll("Day 45")])}, firm)
+    t = r.table.set_index(["item", "column"])
+    assert t.loc[("4", "A"), "weighted_usd"] == pytest.approx(100.0) and t.loc[("4", "B"), "weighted_usd"] == pytest.approx(75.0)
+    assert r.total == pytest.approx(175.0)
+
+
 def test_rolling_average_proxy() -> None:
     """Proves that the rolling average wSTWF proxy equals the average of the quarter-end values used."""
     idx = pd.bdate_range("2025-01-01", "2026-03-31")

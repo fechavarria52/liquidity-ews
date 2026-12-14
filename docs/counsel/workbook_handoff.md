@@ -66,3 +66,7 @@ No formula change is needed while no transition is configured (the shipped `conf
 ## Q-011 (D-153): 180 - 270 Days bucket in FR Y-15 column C
 
 The engine now assigns FR 2052a "180 - 270 Days" records to column C (91 to 180 days) instead of column D. The workbook's STWF_Data tab takes the column per record from the engine (purple, engine-assigned) and the weight from the Rules grid by rule, and the records now match the column C rules, so the wSTWF tab should still tie; this was not verified because the workbook tests were not changed. If any workbook formula or label maps buckets to columns itself, change "180 - 270 Days" from column D to column C. On 2026-12-10 the wSTWF moves from 61,389.4 to 62,633.3; any hardcoded expected value in workbook tests moves with it.
+
+## Q-013 (D-154): dollar rolls secured by non-HQLA in item 4
+
+Four supplementary STWF rules (`SUPP-STWF-004` to `-007`) are scored. If the workbook Rules grid lists only App VII rows, it needs these four rows (item 4, columns A to D, weights 1.00 / 0.75 / 0.50 / 0.25) so that a matched record finds its weight. No record matches them on the generated data, so the tie is unaffected today.
