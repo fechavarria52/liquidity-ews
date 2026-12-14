@@ -70,3 +70,13 @@ The engine now assigns FR 2052a "180 - 270 Days" records to column C (91 to 180 
 ## Q-013 (D-154): dollar rolls secured by non-HQLA in item 4
 
 Four supplementary STWF rules (`SUPP-STWF-004` to `-007`) are scored. If the workbook Rules grid lists only App VII rows, it needs these four rows (item 4, columns A to D, weights 1.00 / 0.75 / 0.50 / 0.25) so that a matched record finds its weight. No record matches them on the generated data, so the tie is unaffected today.
+
+## Result of the final test run
+
+The full suite, including `tests/test_workbook.py` (LibreOffice recalculation), passed
+after all changes: 298 passed, 0 failed. So on the generated test history the workbook
+still ties to the engine; the entries above are the formula changes needed only when the
+new treatments meet data that triggers them (a configured OAP transition, unroutable
+adjustments, failed receivables, Open brokered retail, Open fund shares, non-HQLA dollar
+rolls). No workbook file was edited.
+

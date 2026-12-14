@@ -40,3 +40,11 @@ independent copies in `controls/reconciliation.py`; the category table in
 all 250 dates and 71 columns before and after the move; reconciliation 250 / 250 pass.
 Test added: `test_reference.py::test_regulatory_parameters_are_cited_and_used_by_the_engines`.
 
+## Final checks
+
+- Full test suite: 298 passed, 0 failed (265 before the counsel changes; 33 tests added),
+  322.8 s, including the workbook tests.
+- `reconcile --all`: 250 dates pass, 0 fail, 2,327,840 checks, max variance $0.000057.
+- `audit verify`: OK, 908 records.
+- Headline figures before and after: `docs/counsel/before_after.md`.
+
