@@ -247,3 +247,15 @@ def test_open_brokered_retail_reconciles_independently(firm):
     ck = _recon_hand_built(res, s)
     assert ck.failed == 0, ck.rows
     assert res.asf == pytest.approx(1000.0)
+
+
+def test_open_fund_shares_reconcile_independently(firm):
+    """Proves that the re-performance ties an Open E-7 holding at 85% RSF (100 -> 85) using its own factor copy (D-151)."""
+    from liquidity_ews import nsfr
+
+    tn = _nsfr_test_helpers()
+    s = tn.snap(S_B=[tn.CAPITAL], I_A=[tn.ia("I.A.1", 100.0, "E-7", "Open")])
+    res = nsfr.compute_nsfr(s, firm)
+    ck = _recon_hand_built(res, s)
+    assert ck.failed == 0, ck.rows
+    assert res.rsf_lines_total == pytest.approx(85.0)

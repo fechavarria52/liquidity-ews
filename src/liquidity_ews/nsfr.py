@@ -115,6 +115,10 @@ class NsfrOptions:
     #: non-reciprocal brokered retail deposit (O.D.8) is a day-1 (e)(2) item at 0% (register Q-039, D-150).
     #: False restores the App VIII proxy.
     open_brokered_retail_is_transactional: bool = False
+    #: §249.101(c) / (d): non-HQLA ETFs, fund shares and other equity (E-5 to E-10) reported Open are read as
+    #: perpetual (one year or more, §249.106(a)(6)(iv) 85%) rather than open maturity (App VIII T70, 50%).
+    #: A recommended conservative reading, not settled law (register Q-047 (ii), D-151). False keeps T70.
+    open_fund_equity_is_perpetual: bool = True
 
 
 @dataclass
@@ -547,6 +551,10 @@ def _derivatives(m: pd.DataFrame, snapshot: Mapping[str, pd.DataFrame], ctx: rul
 # Interest payable / receivable re-weighted to the rule text instead of App VIII
 # (Decision D-64, switch ``interest_follows_rule_text``). The factors 50% and 15%
 # are written here, with their cite, because no reference row carries them.
+#: FR 2052a Appendix III collateral classes for ETFs, mutual fund shares and other equity investments
+#: (preferred shares, warrants, options): the classes register Q-047 (ii) names (Decision D-151).
+_FUND_EQUITY_CLASSES = frozenset({"E-5", "E-6", "E-7", "E-8", "E-9", "E-10"})
+
 _INTEREST_OVERRIDES = {
     # rule_id: (counterparty set or None = all matched, maturity token set or None, factor, cite)
     "NSFR-043": (None, None, 0.50, "12 CFR 249.104(d)(1) (rule text; App VIII T43 gives 0%)"),
@@ -665,6 +673,22 @@ def compute_nsfr(
         m.loc[otx, "rule_id"] = m.loc[otx, "rule_id"] + "*NTX"
         findings.append(Finding("assumption", "OPEN_BROKERED_RETAIL_NOT_TRANSACTIONAL", f"{int(otx.sum())} Open non-reciprocal brokered retail deposits weighted at "
                                 f"{f:.0%} (§249.104(e)(2)) instead of App VIII T26 50%: no transactional-account flag (D-150)", float(m.loc[otx, "amount"].sum()), "§249.104(e)(2)"))
+    # Step 6d: non-HQLA fund shares, ETFs and other equity with no stated maturity
+    # (register Q-047 (ii), Decision D-151). App VIII T70 (NSFR-070) gives the
+    # Open bucket of E-5 to E-10 50% under §249.106(a)(4)(iv). Counsel's
+    # recommended, conservative reading treats an instrument with no maturity date
+    # as perpetual, which §249.101(c) treats as maturing in one year or more:
+    # §249.106(a)(6)(iv) 85%. Instruments with a contractual maturity under one
+    # year keep 50%. Lines get "*PERP" appended.
+    perp = (base_id == "NSFR-070") & (m["maturity_bucket"] == "Open") & m["collateral_class"].isin(list(_FUND_EQUITY_CLASSES)) & (m["component"] == "RSF")
+    if perp.any() and options.open_fund_equity_is_perpetual:
+        f = reference_data.parameter("nsfr_open_fund_equity_perpetual_rsf")
+        m.loc[perp, "factor"] = f
+        m.loc[perp, "weighted_amount"] = f * m.loc[perp, "amount"]
+        m.loc[perp, "cfr_cite"] = "12 CFR 249.106(a)(6)(iv); 249.101(c) (no stated maturity read as perpetual; D-151)"
+        m.loc[perp, "rule_id"] = m.loc[perp, "rule_id"] + "*PERP"
+        findings.append(Finding("assumption", "OPEN_FUND_EQUITY_PERPETUAL", f"{int(perp.sum())} Open E-5 to E-10 holdings weighted at {f:.0%} as perpetual "
+                                "(recommended conservative reading; App VIII T70 gives 50%) (D-151)", float(m.loc[perp, "amount"].sum()), "§249.101(c); §249.106(a)(6)(iv)"))
     # Step 7: convert to USD with the fixed synthetic FX rates (Decision D-41).
     m = add_usd(m, ("amount", "weighted_amount"))
     m["weighted_usd"] = m["weighted_amount_usd"]
@@ -733,7 +757,7 @@ def compute_nsfr(
     # Step 14: report any App VIII switch in use, then the completeness check
     # (every record scored or explained, Decision D-35, D-50).
     if (not options.excess_vm_provided or options.dfc_topup == "appendix" or not options.segregated_is_unencumbered or not options.interest_follows_rule_text
-            or not options.aged_fail_receivables or options.open_brokered_retail_is_transactional):
+            or not options.aged_fail_receivables or options.open_brokered_retail_is_transactional or not options.open_fund_equity_is_perpetual):
         findings.append(Finding("info", "APPENDIX_VIII_SWITCHES", f"non-default switches (App VIII behaviour): {dataclasses.asdict(options)}", None, "spec 03 §14.A"))
     cov = rules.coverage_report(evaluation, "NSFR")
     unexpl = cov[cov["reason"].isin(rules.UNEXPLAINED_REASONS)] if not cov.empty else cov

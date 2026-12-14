@@ -321,3 +321,13 @@ def test_open_brokered_retail_deposit_is_not_assumed_transactional(firm) -> None
     assert "OPEN_BROKERED_RETAIL_NOT_TRANSACTIONAL" in {f.code for f in r.findings}
     # App VIII proxy (Open = transactional): 1000 + 0.50 x 100 + 100 = 1150.
     assert run(firm, s, options=nsfr.NsfrOptions(open_brokered_retail_is_transactional=True)).asf == pytest.approx(1150.0)
+
+
+def test_open_fund_shares_read_as_perpetual(firm) -> None:
+    """Proves that an Open non-HQLA mutual fund holding (E-7) takes 85% RSF (perpetual reading) and a 6-month one keeps 50% (D-151)."""
+    # E-7 Open 100 -> 0.85 x 100 = 85; E-7 at 91-120 days 100 -> 0.50 x 100 = 50. RSF lines 135 (before the 85% adjustment percentage).
+    s = snap(S_B=[CAPITAL], I_A=[ia("I.A.1", 100.0, "E-7", "Open"), ia("I.A.1", 100.0, "E-7", "91 - 120 Days")])
+    r = run(firm, s)
+    assert r.rsf_lines_total == pytest.approx(135.0)
+    assert "OPEN_FUND_EQUITY_PERPETUAL" in {f.code for f in r.findings}
+    assert run(firm, s, options=nsfr.NsfrOptions(open_fund_equity_is_perpetual=False)).rsf_lines_total == pytest.approx(100.0)
