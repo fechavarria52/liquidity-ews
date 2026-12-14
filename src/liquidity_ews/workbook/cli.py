@@ -58,7 +58,7 @@ def add_parser(sub, common) -> None:
     p = sub.add_parser("workbook", help="Excel workbook (EUC front end) with live LCR / NSFR / wSTWF formulas, reconciled to the engine")
     common(p)
     p.add_argument("--date", help="as-of date (default: latest snapshot)")
-    p.add_argument("--out", type=Path, default=None, help="output path (default data/workbook/liquidity_ews_<as_of>.xlsx)")
+    p.add_argument("--out", type=Path, default=None, help="output path (default 'data/workbook/2052a EUC <as_of>.xlsx')")
     p.add_argument("--no-recalc", action="store_true", help="skip the LibreOffice recalculation / verification")
     p.add_argument("--proof", action="store_true", help="also run the live-formula proof (category change and rate shocks, about 1 min)")
     p.set_defaults(func=cmd_workbook)

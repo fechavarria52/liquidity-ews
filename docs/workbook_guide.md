@@ -1,6 +1,6 @@
 # Workbook guide for treasury reviewers
 
-`liquidity_ews_<as_of>.xlsx` is the end-user-computing (EUC) front end of the `liquidity_ews` engine. Python is the
+`2052a EUC <as_of>.xlsx` (the "2052a EUC") is the end-user-computing (EUC) front end of the `liquidity_ews` engine. Python is the
 system of record: it writes the FR 2052a records, the engine's rule assignments, the rates and the assumptions into the
 workbook, together with **live formulas that recompute the LCR, NSFR and wSTWF inside Excel**. The Reconciliation tab
 proves that the Excel results equal the engine to the cent.
@@ -11,7 +11,7 @@ proves that the Excel results equal the engine to the cent.
 Build it with
 
 ```bash
-PYTHONPATH=src python -m liquidity_ews workbook --date 2026-12-10            # -> data/workbook/liquidity_ews_2026-12-10.xlsx
+PYTHONPATH=src python -m liquidity_ews workbook --date 2026-12-10            # -> data/workbook/2052a EUC 2026-12-10.xlsx
 PYTHONPATH=src python -m liquidity_ews workbook --date 2026-12-10 --proof    # plus the live-formula proof (about 1 min)
 ```
 

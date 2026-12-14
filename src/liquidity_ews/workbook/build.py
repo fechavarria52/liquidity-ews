@@ -84,10 +84,16 @@ def write(inp: WorkbookInputs, out: str | Path, with_reports: bool = True) -> tu
 
 # ----------------------------------------------------------------------------- generate + verify
 def default_output(as_of: str, root: Path | None = None) -> Path:
-    """Default output path: ``<repo>/data/workbook/liquidity_ews_<as_of>.xlsx``."""
+    """Default output path: ``<repo>/data/workbook/2052a EUC <as_of>.xlsx``.
+
+    Why: Felix named the workbook "2052a EUC" (EUC: end-user computing, a spreadsheet
+    that business staff use beside the system of record). The as-of date stays in the
+    name so a run for one date never overwrites the workbook for another date.
+    Example: as_of "2026-12-10" gives ``data/workbook/2052a EUC 2026-12-10.xlsx``.
+    """
     from ..report_tables import ROOT
 
-    return (root or ROOT) / "data" / "workbook" / f"liquidity_ews_{as_of}.xlsx"
+    return (root or ROOT) / "data" / "workbook" / f"2052a EUC {as_of}.xlsx"
 
 
 def verify_values(values: dict, ctx: cs.Ctx) -> dict:
