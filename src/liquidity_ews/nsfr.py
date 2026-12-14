@@ -228,29 +228,33 @@ def asset_rsf_factor(collateral_class: object) -> float:
     Why: excess variation margin posted (§249.107(b)(3), Decision D-61) and
     agent-cleared initial margin (§249.107(b)(7), Decision D-62) keep the RSF
     factor of the asset posted, and S.DC only tells us its collateral class.
-    Example (RSF factor lookup): collateral class "A-1" (a Level 1 sovereign)
+    Counsel confirms the approach and the 85% default for non-HQLA securities of
+    unknown maturity (register Q-052 refinement (1), Decision D-152); excess
+    cash VM stays at the level 1 factor until the Controller confirms how it is
+    carried (refinement (2), deferred).
+    Example (RSF factor lookup): collateral class "A-1-Q" (a Level 1 sovereign)
     gives 0%; a class starting "E-" (equities) gives 85%; an unknown class
     gives 100%.
 
-    Note: these factors are written in this function, not read from
-    ``reference/nsfr_mapping.csv``, because App VIII has no row for these
-    terms. Each is the factor the cited §249.106 paragraph gives.
+    The factors are read from ``reference/regulatory_parameters.csv``
+    (``nsfr_margin_asset_rsf_*``), because App VIII has no row for these terms.
     """
+    p = reference_data.parameter
     # ``isinstance(x, str)`` checks "is x text?"; a missing class (None / NaN) becomes "".
     cc = collateral_class if isinstance(collateral_class, str) else ""
     # Step 1: HQLA levels, using the collateral sets defined for the rules (Appendix III codes).
     if cc in rules.COLLATERAL_SETS["L1"]:
-        return 0.0
+        return p("nsfr_margin_asset_rsf_level1")
     if cc in rules.COLLATERAL_SETS["L2A"]:
-        return 0.15
+        return p("nsfr_margin_asset_rsf_level2a")
     if cc in rules.COLLATERAL_SETS["L2B"]:
-        return 0.50
+        return p("nsfr_margin_asset_rsf_level2b")
     # Step 2: other securities and equities by the first two characters of the
     # class code (``cc[:2]`` = first two characters): 85%.
     if cc[:2] in ("E-", "IG", "N-", "S-", "G-", "A-", "CB") or cc[:2] == "Y-":
-        return 0.85
+        return p("nsfr_margin_asset_rsf_non_hqla_security")
     # Step 3: everything else (loans, other assets): 100%.
-    return 1.0
+    return p("nsfr_margin_asset_rsf_other")
 
 
 def prepare_snapshot(snapshot: Mapping[str, pd.DataFrame], options: NsfrOptions) -> tuple[dict[str, pd.DataFrame], int]:

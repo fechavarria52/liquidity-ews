@@ -331,3 +331,9 @@ def test_open_fund_shares_read_as_perpetual(firm) -> None:
     assert r.rsf_lines_total == pytest.approx(135.0)
     assert "OPEN_FUND_EQUITY_PERPETUAL" in {f.code for f in r.findings}
     assert run(firm, s, options=nsfr.NsfrOptions(open_fund_equity_is_perpetual=False)).rsf_lines_total == pytest.approx(100.0)
+
+
+def test_margin_asset_factor_defaults_unknown_maturity_non_hqla_to_85_percent() -> None:
+    """Proves that posted margin takes its asset's factor by class: cash 0%, L2A 15%, non-HQLA debt of unknown maturity 85%, loans 100% (D-61, D-152)."""
+    # Excess VM of 100 in each class: A-0-Q (cash) -> 0; G-2-Q (L2A) -> 15; IG-3 (non-HQLA corporate debt) -> 85; L-1 (loans) -> 100.
+    assert [100 * nsfr.asset_rsf_factor(c) for c in ("A-0-Q", "G-2-Q", "IG-3", "L-1")] == pytest.approx([0.0, 15.0, 85.0, 100.0])
