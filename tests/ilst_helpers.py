@@ -30,7 +30,9 @@ SETTINGS: dict[str, Any] = {
         "L2A": {"level": "L2A", "diversification_exempt": True, "collateral_classes": ["G-1-Q"]},
         "L2B": {"level": "L2B", "diversification_exempt": False, "collateral_classes": ["IG-1-Q"]},
     },
-    "buffer": {"need_measure": "day30", "concentration_limit": 0.25, "include_pledged_undrawn_hqla": True},
+    "buffer": {"need_measure": "day30", "concentration_limit": 0.25, "include_pledged_undrawn_hqla": True,
+               "governing_value": "lower_of_discounted_and_monetisable_30d", "exclude_payment_services_collateral": False,
+               "payment_services_sub_products": ["Federal Reserve Bank"]},
     "reverse_stress": {"multiplier_max": 20.0, "tolerance": 1e-6, "max_iter": 200},
     "hqla_sale_priority_post_action": 50,
 }

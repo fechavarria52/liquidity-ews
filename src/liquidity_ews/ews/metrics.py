@@ -368,9 +368,16 @@ def _buffer_components(inp: DateInputs, scenario: str, side: str) -> pd.DataFram
     ba = inp.ilst.buffer["assets"]
     ba = ba[ba["scenario"] == scenario]
     rows = [_row(side, float(r.buffer_value), f"buffer {r.asset_class}", str(r.asset_class)) for r in ba.itertuples(index=False)]
+    # When the 30-day monetisable amount governs (Decision D-141), one more row takes the
+    # discounted values down to the governing buffer, so the rows still add up to it.
+    bs = inp.ilst.buffer["by_scenario"].set_index("scenario")
+    limit = float(bs.loc[scenario, "buffer"]) - float(ba["buffer_value"].sum())
+    if abs(limit) > 1e-9:
+        rows.append(_row(side, limit, "buffer limited to the 30-day monetisable amount", "MONETISATION_LIMIT"))
     c = _cat(rows)
     for i in range(len(c)):
-        c.loc[i, "table"] = "I.A" if c.loc[i, "detail"] != "CASH" else "I.A.3"
+        if c.loc[i, "detail"] != "MONETISATION_LIMIT":
+            c.loc[i, "table"] = "I.A" if c.loc[i, "detail"] != "CASH" else "I.A.3"
     return c
 
 

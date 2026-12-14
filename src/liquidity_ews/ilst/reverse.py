@@ -63,7 +63,7 @@ from typing import Callable
 import numpy as np
 import pandas as pd
 
-from .buffer import buffer_assets
+from .buffer import buffer_assets, governing_buffer
 from .engine import POST, PRE, ScenarioRun, run_scenario
 from .inputs import IlstInputs
 from .schema import IlstConfig
@@ -156,7 +156,9 @@ def solve_buffer(inputs: IlstInputs, cfg: IlstConfig, scenario_id: str) -> Break
     rs = st["reverse_stress"]
     mmax, tol, mi = float(rs["multiplier_max"]), float(rs["tolerance"]), int(rs["max_iter"])
     measure = st["buffer"]["need_measure"]
-    buf = float(buffer_assets(inputs, cfg, cfg.scenario(scenario_id).data)["buffer_value"].sum())
+    ba = buffer_assets(inputs, cfg, cfg.scenario(scenario_id).data)
+    # The governing buffer (lower of discounted value and 30-day monetisable amount, Decision D-141).
+    buf = governing_buffer(float(ba["buffer_value"].sum()), float(ba["monetisable_30d"].sum()), st["buffer"])[0]
 
     def need(m: float) -> float:
         """30-day net stressed need with shocks scaled by m (PRE layer)."""

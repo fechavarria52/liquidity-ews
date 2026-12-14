@@ -27,6 +27,13 @@ buffer:
                                  # (docs/counsel register Q-055; Decision D-140); day30 = cumulative net need on day 30 (literal 252.35(b)(2) reading, always reported)
   concentration_limit: 0.25      # flag a non-exempt asset class above this share of the buffer (252.35(b)(3)(v)); illustrative
   include_pledged_undrawn_hqla: true   # HQLA pledged to a central bank / GSE with no credit extended counts as unencumbered (252.35(b)(3)(ii))
+  # Governing buffer figure (register Q-057; Decision D-141): the lower of the discounted value (252.35(b)(3)(iii)) and the part
+  # monetisable within 30 days under the scenario's caps and lags (252.35(b)(3)(iv)(B)); "discounted_value" = the alternative reading.
+  governing_value: lower_of_discounted_and_monetisable_30d
+  # Optional conservative policy (Q-057, D-141; aligns with 12 CFR 249.3 "Encumbered"): leave out pledged-undrawn HQLA at these
+  # I.A.2 sub-products because it supports access to central-bank payment services. Off until the firm confirms which pledges do.
+  exclude_payment_services_collateral: false
+  payment_services_sub_products: [Federal Reserve Bank]
 reverse_stress:
   multiplier_max: 20.0
   tolerance: 0.0001

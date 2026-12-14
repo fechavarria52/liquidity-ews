@@ -8,6 +8,7 @@ ratios" is for the as-of date 2026-12-10 unless stated. Decisions are in
 | Id | Status | Decision | Files | Tests added | Effect on ratios |
 |---|---|---|---|---|---|
 | Q-055 | done | D-140 | config/ilst/settings.yaml, ilst/buffer.py, ews/metrics.py, docs/decisions.md | test_ilst.py: test_peak_need_measure_sizes_buffer_to_worst_day, test_shipped_settings_use_peak_need_measure | none on 2026-12-10 (peak need = day-30 need in every scenario) |
+| Q-057 | done | D-141 | config/ilst/settings.yaml, ilst/schema.py, ilst/inputs.py, ilst/buffer.py, ilst/reverse.py, ilst/run.py, ews/metrics.py, validation/checks.py, validation/sensitivity.py, validation/report.py, controls/lineage.py, tests/ilst_helpers.py, docs | test_ilst.py: test_governing_buffer_is_lower_of_discounted_and_monetisable, test_payment_services_collateral_can_be_excluded | ILST COMBINED (binding) buffer 49,418.8 to 48,943.5, surplus 4,470.3 to 3,995.0; MARKET_WIDE surplus 30,979.7 to 30,504.4; ratios unchanged |
 
 Not implemented (owner input needed): Q-001, Q-058, Q-064, Q-067, see
 `docs/counsel/owner_decisions_needed.md`.

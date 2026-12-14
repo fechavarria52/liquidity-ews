@@ -58,7 +58,7 @@ from ..controls.audit import AuditLog, hash_frames
 from . import buffer as B
 from . import reverse as R
 from .engine import POST, PRE, ScenarioRun, run_scenario
-from .inputs import IlstInputs, build_inputs
+from .inputs import IlstInputs, build_inputs, payment_services_exclusions
 from .schema import IlstConfig
 
 ILLUSTRATIVE_NOTE = ("All ILST shock parameters, haircuts, daily caps, management-action capacities and thresholds are ILLUSTRATIVE "
@@ -147,7 +147,8 @@ def run_ilst(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, cfg: IlstCo
     """Run the ILST for one date (see the module docstring)."""
     as_of = as_of or str(firm.as_of_date)
     st = cfg.settings.data
-    inp = inputs or build_inputs(snapshot, firm, st["asset_classes"], st["buffer"]["include_pledged_undrawn_hqla"], as_of, snapshot_hash)
+    inp = inputs or build_inputs(snapshot, firm, st["asset_classes"], st["buffer"]["include_pledged_undrawn_hqla"], as_of, snapshot_hash,
+                                 payment_services_exclusions(st["buffer"]))
     sids = scenarios or cfg.scenario_ids()
     # Step 1: fail early on an unknown scenario id (``cfg.scenario`` raises).
     for s in sids:

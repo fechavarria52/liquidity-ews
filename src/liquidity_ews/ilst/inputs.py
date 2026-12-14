@@ -53,7 +53,7 @@ reverse-stress solver:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Mapping
+from typing import Any, Mapping
 
 import numpy as np
 import pandas as pd
@@ -134,9 +134,30 @@ def _attrs(snapshot: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
     return pd.concat(rows, ignore_index=True)
 
 
+def payment_services_exclusions(buffer_settings: Mapping[str, Any]) -> tuple[str, ...]:
+    """I.A.2 sub-products whose pledged-undrawn HQLA is left out of the buffer as payment-services collateral.
+
+    Why: counsel's optional conservative policy (register Q-057, Decision D-141),
+    aligning the Reg YY buffer with the 12 CFR 249.3 "Encumbered" test, which
+    keeps pledged collateral out when it supports access to central-bank payment
+    services. Read from ``buffer`` in config/ilst/settings.yaml; empty when the
+    switch ``exclude_payment_services_collateral`` is off.
+    Example: switch on, list ["Federal Reserve Bank"]: HQLA pledged at the Federal
+    Reserve Bank with no credit drawn no longer counts.
+    """
+    if not buffer_settings.get("exclude_payment_services_collateral"):
+        return ()
+    return tuple(buffer_settings.get("payment_services_sub_products") or ())
+
+
 def build_inputs(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, asset_classes: Mapping[str, Mapping],
-                 include_pledged_undrawn_hqla: bool = True, as_of: str | None = None, snapshot_hash: str | None = None) -> IlstInputs:
-    """Ingest one snapshot for the ILST (see module docstring)."""
+                 include_pledged_undrawn_hqla: bool = True, as_of: str | None = None, snapshot_hash: str | None = None,
+                 payment_services_sub_products: tuple[str, ...] = ()) -> IlstInputs:
+    """Ingest one snapshot for the ILST (see module docstring).
+
+    ``payment_services_sub_products`` (from :func:`payment_services_exclusions`)
+    removes pledged-undrawn HQLA at those I.A.2 sub-products (Decision D-141).
+    """
     as_of = as_of or str(firm.as_of_date)
     # Step 1: the contractual ladder for 365 days, the same as the forecast ladder (Decision D-87).
     lad = L.build_ladder(snapshot, firm, horizon=HORIZON)
@@ -221,7 +242,7 @@ def build_inputs(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, asset_c
     inv = ia[unenc & ia["collateral_class"].isin(list(cls_of))].copy()
     inv["pledged_undrawn"] = False
     if include_pledged_undrawn_hqla:
-        pl = ia[(ia["product"] == "I.A.2") & ia["collateral_class"].isin(list(cls_of))].copy()
+        pl = ia[(ia["product"] == "I.A.2") & ia["collateral_class"].isin(list(cls_of)) & ~ia["sub_product"].isin(list(payment_services_sub_products))].copy()
         pl["pledged_undrawn"] = True
         inv = pd.concat([inv, pl], ignore_index=True)
     inv["asset_class"] = inv["collateral_class"].map(lambda c: cls_of[c][0])

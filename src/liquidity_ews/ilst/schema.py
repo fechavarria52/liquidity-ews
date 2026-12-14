@@ -140,7 +140,9 @@ SETTINGS_SPEC = M({
     "asset_classes": (M({}, extra=M({"collateral_classes": (L(S(), 1), True), "diversification_exempt": (B(), True),
                                      "level": (S(enum=("L1", "L2A", "L2B")), True)})), True),
     "buffer": (M({"need_measure": (S(enum=("day30", "peak")), True), "concentration_limit": (N(0, 1), True),
-                  "include_pledged_undrawn_hqla": (B(), True)}), True),
+                  "include_pledged_undrawn_hqla": (B(), True),
+                  "governing_value": (S(enum=("lower_of_discounted_and_monetisable_30d", "discounted_value")), True),
+                  "exclude_payment_services_collateral": (B(), True), "payment_services_sub_products": (L(S(), 0), True)}), True),
     "reverse_stress": (M({"multiplier_max": (N(1, 1000), True), "tolerance": (N(1e-9, 0.1), True), "max_iter": (I(10, 1000), True)}), True),
     "hqla_sale_priority_post_action": (I(0, 1000), True),
 })

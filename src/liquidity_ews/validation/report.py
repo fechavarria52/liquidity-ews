@@ -50,7 +50,7 @@ from .. import history, storage
 from ..config import FirmConfig
 from ..controls.audit import code_version
 from ..ilst import schema
-from ..ilst.inputs import build_inputs
+from ..ilst.inputs import build_inputs, payment_services_exclusions
 from ..controls import registers as REG
 from . import checks as C, limitations as LIM, sensitivity as S
 
@@ -235,7 +235,8 @@ def run_validation(data_dir: str | Path, firm: FirmConfig, date: str | None = No
     snap = storage.read_snapshot(data_dir, date)
     cfg = schema.load_config(ilst_settings)
     st = cfg.settings.data
-    inputs = build_inputs(snap, f, st["asset_classes"], st["buffer"]["include_pledged_undrawn_hqla"], date)
+    inputs = build_inputs(snap, f, st["asset_classes"], st["buffer"]["include_pledged_undrawn_hqla"], date,
+                          payment_services_sub_products=payment_services_exclusions(st["buffer"]))
     # Step 2: run the four test families (sensitivities, benchmarks, outcomes,
     # stability) and the before / after band comparison.
     base, sens = S.run_sensitivities(snap, f, cfg, date)

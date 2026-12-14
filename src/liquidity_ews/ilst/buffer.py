@@ -53,12 +53,19 @@ Implementation:
   counsel recommends, register Q-055) or ``day30`` (the literal wording:
   cumulative need on day 30); both are always reported and a finding is raised
   when the peak exceeds day 30;
-* buffer = opening cash + sum over asset classes of market value x (1 - the
-  scenario's monetisation haircut); the part monetisable within 30 days under the
-  scenario's daily caps and settlement lags is reported beside it;
+* discounted buffer value = opening cash + sum over asset classes of market
+  value x (1 - the scenario's monetisation haircut) ((b)(3)(iii)); the part
+  monetisable within 30 days under the scenario's daily caps and settlement lags
+  ((b)(3)(iv)(B)) is reported beside it;
+* the governing buffer (column ``buffer``) is the lower of the two
+  (``governing_value: lower_of_discounted_and_monetisable_30d``, Decision D-141,
+  register Q-057), and the surplus is measured on it; the discounted-value surplus
+  is reported beside it (``surplus_discounted_value``). Optionally, pledged HQLA
+  that supports central-bank payment-services access is left out
+  (``exclude_payment_services_collateral``, D-141);
 * binding scenario = the one with the smallest surplus (buffer - need).
 
-    Decisions D-84 (text), D-140 (peak need measure), D-85 (IHC variant), D-80 (all
+    Decisions D-84 (text), D-140 (peak need measure), D-141 (governing buffer), D-85 (IHC variant), D-80 (all
     haircuts, caps and the concentration limit in ``config/ilst/*.yaml`` are
     illustrative and need firm approval).
 
@@ -117,6 +124,23 @@ def buffer_assets(inputs: IlstInputs, cfg: IlstConfig, scenario: dict[str, Any])
     return df
 
 
+def governing_buffer(discounted: float, monetisable_30d: float, buffer_settings: dict[str, Any]) -> tuple[float, str]:
+    """The buffer figure the surplus is measured on, and which basis it is.
+
+    Why: 252.35(b)(3)(iii) values buffer assets at discounted fair value and
+    (b)(3)(iv)(B) requires the firm to "[d]emonstrate the capability to monetize"
+    them under each scenario. Counsel recommends publishing the surplus on the
+    lower of the two (register Q-057, Decision D-141; a recommendation, the rule
+    states no 30-day cap). ``governing_value: discounted_value`` keeps the
+    alternative reading.
+    Example: discounted 49,418.8, monetisable in 30 days 48,943.5: governing
+    48,943.5 on basis "monetisable_30d".
+    """
+    if buffer_settings["governing_value"] == "discounted_value" or monetisable_30d >= discounted:
+        return discounted, "discounted_value"
+    return monetisable_30d, "monetisable_30d"
+
+
 def _need(cum: np.ndarray) -> tuple[float, float, int]:
     """(need at day 30, peak need over days 0..30, day of the peak) from a cumulative net cash-flow path.
 
@@ -173,14 +197,21 @@ def buffer_requirement(inputs: IlstInputs, cfg: IlstConfig, runs: dict[str, Any]
         # Step 2: buffer, surplus and status for this scenario.
         ba = buffer_assets(inputs, cfg, scen).assign(scenario=sid)
         assets.append(ba)
-        buf = float(ba["buffer_value"].sum())
+        # Step 2a: the governing buffer is the lower of the discounted value and the 30-day
+        # monetisable amount (Decision D-141); both stay reported.
+        disc = float(ba["buffer_value"].sum())
         mon30 = float(ba["monetisable_30d"].sum())
+        buf, basis = governing_buffer(disc, mon30, st)
         rows.append({"scenario": sid, "regime": rg, "need_measure": measure, "net_stressed_need_day30": n30, "net_stressed_need_peak": npk,
                      "peak_day": peak_day, "external_need": external, "internal_need": internal, "need": need, "buffer": buf,
-                     "buffer_monetisable_30d": mon30, "surplus": buf - need, "status": "SURPLUS" if buf >= need else "SHORTFALL"})
+                     "buffer_monetisable_30d": mon30, "surplus": buf - need, "status": "SURPLUS" if buf >= need else "SHORTFALL",
+                     "buffer_discounted_value": disc, "surplus_discounted_value": disc - need, "buffer_basis": basis})
         # Step 3: warnings: peak need above day-30 need; buffer not monetisable in time; concentration (252.35(b)(3)(v)).
         if npk > n30 + 1e-6:
             findings.append(Finding("warning", "BUFFER_PEAK_ABOVE_DAY30", f"{sid}: peak 30-day need {npk:,.1f} (day {peak_day}) exceeds the day-30 need {n30:,.1f}", npk - n30, "12 CFR 252.35(b)(2)"))
+        if basis == "monetisable_30d":
+            findings.append(Finding("info", "BUFFER_GOVERNED_BY_MONETISATION", f"{sid}: buffer {disc:,.1f} at discounted value, of which {mon30:,.1f} can be monetised within 30 days; "
+                                    f"the surplus is measured on {mon30:,.1f} (D-141)", disc - mon30, "12 CFR 252.35(b)(3)(iii)-(iv)"))
         if mon30 < need:
             findings.append(Finding("warning", "BUFFER_NOT_MONETISABLE_30D", f"{sid}: only {mon30:,.1f} of the buffer can be monetised within 30 days under the scenario's daily caps (need {need:,.1f})", mon30, "12 CFR 252.35(b)(3)(iv)"))
         lim = float(st["concentration_limit"])

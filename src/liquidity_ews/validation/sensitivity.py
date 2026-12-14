@@ -319,12 +319,13 @@ def run_sensitivities(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, cf
     # Step 1: evaluate the mapping rules once and compute the base metrics.
     sens = sens if sens is not None else default_sensitivities()
     ev = rules.evaluate(snapshot, rules.RuleContext.from_config(firm), supplementary=True)
-    from ..ilst.inputs import build_inputs
+    from ..ilst.inputs import build_inputs, payment_services_exclusions
 
     inp = None
     if cfg is not None:
         st = cfg.settings.data
-        inp = build_inputs(snapshot, firm, st["asset_classes"], st["buffer"]["include_pledged_undrawn_hqla"], as_of)
+        inp = build_inputs(snapshot, firm, st["asset_classes"], st["buffer"]["include_pledged_undrawn_hqla"], as_of,
+                           payment_services_sub_products=payment_services_exclusions(st["buffer"]))
     base = metrics(snapshot, firm, ev, cfg, as_of, ilst_inputs=inp)
     # Step 2: for each sensitivity, apply its change to copies of the inputs and
     # recompute. A firm change (category) needs the rules re-evaluated, since the

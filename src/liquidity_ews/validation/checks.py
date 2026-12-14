@@ -149,13 +149,25 @@ def benchmark_checks(data_dir: Path, firm: FirmConfig, date: str, cfg: schema.Il
     # below the target). Re-running at m* -0.1% and +0.1% must bracket that point.
     # Example: buffer 100; need at 0.999 m* = 99.9 and at 1.001 m* = 100.1, so
     # 99.9 < 100 <= 100.1 passes.
-    # Reading tip: ``lambda m: ...`` is a small unnamed one-line function; here
-    # ``need(m)`` gives the day-30 net stressed need at multiplier m.
+    # Reading tip: a ``def`` inside a function defines a helper that can see the
+    # surrounding variables (``peak``, ``sid``); here ``need(m)`` gives the 30-day net stressed need at multiplier m. The buffer and the
+    # need are re-derived here from the settings, not taken from the solver: the
+    # governing buffer is the lower of the discounted value and the 30-day monetisable
+    # amount (Decision D-141) and the need is the peak or day-30 measure (Decision D-140).
     sid = res.buffer["binding_scenario"]
     bp = RV.solve_buffer(inputs, cfg, sid)
     if bp.status == "FOUND":
-        buf = float(B.buffer_assets(inputs, cfg, cfg.scenario(sid).data)["buffer_value"].sum())
-        need = lambda m: max(0.0, -float(E.run_scenario(inputs, cfg, sid, E.PRE, m).stressed_cum[30]))  # noqa: E731
+        bst = cfg.settings.data["buffer"]
+        ba = B.buffer_assets(inputs, cfg, cfg.scenario(sid).data)
+        buf = float(ba["buffer_value"].sum())
+        if bst["governing_value"] != "discounted_value":
+            buf = min(buf, float(ba["monetisable_30d"].sum()))
+        peak = bst["need_measure"] == "peak"
+
+        def need(m: float) -> float:
+            """Net stressed need at multiplier m: worst day 0..30 (peak) or day 30."""
+            c = E.run_scenario(inputs, cfg, sid, E.PRE, m).stressed_cum[:31]
+            return max(0.0, -float(c.min() if peak else c[30]))
         lo, hi = need(bp.multiplier * 0.999), need(bp.multiplier * 1.001)
         ok = lo < buf <= hi
         rows.append(_row("BM-07", "benchmark", f"Reverse stress ({sid}, buffer): need(m*-0.1%) < buffer <= need(m*+0.1%)", "multiplier m*", bp.multiplier, "bracket within +/-0.1%", ok,

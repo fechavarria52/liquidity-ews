@@ -362,3 +362,38 @@ def test_shipped_settings_use_peak_need_measure():
     """Proves that the shipped ILST settings default the need measure to peak (D-140)."""
     cfg = schema.load_config()
     assert cfg.settings.data["buffer"]["need_measure"] == "peak"
+
+
+def test_governing_buffer_is_lower_of_discounted_and_monetisable(tmp_path, firm):
+    """Proves that the surplus is measured on min(discounted value, 30-day monetisable amount) (D-141, register Q-057)."""
+    # Cash 100 and UST 200 at a 10% haircut, daily cap 5 from day 0 (lag 0): sellable in 30 days = min(200, 5 x 31) = 155.
+    # Discounted buffer = 100 + 200 x 0.9 = 280; monetisable = 100 + 155 x 0.9 = 239.5. CP of 250 matures day 3 and does not roll.
+    snap = snapshot(wholesale=[{"maturity_amount": 250.0, "maturity_bucket": "Day 3"}])
+    cfg, inp = _setup(tmp_path, firm, snap, [scenario(wholesale_curve={1: 1.0}, haircut=0.10, cap=5.0)])
+    row = B.buffer_requirement(inp, cfg)["by_scenario"].iloc[0]
+    assert row["buffer_discounted_value"] == pytest.approx(280.0) and row["buffer_monetisable_30d"] == pytest.approx(239.5)
+    assert row["buffer"] == pytest.approx(239.5) and row["buffer_basis"] == "monetisable_30d"
+    assert row["surplus"] == pytest.approx(239.5 - 250.0) and row["status"] == "SHORTFALL"
+    assert row["surplus_discounted_value"] == pytest.approx(30.0)
+    # The alternative reading (discounted value governs) keeps the surplus of 30.
+    buf = dict(SETTINGS["buffer"], governing_value="discounted_value")
+    cfg2, inp2 = _setup(tmp_path / "alt", firm, snap, [scenario(wholesale_curve={1: 1.0}, haircut=0.10, cap=5.0)], buffer=buf)
+    assert B.buffer_requirement(inp2, cfg2)["by_scenario"].iloc[0]["surplus"] == pytest.approx(30.0)
+
+
+def test_payment_services_collateral_can_be_excluded(firm):
+    """Proves that pledged-undrawn HQLA at a listed I.A.2 sub-product leaves the buffer when the switch is on (D-141)."""
+    from helpers import frame
+    from liquidity_ews.ilst.inputs import payment_services_exclusions
+
+    snap = snapshot()
+    pledged = {"product": "I.A.2", "sub_product": "Federal Reserve Bank", "market_value": 50.0, "lendable_value": 50.0, "maturity_bucket": ">5 Yr",
+               "collateral_class": "A-1-Q", "currency": "USD"}
+    snap["I.A"] = frame("I.A", snap["I.A"].to_dict("records") + [pledged])
+    ac = SETTINGS["asset_classes"]
+    on = dict(SETTINGS["buffer"], exclude_payment_services_collateral=True)
+    assert payment_services_exclusions(SETTINGS["buffer"]) == ()
+    assert payment_services_exclusions(on) == ("Federal Reserve Bank",)
+    kept = build_inputs(snap, firm, ac).inventory["mv_usd"].sum()
+    dropped = build_inputs(snap, firm, ac, payment_services_sub_products=payment_services_exclusions(on)).inventory["mv_usd"].sum()
+    assert kept == pytest.approx(250.0) and dropped == pytest.approx(200.0)

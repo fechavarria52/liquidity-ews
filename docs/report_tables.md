@@ -73,7 +73,7 @@ Shapes below are for as-of 2026-12-10 on the shipped synthetic data (250 dates).
 - `backtest_metrics`: `segment`, `horizon`, `n_forecasts`, `mape`, `bias`, `n_banded`, `coverage`, `coverage_target`, `exceed_below_lower`, `exceed_rate`, `kupiec_lr`, `kupiec_pvalue`, `kupiec_reject_5pct`, `escalate`, `sample`
 - `forecast_projection_summary`: `scenario`, `horizon_days`, `lcr_day0`, `min_lcr`, `day_of_min`, `date_of_min`, `internal_target`, `first_day_below_target`, `first_day_below_100pct`, `lcr_end`, `nsfr_end`, `nsfr_end_day`, `first_day_shortfall`, `min_nsfr`, `nsfr_target`, `first_day_nsfr_below_target`
 - `ilst_headline`: `as_of`, `scenario`, `survival_pre`, `survival_post`, `net_stressed_need_30d`, `buffer`, `surplus`, `status`, `binding`
-- `ilst_buffer`: `scenario`, `regime`, `need_measure`, `net_stressed_need_day30`, `net_stressed_need_peak`, `peak_day`, `external_need`, `internal_need`, `need`, `buffer`, `buffer_monetisable_30d`, `surplus`, `status`, `as_of`, `binding`
+- `ilst_buffer`: `scenario`, `regime`, `need_measure`, `net_stressed_need_day30`, `net_stressed_need_peak`, `peak_day`, `external_need`, `internal_need`, `need`, `buffer` (governing figure, D-141), `buffer_monetisable_30d`, `surplus`, `status`, `buffer_discounted_value`, `surplus_discounted_value`, `buffer_basis`, `as_of`, `binding`
 - `daily_run_gates`: `date`, `gate`, `status`, `seconds`, `detail`
 - `audit_summary`: `event_type`, `n_records`, `chain_verification`
 - `model_inventory`: `inventory_id`, `component`, `module`, `classification`, `sr26_2_mapping`, `sr10_6_anchor`, `owner`, `validator`, `status`, `limitations`, `compensating_controls`, `linked_issues`
