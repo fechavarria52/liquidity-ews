@@ -25,6 +25,7 @@ CONFIG = ROOT / "config" / "firm.yaml"
 
 @pytest.fixture(scope="module")
 def sens(generated, firm):
+    """Fixture: the validation sensitivities on the last test date."""
     data, man = generated
     d = man["snapshots"][-1]["date"]
     return S.run_sensitivities(storage.read_snapshot(data, d), history.firm_for_date(firm, d), schema.load_config(), d)

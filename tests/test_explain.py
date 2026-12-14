@@ -29,18 +29,21 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture(scope="module")
 def hist(ews_history):
+    """Fixture: the EWS history result of the short test history."""
     res, _ = ews_history
     return res
 
 
 @pytest.fixture(scope="module")
 def payloads(hist):
+    """Fixture: explanation payloads for the flagged indicators of the last flagged date."""
     st = hist.status[hist.status["flagged"]]
     d = st["date"].max()
     return XR.build_payloads(hist.status, hist.attribution, hist.wide, hist.thresholds.version, hist.thresholds.data["calibration_status"], hist.overall, dates=[d])
 
 
 def _pick(payloads, with_drivers=True):
+    """Helper: the first payload with named drivers (skips the test if there is none)."""
     for p in payloads:
         if not with_drivers or [a for a in p["attribution"] if a["group"] not in ("(residual)", "(other groups)")]:
             return p
@@ -81,6 +84,7 @@ def test_template_drafts_pass_c3_on_the_history(hist):
 
 
 def _good_ai_text(p):
+    """Helper: an AI-style draft that repeats only the payload's own status, value and top driver (should pass the C3 checks)."""
     c = p["current"]
     drv = next(a for a in p["attribution"] if a["group"] not in ("(residual)", "(other groups)") and a["lag"] == 1)
     return f"The indicator is {c['status']}. The value is {c['value_text']}. The largest driver was {drv['group']} ({drv['contribution_text']})."
@@ -113,12 +117,14 @@ class _Stub:
     """Stub Anthropic client: records the request, returns a canned response (no network)."""
 
     def __init__(self, text=None, stop="end_turn", exc=None):
+        """A fake API client that records each call and returns the given text, stop reason or error."""
         self.calls = []
         self.text, self.stop, self.exc = text, stop, exc
         self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
         self.messages = SimpleNamespace(create=self._create)
 
     def _create(self, **kw):
+        """Fake messages.create: record the call, then raise the error or return a thinking block and a text block."""
         self.calls.append(kw)
         if self.exc:
             raise self.exc
@@ -174,9 +180,11 @@ def test_no_write_path_from_draft_to_numbers_statuses_thresholds(hist, payloads,
     th_hash = hashlib.sha256(Path(hist.thresholds.path).read_bytes()).hexdigest()
 
     class Hostile:
+        """A drafter that tries to change the payload and returns text with numbers that are not in the payload."""
         name, label = "hostile", C3.AI_LABEL
 
         def draft(self, payload_json):
+            """Mutate its own copy of the payload and return a draft the C3 checks must reject."""
             assert isinstance(payload_json, str)
             obj = json.loads(payload_json)
             obj["current"]["status"] = "GREEN"  # mutating its own copy changes nothing

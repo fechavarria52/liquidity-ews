@@ -36,6 +36,7 @@ needs_soffice = pytest.mark.skipif(not HAVE_SOFFICE, reason="LibreOffice (soffic
 
 
 def _shipped(date: str) -> bool:
+    """Helper: True when data/ holds the full logged runs for the date."""
     return (DATA / "manifest.json").exists() and (DATA / "snapshots" / date).exists() and (DATA / "results" / "ews" / "ews_status.csv").exists() \
         and (DATA / "results" / "ilst" / date).exists()
 
@@ -51,6 +52,7 @@ KEY_NAMES = ("LCR", "NSFR", "HQLA", "TNCO", "ASF", "RSF", "OAP")
 # ----------------------------------------------------------------------------- fixtures
 @pytest.fixture(scope="module")
 def asof_book(tmp_path_factory):
+    """Fixture: the full workbook for the as-of date, recalculated when LibreOffice is installed."""
     if not _shipped(AS_OF):
         pytest.skip("shipped data/ not populated")
     out = tmp_path_factory.mktemp("wb") / f"liquidity_ews_{AS_OF}.xlsx"
@@ -60,6 +62,7 @@ def asof_book(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def asof_formulas(asof_book):
+    """Fixture: the full workbook opened with its formulas."""
     return openpyxl.load_workbook(asof_book["path"])
 
 
@@ -168,6 +171,7 @@ def test_input_cells_unlocked_formula_cells_locked(asof_formulas):
 def test_owner_required_texts(asof_formulas):
     """Proves that the texts the owner required (disclaimers, synthetic labels, CFP note) appear on the tabs."""
     def text(sheet):
+        """Helper: all cell values of a tab joined into one text."""
         return " ".join(str(c.value) for row in asof_formulas[sheet].iter_rows() for c in row if c.value is not None)
 
     review = text("Review")

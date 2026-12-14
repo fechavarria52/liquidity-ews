@@ -399,6 +399,7 @@ class SyntheticBank:
 
     # ------------------------------------------------------------------ book
     def _build(self) -> None:  # noqa: C901 - a declarative balance sheet
+        """Create the fictional bank's opening balance sheet, table by table (all amounts synthetic)."""
         A, L = "A", "L"
         Y, N = "Y", "N"
         D = dict
@@ -458,6 +459,7 @@ class SyntheticBank:
 
         # ---------------- I.S: secured lending
         def sl(pid: str, total: float, n: int, cp: str, cc: str, tenor: Any, seg: str, cv: float, side: str | None = A, **kw: Any) -> list[Pos]:
+            """Add secured financing positions (repo, reverse repo, securities lending) with their collateral class and collateral-value ratio."""
             eff = kw.pop("eff", None)
             a = D(counterparty=cp, collateral_class=cc, treasury_control=kw.pop("tc", Y), unencumbered=kw.pop("unenc", Y), settlement=kw.pop("settlement", "Bilateral"), **kw)
             return add(pid, total, n, a, seg, tenor, side, cv_ratio=cv, eff=eff)

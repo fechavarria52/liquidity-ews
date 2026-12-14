@@ -195,6 +195,7 @@ class AuditLog:
     """Append-only, hash-chained audit log in a directory."""
 
     def __init__(self, directory: str | Path) -> None:
+        """Point the log at a folder: the log file, the head file (latest hash) and the blobs folder (stored file copies)."""
         self.dir = Path(directory)
         self.path = self.dir / LOG_NAME
         self.head_path = self.dir / HEAD_NAME

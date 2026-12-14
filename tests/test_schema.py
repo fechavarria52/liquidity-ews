@@ -16,6 +16,7 @@ from helpers import frame
 
 
 def codes(findings: list[schema.Finding]) -> set[str]:
+    """Helper: the error codes in a list of findings."""
     return {f.code for f in findings if f.severity == "error"}
 
 

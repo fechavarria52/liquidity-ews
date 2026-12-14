@@ -148,6 +148,7 @@ class ShockModule:
     owns_tables: tuple[str, ...] = ()
 
     def __init__(self, params: Mapping[str, Any], inputs: IlstInputs, scenario: Mapping[str, Any]) -> None:
+        """Store the module's parameters (from the scenario YAML), the shared ILST inputs and the scenario; ``enabled`` switches the module off."""
         self.params = dict(params)
         self.inputs = inputs
         self.scenario = scenario
@@ -158,6 +159,7 @@ class ShockModule:
         raise NotImplementedError
 
     def _zero(self, horizons: tuple[int, ...]) -> ModuleOutput:
+        """An all-zero result: no stressed flows (used when the module is off or has no records)."""
         return ModuleOutput(self.name, np.zeros(NDAYS), pd.DataFrame(columns=["module", "table", "record_id", "product", "segment", *[f"cum_{h}" for h in horizons]]) if horizons else None)
 
 
@@ -175,13 +177,16 @@ class _LiabilityRunoff(ShockModule):
     """Shared engine of deposit_decay and wholesale_rollover."""
 
     def _records(self) -> pd.DataFrame:
+        """The flow pieces this module owns (Decision D-81), minus any it hands to another module."""
         p = self.inputs.pieces
         return p[(p["owner"] == self.name) & ~self._excluded_mask(p)]
 
     def _excluded_mask(self, p: pd.DataFrame) -> pd.Series:
+        """Pieces to leave out of this module; none by default (DepositDecay overrides this)."""
         return pd.Series(False, index=p.index)
 
     def run(self, multiplier: float = 1.0, horizons: tuple[int, ...] = (), extra: Mapping[str, Any] | None = None) -> ModuleOutput:
+        """Stress the owned liabilities: each piece runs off along its segment's curve, scaled by ``multiplier``; returns the cumulative adjustment per day."""
         if not self.enabled:
             return self._zero(horizons)
         p = self._records()
@@ -201,6 +206,7 @@ class _LiabilityRunoff(ShockModule):
         det = None
         if horizons:
             def cum_at(h: int) -> np.ndarray:
+                """Per-record cumulative adjustment on day ``h`` (for the detail table)."""
                 return a * np.array([_liab_cum(curves[s], int(t))[h] for s, t in zip(seg, T)])
             det = _detail(self.name, p, [s.get("label", f"segment {i}") for i, s in enumerate(segs)], seg, cum_at, horizons)
         return ModuleOutput(self.name, cum, det)
@@ -225,6 +231,7 @@ class DepositDecay(_LiabilityRunoff):
     name = "deposit_decay"
 
     def _excluded_mask(self, p: pd.DataFrame) -> pd.Series:
+        """Leave out trigger deposits when the scenario has a downgrade: collateral_triggers stresses them instead (Decision D-91)."""
         # open trigger deposits move to collateral_triggers when the scenario applies a downgrade
         ct = self.scenario["modules"]["collateral_triggers"]
         if ct["enabled"] and ct["downgrade_notches"] > 0:
@@ -244,6 +251,7 @@ class InflowRollover(ShockModule):
     name = "inflow_rollover"
 
     def run(self, multiplier: float = 1.0, horizons: tuple[int, ...] = (), extra: Mapping[str, Any] | None = None) -> ModuleOutput:
+        """Stress contractual inflows: a share of each maturing inflow is re-lent instead of received, scaled by ``multiplier``; POST actions may stop re-lending from a given day."""
         if not self.enabled:
             return self._zero(horizons)
         p = self.inputs.pieces
@@ -268,6 +276,7 @@ class InflowRollover(ShockModule):
         det = None
         if horizons:
             def cum_at(h: int) -> np.ndarray:
+                """Per-record cumulative adjustment on day ``h`` (for the detail table)."""
                 return a * np.array([_inflow_cum(float(rr), int(t), float(cc), open_in)[h] for rr, t, cc in zip(r, T, curtail)])
             det = _detail(self.name, p, [s.get("label", f"segment {i}") for i, s in enumerate(segs)], seg, cum_at, horizons)
         return ModuleOutput(self.name, cum, det)
@@ -296,6 +305,7 @@ class FacilityDrawdown(ShockModule):
     name = "facility_drawdown"
 
     def run(self, multiplier: float = 1.0, horizons: tuple[int, ...] = (), extra: Mapping[str, Any] | None = None) -> ModuleOutput:
+        """Stress committed facilities: provided lines are drawn along the segment curves; purchased lines count only after day 30 (12 CFR 252.35(a)(5)(iii))."""
         if not self.enabled:
             return self._zero(horizons)
         c = self.inputs.contingent
@@ -352,6 +362,7 @@ class CollateralTriggers(ShockModule):
         return pd.DataFrame(rows, columns=["table", "record_id", "product", "segment", "amount_usd", "start_day", "days", "reversal"])
 
     def run(self, multiplier: float = 1.0, horizons: tuple[int, ...] = (), extra: Mapping[str, Any] | None = None) -> ModuleOutput:
+        """Spread each triggered item (see :meth:`items`) evenly over its posting days from its start day and add the results day by day."""
         if not self.enabled:
             return self._zero(horizons)
         it = self.items(multiplier)

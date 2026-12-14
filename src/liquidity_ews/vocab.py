@@ -189,6 +189,7 @@ def counterparty_aliases() -> dict[str, str]:
 
 @lru_cache(maxsize=None)
 def collateral_classes() -> tuple[str, ...]:
+    """All Appendix III asset category codes, from asset_categories.csv (for example A-1-Q)."""
     return tuple(ref.asset_categories()["code"])
 
 
@@ -200,6 +201,7 @@ def hqla_level_of() -> dict[str, str]:
 
 @lru_cache(maxsize=None)
 def field_value_list(field: str) -> tuple[str, ...]:
+    """The allowed values of one FR 2052a field from field_values.csv; raises KeyError if the file lists none."""
     df = ref.field_values()
     vals = tuple(df.loc[df["field"] == field, "value"])
     if not vals:

@@ -22,6 +22,7 @@ from ilst_helpers import scenario, snapshot, write_config
 
 
 def _log(tmp_path, n=5):
+    """Helper: a fresh audit log with ``n`` ENGINE_RUN records."""
     a = AuditLog(tmp_path / "audit")
     for i in range(n):
         a.append("ENGINE_RUN", f"run {i}", as_of_date="2026-12-10", value=float(i), details={"i": i})
@@ -29,6 +30,7 @@ def _log(tmp_path, n=5):
 
 
 def _lines(a):
+    """Helper: the raw lines of the log file."""
     return a.path.read_text().splitlines()
 
 

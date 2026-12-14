@@ -91,6 +91,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
     t0 = time.time()
 
     def progress(k: int, n: int, d: object) -> None:
+        """Print a progress line every 25 dates and at the end (unless --quiet)."""
         if not args.quiet and (k == n or k % 25 == 0):
             print(f"  {k}/{n} {d}", file=sys.stderr)
 

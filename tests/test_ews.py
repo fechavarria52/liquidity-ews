@@ -30,6 +30,7 @@ OAP = 0.85
 
 
 def _t(rows, amount="maturity_amount"):
+    """Helper: a small table from row dictionaries, in USD, with ``amt`` renamed to the table's amount field."""
     df = pd.DataFrame(rows)
     df["currency"] = "USD"
     if amount not in df:
@@ -38,6 +39,7 @@ def _t(rows, amount="maturity_amount"):
 
 
 def _run(contr, decay, wall):
+    """Helper: a stand-in ILST run with flat contractual and deposit-decay flows and a given wall day."""
     n = 400
     return SimpleNamespace(contractual=np.full(n, contr), modules={"deposit_decay": np.full(n, decay)}, actions_fixed={},
                            stressed_cum=np.full(n, contr + decay), wall_day=wall)
@@ -45,6 +47,7 @@ def _run(contr, decay, wall):
 
 @pytest.fixture(scope="module")
 def hand(firm):
+    """Fixture: a hand-built snapshot whose indicator values can be worked out on paper."""
     snap = {
         "I.A": _t([{"product": "I.A.1", "amt": 100.0}, {"product": "I.A.7", "amt": 25.0}, {"product": "I.A.3", "amt": 40.0}], "market_value"),
         "O.D": _t([
@@ -97,6 +100,7 @@ HQ = 160.0
 
 
 def expected(tnco):
+    """Helper: the indicator values expected for the hand-built snapshot, given its TNCO."""
     fund = 320.0  # O.W 100 + O.S 100 + non-retail O.D 120
     return {
         ("EWI-01", "lcr"): HQ / tnco, ("EWI-01", "lcr_projected_min"): 0.99, ("EWI-02", "lcr"): HQ / tnco,
@@ -167,10 +171,12 @@ def test_trend_metrics_on_hand_built_history():
 
 @pytest.fixture(scope="module")
 def ts():
+    """Fixture: the threshold set from config/thresholds.yaml."""
     return TH.load()
 
 
 def _row(**kv):
+    """Helper: one wide-table row, with ``indicator__metric`` keys turned into column names."""
     return {col(*k.split("__")): v for k, v in kv.items()}
 
 
@@ -213,6 +219,7 @@ def test_manual_market_inputs_absent_are_not_provided_never_green(ts):
 def test_overall_state_tiers_and_no_cfp_declaration():
     """Proves the overall state and tier rules (including 3 ambers in one category = RED) and that no CFP stage is ever declared."""
     def st(d, rows):
+        """Helper: a status table for one date from (indicator, status, category) rows."""
         return pd.DataFrame([{"date": d, "indicator_id": i, "status": s, "main_category": c} for i, s, c in rows])
     s = pd.concat([st("d1", [("A", "GREEN", "x")]), st("d2", [("A", "AMBER", "x"), ("B", "AMBER", "y")]),
                    st("d3", [("A", "AMBER", "x"), ("B", "AMBER", "x"), ("C", "AMBER", "x")]), st("d4", [("A", "RED", "x")]),
@@ -225,11 +232,13 @@ def test_overall_state_tiers_and_no_cfp_declaration():
 
 
 def _comp(rows):
+    """Helper: a components table from (side, table, product, counterparty, value) rows."""
     return pd.DataFrame([{"side": s, "table": t, "product": p, "counterparty": c, "currency": "USD", "maturity_bucket": "Open", "detail": "-", "value": v}
                          for s, t, p, c, v in rows])
 
 
 def _sums_by_dim(a):
+    """Helper: total contribution per attribution dimension."""
     return a.groupby("dimension")["contribution"].sum()
 
 

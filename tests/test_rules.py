@@ -20,14 +20,17 @@ from helpers import frame
 
 @pytest.fixture(scope="module")
 def ctx(firm) -> rules.RuleContext:
+    """Fixture: the rule context of the test firm."""
     return rules.RuleContext.from_config(firm)
 
 
 def _eval(ctx: rules.RuleContext, snapshot: dict[str, pd.DataFrame], fw: str) -> rules.EvaluationResult:
+    """Helper: evaluate one framework's rules on a snapshot."""
     return rules.evaluate(snapshot, ctx, [fw])
 
 
 def _active(res: rules.EvaluationResult, rule_id: str) -> pd.DataFrame:
+    """Helper: the active matches of one rule."""
     m = res.matches
     return m[(m["rule_id"] == rule_id) & m["active"]]
 

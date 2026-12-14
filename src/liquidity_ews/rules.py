@@ -687,6 +687,7 @@ class _Frame:
     """
 
     def __init__(self, table: str, df: pd.DataFrame) -> None:
+        """Wrap one snapshot table for fast rule evaluation; the record_id column is required, and NULL and numeric views are cached per column."""
         self.table = table
         if "record_id" not in df.columns:
             raise ValueError(f"table {table}: snapshot frames need a record_id column (schema.EXTENSION_COLUMNS)")

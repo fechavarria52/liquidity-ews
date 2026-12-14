@@ -18,6 +18,7 @@ from liquidity_ews.config import ConfigError, FirmConfig, firm_from_dict
 
 
 def make(category: str, wstwf: float, entity: str = "BHC", **kw) -> FirmConfig:
+    """Helper: a minimal FirmConfig for a category and average wSTWF (USD bn)."""
     return FirmConfig(name="T", category=category, entity_type=entity, avg_wstwf_bn=wstwf, reserve_balance_requirement_mn=0.0,
                       as_of_date=dt.date(2026, 12, 10), reporting_currency="USD", reporting_entity="T", **kw)
 

@@ -25,6 +25,7 @@ CP_FSE, CP_NFC = "Bank", "Non-Financial Corporate"
 
 
 def snap(**tables: list[dict]) -> dict:
+    """Helper: a snapshot from row lists keyed by table name; fails if any row breaks the schema."""
     out = {t.replace("_", "."): frame(t.replace("_", "."), [{"currency": "USD", **r} for r in rows]) for t, rows in tables.items()}
     for t, df in out.items():
         errs = [f for f in schema.validate(t, df) if f.severity == "error"]
@@ -33,6 +34,7 @@ def snap(**tables: list[dict]) -> dict:
 
 
 def ia(product: str, mv: float, cc: str, bucket: str = ">5 Yr", **kw) -> dict:
+    """Helper: one I.A asset row (reserve balances get the Federal Reserve Bank sub-product)."""
     d = {"product": product, "market_value": mv, "lendable_value": mv, "maturity_bucket": bucket, "collateral_class": cc,
          "treasury_control": "Y", "accounting_designation": "Available-for-Sale"}
     if product == "I.A.3":
@@ -42,14 +44,17 @@ def ia(product: str, mv: float, cc: str, bucket: str = ">5 Yr", **kw) -> dict:
 
 
 def dep(product: str, cp: str, amt: float, bucket: str = "Open", insured: str = "Uninsured") -> dict:
+    """Helper: one O.D deposit row."""
     return {"product": product, "counterparty": cp, "maturity_amount": amt, "maturity_bucket": bucket, "insured": insured, "trigger": "N", "internal": "N"}
 
 
 def loan(product: str, cp: str, amt: float, bucket: str, rw: float = 1.0, **kw) -> dict:
+    """Helper: one loan or receivable row with a risk weight."""
     return {"product": product, "counterparty": cp, "maturity_amount": amt, "maturity_bucket": bucket, "internal": "N", "risk_weight": rw, **kw}
 
 
 def sdc(product: str, mv: float, cc: str = "A-1-Q", sub: str | None = None, level: str | None = None, sp2: str = "OTC - Bilateral", **kw) -> dict:
+    """Helper: one S.DC derivatives and collateral row."""
     d = {"product": product, "market_value": mv, "collateral_class": cc, "counterparty": CP_FSE, "netting_eligible": "Y", "internal": "N",
          "sub_product2": sp2, "sub_product": sub, "collateral_level": level}
     d.update(kw)
@@ -60,6 +65,7 @@ CAPITAL = {"product": "S.B.1", "maturity_amount": 1000.0, "market_value": None, 
 
 
 def run(firm, s, **kw) -> nsfr.NsfrResult:
+    """Helper: run the NSFR engine on a snapshot."""
     return nsfr.compute_nsfr(s, firm, **kw)
 
 
@@ -131,6 +137,7 @@ def test_segregation_is_not_encumbrance_switch(firm) -> None:
 
 # ------------------------------------------------------------------ derivatives (§249.107)
 def deriv_snapshot(agent: bool = False) -> dict:
+    """Helper: a snapshot with derivative assets, liabilities and collateral for the §249.107 test (T-values in the comments)."""
     rows = [
         sdc("S.DC.1", 500.0, cc=None),                                      # gross derivative asset (T110)
         sdc("S.DC.10", 100.0, "A-1-Q", "Rehypothecateable Collateral Unencumbered", "Fully Collateralized"),  # eligible VM received (T111)

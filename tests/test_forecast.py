@@ -21,6 +21,7 @@ from helpers import frame
 
 
 def _snap(**tables: list[dict]) -> dict:
+    """Helper: a snapshot from row lists keyed by table name (``O_D`` for O.D), in USD and non-internal."""
     return {t.replace("_", "."): frame(t.replace("_", "."), [{"currency": "USD", "internal": "N", **r} for r in rows]) for t, rows in tables.items()}
 
 
@@ -149,6 +150,7 @@ def test_assumption_matching_specificity_and_errors() -> None:
 # ------------------------------------------------------------------ projection (re-uses the LCR / NSFR engines)
 @pytest.fixture(scope="module")
 def as_of_inputs(generated, firm):
+    """Fixture: the last test date's snapshot, firm configuration, LCR result and date."""
     out, _ = generated
     d = storage.list_dates(out)[-1]
     snap = storage.read_snapshot(out, d)
@@ -158,6 +160,7 @@ def as_of_inputs(generated, firm):
 
 @pytest.fixture(scope="module")
 def projections(as_of_inputs):
+    """Fixture: 10-day BAU and REG_STRESS projections from the last test date."""
     snap, f, base, d = as_of_inputs
     s = A.load_settings()
     t = A.load_assumptions(s)
@@ -215,6 +218,7 @@ def test_projection_summary_logic() -> None:
 
 # ------------------------------------------------------------------ deposit baseline
 def _panel(values: dict[str, np.ndarray]) -> pd.DataFrame:
+    """Helper: a date-indexed table of business days starting 2025-01-06 from equal-length series."""
     n = len(next(iter(values.values())))
     idx = [d.date().isoformat() for d in pd.bdate_range("2025-01-06", periods=n)]
     return pd.DataFrame(values, index=pd.Index(idx, name="date"))
