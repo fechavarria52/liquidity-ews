@@ -266,7 +266,15 @@ def test_stress_timeline_green_amber_red_in_order(ews_history):
     ov = res.overall.set_index("date")
     start = res.stress_start
     pre, stress = ov[ov.index < start], ov[ov.index >= start]
-    assert (pre["overall_state"] == "GREEN").mean() >= 0.8
+    # EWI-14 (daily wSTWF near the $75bn category threshold) is a structural, not a
+    # stress, signal: since D-153 (register Q-011) the 180 - 270 Days bucket takes the
+    # higher FR Y-15 column C weight, and on the short test history the daily wSTWF
+    # sits at 95-97% of $75bn on its first days. Days whose only non-GREEN indicator
+    # is EWI-14 therefore count as calm here.
+    st = res.status[res.status["date"] < start]
+    other = st[(st["indicator_id"] != "EWI-14") & st["status"].isin(["AMBER", "RED", "BREACH"])]
+    calm = (pre["overall_state"] == "GREEN") | ~pre.index.astype(str).isin(set(other["date"].astype(str)))
+    assert calm.mean() >= 0.8
     assert stress["overall_state"].iloc[-1] in ("RED", "BREACH")
     sev = stress["overall_state"].map({"GREEN": 0, "AMBER": 1, "RED": 2, "BREACH": 3})
     assert sev.iloc[-5:].min() >= 2 and sev.iloc[0] <= 1  # not red on the first stress day, red at the end
