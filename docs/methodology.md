@@ -55,7 +55,7 @@ Largest outflow categories: unsecured wholesale funding §249.32(h) 41,070; cred
 
 **Derivatives (§249.107)**, computed separately from the gross netting-set data on S.DC:
 - derivative assets and liabilities net of eligible variation margin; the current net derivative asset gets 100% RSF, a net liability gets no ASF;
-- 20% of the gross derivative liabilities (before VM) as RSF;
+- 5% of the gross derivative liabilities (before VM) as RSF (§249.107(b)(5)(i): "5 percent of the sum of the gross derivative values ... that are liabilities"; the text said 20% in error);
 - initial margin posted and default-fund contributions at 85% (or the higher RSF of the asset posted for IM, D-60); VM posted beyond the liability at the factor of the asset posted (D-61).
 
 **RSF adjustment (§249.105(b))**: RSF × 100% / 85% / 70% by category, the same tiers as the OAP.
@@ -135,14 +135,14 @@ From 2026-12-10: BAU stays flat at 100.6% (by construction: a like-for-like book
 
 The rule text was read on eCFR on 2026-12-11 and is VERIFIED (D-84).
 - **Need.** Under 252.35(b)(2), the net stressed cash-flow need is cash-flow need minus cash-flow sources over the 30-day horizon. It uses the PRE-action stressed flows through day 30, before monetisation, because monetisation draws on the buffer and management actions are not buffer assets.
-  - `day30` is the default. `peak` (the largest cumulative need within 30 days) is reported beside it.
+  - `peak` (the largest cumulative need on any day 0..30) is the default since D-140 (register Q-055), the conservative reading of (b)(1) "sufficient to meet" the need; `day30`, the literal (b)(2) figure, is reported beside it and can be selected in `config/ilst/settings.yaml`.
 - **IHC need** (252.157(c)(2)). It is external need plus internal need. Internal need = max(0, the largest daily cumulative net intragroup outflow). Intragroup flows secured by highly liquid assets are left out (D-85).
-- **Buffer.** Cash plus Σ market value × (1 − scenario haircut) of unencumbered highly liquid assets. The amount that can be monetised within 30 days, given the scenario's caps, is reported beside it.
+- **Buffer.** Cash plus Σ market value × (1 − scenario haircut) of unencumbered highly liquid assets (the discounted value). Since D-141 (register Q-057) the governing buffer is the lower of that and the amount that can be monetised within 30 days under the scenario's caps and settlement lags; the discounted value is reported beside it. Pledged-undrawn HQLA at payment-services sub-products can be left out by a switch, off by default.
 - **Constraints applied:**
   - no value from lines of credit within 30 days;
   - a diversification test by asset class on the non-exempt part (U.S. Treasury, agency and GSE are exempt, (b)(3)(v));
   - pledged-undrawn HQLA counts as unencumbered.
-- **Result.** Surplus or shortfall per scenario. The **binding scenario** is the one with the smallest surplus. A shortfall is logged as a THRESHOLD_BREACH.
+- **Result.** Surplus or shortfall per scenario. The **binding scenario** is the one with the smallest surplus. A shortfall is logged as a THRESHOLD_BREACH with severity BREACH when the ILST parameters are approved and RED while they are illustrative (D-142, register Q-061).
 
 ### 7.2 Reverse stress (`ilst/reverse.py`)
 
