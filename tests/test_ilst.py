@@ -337,3 +337,28 @@ def test_diversification_exemption_by_collateral_class(tmp_path):
     (tmp_path / "settings.yaml").write_text(yaml.safe_dump(bad))
     with pytest.raises(schema.IlstConfigError, match="diversification_exempt"):
         schema.load_config(tmp_path / "settings.yaml")
+
+
+# --------------------------------------------------------------------- counsel changes (docs/counsel)
+def test_peak_need_measure_sizes_buffer_to_worst_day(tmp_path, firm):
+    """Proves that the peak measure (D-140, register Q-055) sizes the buffer to the worst cumulative need within 30 days."""
+    # CP of 400 matures on day 5 and does not roll (100% failure); a loan of 300 repays on day 20 (no re-lending).
+    # Cumulative stressed flow: -400 from day 5, -400 + 300 = -100 from day 20. Buffer = cash 100 + UST 200 = 300.
+    # Peak need 400 (day 5) -> shortfall 100; day-30 need 100 -> surplus 200.
+    snap = snapshot(wholesale=[{"maturity_amount": 400.0, "maturity_bucket": "Day 5"}],
+                    inflows=[{"maturity_amount": 300.0, "maturity_bucket": "Day 20"}])
+    buf = dict(SETTINGS["buffer"], need_measure="peak")
+    cfg, inp = _setup(tmp_path, firm, snap, [scenario(wholesale_curve={1: 1.0})], buffer=buf)
+    row = B.buffer_requirement(inp, cfg)["by_scenario"].iloc[0]
+    assert row["net_stressed_need_day30"] == pytest.approx(100.0) and row["net_stressed_need_peak"] == pytest.approx(400.0)
+    assert row["peak_day"] == 5 and row["need"] == pytest.approx(400.0)
+    assert row["surplus"] == pytest.approx(-100.0) and row["status"] == "SHORTFALL"
+    # The same ladder under the literal day-30 reading gives a surplus of 200.
+    cfg30, inp30 = _setup(tmp_path / "d30", firm, snap, [scenario(wholesale_curve={1: 1.0})])
+    assert B.buffer_requirement(inp30, cfg30)["by_scenario"].iloc[0]["surplus"] == pytest.approx(200.0)
+
+
+def test_shipped_settings_use_peak_need_measure():
+    """Proves that the shipped ILST settings default the need measure to peak (D-140)."""
+    cfg = schema.load_config()
+    assert cfg.settings.data["buffer"]["need_measure"] == "peak"

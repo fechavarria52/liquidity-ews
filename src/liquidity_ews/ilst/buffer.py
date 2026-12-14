@@ -48,15 +48,17 @@ Implementation:
   ILST (contractual + behavioural modules) through day 30, *before* HQLA
   monetisation (the buffer is what monetisation draws on) and without management
   actions (they are not buffer assets);
-* ``need_measure`` ``day30`` (default, the rule's wording: cumulative need
-  through day 30) or ``peak`` (largest cumulative need on any day 0..30); both
-  are always reported and a finding is raised when the peak exceeds day 30;
+* ``need_measure`` ``peak`` (default since Decision D-140: largest cumulative
+  need on any day 0..30, never below the day-30 figure; the conservative reading
+  counsel recommends, register Q-055) or ``day30`` (the literal wording:
+  cumulative need on day 30); both are always reported and a finding is raised
+  when the peak exceeds day 30;
 * buffer = opening cash + sum over asset classes of market value x (1 - the
   scenario's monetisation haircut); the part monetisable within 30 days under the
   scenario's daily caps and settlement lags is reported beside it;
 * binding scenario = the one with the smallest surplus (buffer - need).
 
-    Decisions D-84 (text and need measure), D-85 (IHC variant), D-80 (all
+    Decisions D-84 (text), D-140 (peak need measure), D-85 (IHC variant), D-80 (all
     haircuts, caps and the concentration limit in ``config/ilst/*.yaml`` are
     illustrative and need firm approval).
 
@@ -130,8 +132,10 @@ def _need(cum: np.ndarray) -> tuple[float, float, int]:
 def buffer_requirement(inputs: IlstInputs, cfg: IlstConfig, runs: dict[str, Any] | None = None) -> dict[str, Any]:
     """Need, buffer, surplus per scenario and the binding scenario (PRE-action, as the rule requires).
 
-    ``need_measure`` ("day30" or "peak") and ``concentration_limit`` come from
-    ``config/ilst/settings.yaml`` (Decision D-84).
+    ``need_measure`` ("peak" by default, or "day30") and ``concentration_limit``
+    come from ``config/ilst/settings.yaml`` (Decisions D-84, D-140).
+    Example: cumulative path -50 on day 12 and -30 on day 30: the peak measure
+    gives need 50, the day-30 measure 30; both are reported.
     """
     st = cfg.settings.data["buffer"]
     measure = st["need_measure"]

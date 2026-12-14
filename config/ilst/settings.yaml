@@ -23,7 +23,8 @@ asset_classes:       # HQLA monetisation classes (collateral classes of FR 2052a
   L2A:      {level: L2A, diversification_exempt: false,  collateral_classes: [G-1-Q, G-2-Q, G-3-Q, CB-3-Q, S-5-Q, S-6-Q, S-7-Q]}
   L2B:      {level: L2B, diversification_exempt: false, collateral_classes: [E-1-Q, E-2-Q, IG-1-Q, IG-2-Q]}
 buffer:
-  need_measure: day30            # day30 = cumulative net need through day 30 (252.35(b)(2) text); peak = largest cumulative need within 30 days
+  need_measure: peak             # peak = largest cumulative need on any day 0..30 (never below day 30), the conservative reading recommended by counsel
+                                 # (docs/counsel register Q-055; Decision D-140); day30 = cumulative net need on day 30 (literal 252.35(b)(2) reading, always reported)
   concentration_limit: 0.25      # flag a non-exempt asset class above this share of the buffer (252.35(b)(3)(v)); illustrative
   include_pledged_undrawn_hqla: true   # HQLA pledged to a central bank / GSE with no credit extended counts as unencumbered (252.35(b)(3)(ii))
 reverse_stress:

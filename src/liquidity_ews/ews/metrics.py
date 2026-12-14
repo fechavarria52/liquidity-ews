@@ -339,14 +339,17 @@ def tnco_components(r: L.LcrResult, side: str = "D") -> pd.DataFrame:
     return c
 
 
-def _ilst_need_components(run: Any, side: str, sign: float = 1.0) -> pd.DataFrame:
-    """30-day net stressed need of an ILST PRE run split into contractual + each behavioural module (D = need >= 0).
+def _ilst_need_components(run: Any, side: str, sign: float = 1.0, day: int = 30) -> pd.DataFrame:
+    """Net stressed need of an ILST PRE run on ``day`` split into contractual + each behavioural module (D = need >= 0).
 
     The need is never negative, so if flows are net positive a "need floored at
     zero" row brings the total back to 0. ``sign`` = -1 is used where the need is
-    subtracted (EWI-20 buffer surplus = buffer - need).
+    subtracted (EWI-20 buffer surplus = buffer - need). ``day`` is 30 for the
+    day-30 measure and the peak day for the peak measure (Decision D-140), so the
+    pieces add up to the need the buffer table reports.
+    Example: peak need 50 on day 12 and need 30 on day 30: with ``day=12`` the
+    pieces sum to 50.
     """
-    day = 30
     parts = [_row(side, sign * -float(run.contractual[day]), "ILST contractual flows", "contractual")]
     for k, v in run.modules.items():
         parts.append(_row(side, sign * -float(v[day]), f"ILST module {k}", k))
@@ -476,9 +479,10 @@ def compute_date_metrics(inp: DateInputs, cfg: Mapping[str, Any] | None = None) 
         run_b = il.runs[(bind, "PRE")]
         need = float(bs.loc[bind, "need"])
         buf = float(bs.loc[bind, "buffer"])
-        cn = _cat([_buffer_components(inp, bind, "N"), _ilst_need_components(run_b, "D")])
-        if il.buffer["by_scenario"]["need_measure"].iloc[0] != "day30":
-            inp.notes.append("ILST need measure is not day30: EWI-07 components use the day-30 need")
+        # The need components are taken on the day the need is measured: day 30, or the
+        # peak day under the peak measure (Decision D-140), so they add up to the need.
+        need_day = 30 if bs.loc[bind, "need_measure"] == "day30" else int(bs.loc[bind, "peak_day"])
+        cn = _cat([_buffer_components(inp, bind, "N"), _ilst_need_components(run_b, "D", 1.0, need_day)])
         C["EWI-07"] = cn
         M[("EWI-07", "ula_coverage")] = _ratio(buf, need) if need > 0 else 99.0
         M[("EWI-07", "buffer_usd")] = buf
@@ -493,7 +497,8 @@ def compute_date_metrics(inp: DateInputs, cfg: Mapping[str, Any] | None = None) 
         M[("EWI-20", "min_survival_days")] = surv[worst]
         M[("EWI-20", "survival_scenario_surplus")] = float(bs.loc[worst, "surplus"])
         M[("EWI-20", "buffer_surplus_binding_usd")] = float(il.buffer["surplus"])
-        C["EWI-20"] = _cat([_as_side(_buffer_components(inp, worst, "S"), "S"), _ilst_need_components(il.runs[(worst, "PRE")], "S", -1.0)])
+        worst_day = 30 if bs.loc[worst, "need_measure"] == "day30" else int(bs.loc[worst, "peak_day"])
+        C["EWI-20"] = _cat([_as_side(_buffer_components(inp, worst, "S"), "S"), _ilst_need_components(il.runs[(worst, "PRE")], "S", -1.0, worst_day)])
         inp.notes.append(f"EWI-20 shortest-survival scenario {worst}; EWI-07 binding buffer scenario {bind}")
 
     # EWI-08 encumbrance = encumbered assets I.A.7 / (unencumbered I.A.1 +
