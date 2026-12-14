@@ -120,6 +120,9 @@ class NsfrResult:
         ratio: ASF / RSF, or None when RSF is not positive.
         lines, records, findings, coverage: as in the LCR result.
         options: the switches used, so the output says how it was produced.
+        rsf_adjustment_fully_phased / ratio_fully_phased: the Table 1
+            percentage and the NSFR it gives, beside the applied ones while a
+            §249.105(c) transition runs (Decision D-147).
 
     Reading tip: ``pd.DataFrame | None`` is a type union: a table, or None.
     """
@@ -141,6 +144,8 @@ class NsfrResult:
     options: NsfrOptions
     #: S.DC (and other) match rows feeding the §249.107 derivatives formula (rule id, record, amount) - for reconciliation / lineage.
     derivative_records: pd.DataFrame | None = None
+    rsf_adjustment_fully_phased: float | None = None
+    ratio_fully_phased: float | None = None
 
     def by_factor(self) -> pd.DataFrame:
         """ASF and RSF grouped by factor (0%, 5%, 50%, 85%, ...), the shape of the FR 2052a NSFR summary.
@@ -175,7 +180,8 @@ class NsfrResult:
         bf = self.by_factor()
         out: dict[str, object] = {"as_of": self.as_of, "regulatory": self.regulatory, "rsf_adjustment": self.rsf_adjustment, "asf": self.asf,
                                   "rsf_lines": self.rsf_lines_total, "derivatives_rsf": self.derivatives["derivatives_rsf"],
-                                  "rsf_before_adjustment": self.rsf_before_adjustment, "rsf": self.rsf, "nsfr": self.ratio}
+                                  "rsf_before_adjustment": self.rsf_before_adjustment, "rsf": self.rsf, "nsfr": self.ratio,
+                                  "rsf_adjustment_fully_phased": self.rsf_adjustment_fully_phased, "nsfr_fully_phased": self.ratio_fully_phased}
         # Reading tip: f"..." is an f-string (text with values inserted in {braces});
         # ``:g`` prints 0.85 as "0.85" and 1.0 as "1".
         for _, r in bf.iterrows():
@@ -568,10 +574,18 @@ def compute_nsfr(
     if not regulatory:
         adj = 1.0
         findings.append(Finding("info", "NOT_SUBJECT", "firm is not subject to the NSFR; internal NSFR-equivalent with RSF adjustment 100%", None, "§249.1(b)(1)(i)(E)"))
+    # Step 12b: a change in the RSF adjustment percentage is phased in
+    # (§249.105(c), Decision D-147); the fully phased figure is kept beside it.
+    adj_full = firm.adjustment_pct_fully_phased if regulatory else adj
+    until = firm.adjustment_transition_until
+    if regulatory and until is not None:
+        sub = "(1)" if adj_full > adj else "(2)"
+        findings.append(Finding("info", "ADJUSTMENT_TRANSITION", f"RSF adjustment {adj:.0%} applied until {until.isoformat()}; fully phased {adj_full:.0%}", adj_full, f"§249.105(c){sub}"))
     # Step 13: RSF = adjustment x (RSF lines + derivatives RSF); NSFR = ASF / RSF.
     before = rsf_lines + deriv["derivatives_rsf"]
     rsf = adj * before
     ratio = asf / rsf if rsf > 0 else None
+    rsf_full = adj_full * before
     # Step 14: report any App VIII switch in use, then the completeness check
     # (every record scored or explained, Decision D-35, D-50).
     if not options.excess_vm_provided or options.dfc_topup == "appendix" or not options.segregated_is_unencumbered or not options.interest_follows_rule_text:
@@ -582,5 +596,6 @@ def compute_nsfr(
         findings.append(Finding("warning", "UNEXPLAINED_RECORDS", f"{int(unexpl['n_records'].sum())} records match no NSFR rule: {sorted(set(unexpl['product']))}", float(unexpl["amount"].sum()), "spec 03 §14.B"))
     return NsfrResult(as_of=as_of_s, firm=firm.name, regulatory=regulatory, rsf_adjustment=float(adj), asf=asf, rsf_lines_total=rsf_lines,
                       derivatives=deriv, rsf_before_adjustment=before, rsf=rsf, ratio=ratio, lines=lines, records=records, findings=findings,
-                      coverage=cov, options=options,
+                      coverage=cov, options=options, rsf_adjustment_fully_phased=float(adj_full),
+                      ratio_fully_phased=asf / rsf_full if rsf_full > 0 else None,
                       derivative_records=m.loc[m["component"] == "DERIVATIVES", ["rule_id", "table", "record_id", "product", "collateral_class", "currency", "amount_field", "amount", "amount_usd"]].reset_index(drop=True))

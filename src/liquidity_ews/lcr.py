@@ -305,6 +305,9 @@ class LcrResult:
         coverage: records no rule scored, each with its reason.
         calculation_required: False on days a monthly-calculating firm need
             not calculate (§249.30 frequency, from ``firm.yaml``).
+        oap_fully_phased / ratio_fully_phased: the Table 1 percentage and the
+            LCR it gives, shown beside the applied ones while a §249.30(d)
+            transition runs (Decision D-147); equal to ``oap`` / ``ratio`` otherwise.
 
     Reading tip: ``float | None`` is a type union: the value is either a
     decimal number or None (Python's "no value").
@@ -330,6 +333,8 @@ class LcrResult:
     findings: list[Finding]
     coverage: pd.DataFrame
     calculation_required: bool = True
+    oap_fully_phased: float | None = None
+    ratio_fully_phased: float | None = None
 
     # ------------------------------------------------------------------
     def by_category(self) -> pd.DataFrame:
@@ -359,7 +364,8 @@ class LcrResult:
             "excess_deducted": h["excess_deducted"], "caps_binding": h["excess_deducted"] > 0, "binding_excess": h["binding_excess"],
             "hqla": h["hqla"], "outflows": self.outflows, "inflows": self.inflows, "inflows_capped": self.inflows_capped,
             "inflow_cap_binding": self.inflow_cap_binding, "addon": self.addon, "net_before_oap": self.net_before_oap,
-            "tnco": self.tnco, "lcr": self.ratio, "n_findings": len(self.findings),
+            "tnco": self.tnco, "lcr": self.ratio, "oap_fully_phased": self.oap_fully_phased, "lcr_fully_phased": self.ratio_fully_phased,
+            "n_findings": len(self.findings),
             "unexplained_records": int(self.coverage.loc[self.coverage["reason"].isin(rules.UNEXPLAINED_REASONS), "n_records"].sum()) if not self.coverage.empty else 0,
         }
 
@@ -767,9 +773,19 @@ def compute_lcr(
     if not regulatory:
         oap, oap_cite = 1.0, "not subject (§249.1(b)(1)(i)(E)); internal LCR-equivalent at 100% (D-45)"
         findings.append(Finding("info", "NOT_SUBJECT", "firm is not subject to the LCR; ratio reported as an internal LCR-equivalent with OAP 100%", None, "§249.1(b)(1)(i)(E)"))
+    # Step 12b: a change in the OAP is phased in (§249.30(d), Decision D-147):
+    # the applied OAP stays at the prior percentage until the date in
+    # ``adjustment_transition_until``. The fully phased figure is kept beside it.
+    oap_full = firm.adjustment_pct_fully_phased if regulatory else oap
+    until = firm.adjustment_transition_until
+    if regulatory and until is not None:
+        sub = "(1)" if oap_full > oap else "(2)"
+        oap_cite = f"§249.30(d){sub} transition: prior {oap:.0%} applies until {until.isoformat()} (Table 1 now {oap_full:.0%}; D-147)"
+        findings.append(Finding("info", "ADJUSTMENT_TRANSITION", f"OAP {oap:.0%} applied until {until.isoformat()}; fully phased Table 1 OAP {oap_full:.0%}", oap_full, f"§249.30(d){sub}"))
     # Step 13: TNCO = OAP x (outflows - capped inflows + add-on), §249.30(a).
     net = out - capped + addon
     tnco = oap * net
+    tnco_full = oap_full * net
     # Step 14: LCR = HQLA amount / TNCO. Undefined (None) if TNCO is not positive.
     # Reading tip: ``a if condition else b`` is a one-line if/else.
     ratio = hqla["hqla"] / tnco if tnco > 0 else None
@@ -795,4 +811,5 @@ def compute_lcr(
         as_of=as_of_s, firm=firm.name, regulatory=regulatory, oap=float(oap), oap_cite=oap_cite, hqla=hqla, outflows=out, inflows=inn,
         inflows_capped=capped, inflow_cap_binding=inn > INFLOW_CAP * out, addon=addon, net_before_oap=net, tnco=tnco, ratio=ratio,
         lines=lines, records=records.reset_index(drop=True), mma_table=mma_tab, findings=findings, coverage=cov, calculation_required=calc_required,
+        oap_fully_phased=float(oap_full), ratio_fully_phased=hqla["hqla"] / tnco_full if tnco_full > 0 else None,
     )

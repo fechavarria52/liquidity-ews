@@ -54,3 +54,7 @@ D-109). Each entry names the sheet, the cells or formula and the exact change.
   the new flag and use `=IF(flag, RBR, 0)` in `lcr.rbr`. With the shipped zero
   requirement the two agree, so nothing breaks today.
 
+
+## Q-035 (D-147): OAP / RSF adjustment transitions
+
+No formula change is needed while no transition is configured (the shipped `config/firm.yaml` has `prior_pct` blank, so the applied OAP and RSF adjustment equal Table 1). If a transition is configured, the workbook's OAP and RSF adjustment inputs must take the applied percentage (`lcr oap`, `nsfr rsf_adjustment` in the engine summary), not a Table 1 lookup from category and wSTWF. Optional display: the engine summary now also has `oap_fully_phased`, `lcr_fully_phased`, `rsf_adjustment_fully_phased` and `nsfr_fully_phased`; a side-by-side cell would be `=HQLA / (oap_fully_phased * net_before_oap)`.

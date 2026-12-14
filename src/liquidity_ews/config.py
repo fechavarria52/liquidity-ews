@@ -18,6 +18,9 @@ Regulatory basis:
 
 * LCR outflow adjustment percentage - 12 CFR 249.30(c) Table 1 (spec 02 §1);
 * NSFR RSF adjustment percentage - 12 CFR 249.105(b) Table 1 (spec 03 §1.2);
+* transition when the percentage changes - 12 CFR 249.30(d)(1)-(2) for the
+  OAP and 249.105(c)(1)-(2) for the RSF adjustment (register Q-035, Decision
+  D-147);
 * LCR/NSFR applicability - 12 CFR 249.1(b)(1)(i)(A)-(E);
 * FR 2052a reporting frequency and timing - FR 2052a General Instructions,
   Submission Summary (spec 01 §1.3);
@@ -31,7 +34,7 @@ in Appendix IV-b group (2), which IV-b itself leaves unassigned (">" vs "<").
 
     Decisions D-11 (threshold edges), D-12 (consolidated subsidiary of a
     Category III firm), D-13 (reporting frequency), D-45 and D-53 (OAP, not
-    subject).
+    subject), D-147 (transition after a change in the percentage).
 
 How it fits:
     Every command loads the firm configuration first; lcr.py reads
@@ -89,6 +92,73 @@ class LegalEntity:
 
 
 @dataclass(frozen=True)
+class AdjustmentTransition:
+    """A change in the OAP / RSF adjustment percentage that is still being phased in.
+
+    Why: §249.30(d) (OAP) and §249.105(c) (RSF adjustment) do not apply a new
+    percentage at once. After an increase the firm "may continue to use its
+    previous lower" percentage "until the first day of the third calendar
+    quarter after" the increase; after a decrease it "must continue to use its
+    previous higher" percentage "until the first day of the first calendar
+    quarter after" the decrease (part249.txt L1622-1641, L3207-3217, as quoted
+    in register Q-035). The Board's tailoring FAQ (SR 20-2, Attachment B A9, as
+    recorded in the register) deems the change to occur in the quarter in which
+    the FR Y-15 showing the new level is filed (Decision D-147).
+
+    Fields:
+        prior_pct: the percentage in use before the change, e.g. 0.85.
+        filed_quarter: the quarter the triggering report was filed, as text
+            "YYYYQn", e.g. "2027Q1".
+        early_adoption: True if the firm chooses to move to a higher
+            percentage before the deadline (the rule says "may continue").
+    """
+
+    prior_pct: float
+    filed_quarter: str
+    early_adoption: bool = False
+
+    def __post_init__(self) -> None:
+        """Check the inputs: a percentage between 0 and 1 and a quarter written "YYYYQn"."""
+        if not 0 < self.prior_pct <= 1:
+            raise ConfigError(f"adjustment_transition.prior_pct must be in (0, 1], got {self.prior_pct!r}")
+        quarter_index(self.filed_quarter)
+
+    def effective_date(self, fully_phased_pct: float) -> dt.date | None:
+        """First day on which the new (fully phased) percentage must be used; None if nothing changes.
+
+        Example: filed in 2027Q1. Increase 0.85 to 1.00: the third calendar
+        quarter after Q1 is Q4, so 1.00 applies from 2027-10-01 (the FAQ's own
+        example). Decrease 1.00 to 0.85: the first quarter after Q1 is Q2, so
+        1.00 is kept until 2027-04-01.
+        """
+        if fully_phased_pct == self.prior_pct:
+            return None
+        # Step 1: increase -> third calendar quarter after the filing quarter
+        # (§249.30(d)(1), §249.105(c)(1)); decrease -> the first (§249.30(d)(2), §249.105(c)(2)).
+        offset = 3 if fully_phased_pct > self.prior_pct else 1
+        return quarter_start(quarter_index(self.filed_quarter) + offset)
+
+
+def quarter_index(text: str) -> int:
+    """Turn a quarter written "YYYYQn" into a running count of quarters (year x 4 + n - 1).
+
+    Example: "2027Q1" -> 8108; "2027Q4" -> 8111. Adding 3 to a quarter's index
+    gives the third quarter after it.
+    """
+    t = str(text).strip().upper()
+    if len(t) != 6 or t[4] != "Q" or not t[:4].isdigit() or t[5] not in "1234":
+        raise ConfigError(f"quarter must be written YYYYQn, e.g. 2027Q1; got {text!r}")
+    return int(t[:4]) * 4 + int(t[5]) - 1
+
+
+def quarter_start(index: int) -> dt.date:
+    """First calendar day of the quarter with this running index, e.g. 8111 -> 2027-10-01."""
+    # Reading tip: ``divmod(a, b)`` returns the whole quotient and the remainder together.
+    year, q = divmod(index, 4)
+    return dt.date(year, 3 * q + 1, 1)
+
+
+@dataclass(frozen=True)
 class ReportingFrequency:
     """FR 2052a submission frequency and timing (spec 01 §1.3)."""
 
@@ -127,6 +197,9 @@ class FirmConfig:
     #: requirement. FR 2052a defines I.A.3 net of it, so the default is False and the
     #: engine then deducts nothing (register Q-014, Decision D-144).
     ia3_reported_gross_of_reserve_requirement: bool = False
+    #: A change in the OAP / RSF adjustment percentage still being phased in, or
+    #: None when no change is in progress (§249.30(d), §249.105(c); Decision D-147).
+    adjustment_transition: AdjustmentTransition | None = None
 
     def __post_init__(self) -> None:
         """Check the configuration as soon as it is created; any inconsistency raises ``ConfigError``."""
@@ -194,14 +267,43 @@ class FirmConfig:
         return None
 
     @property
-    def lcr_outflow_adjustment_pct(self) -> float | None:
-        """Outflow adjustment percentage, 12 CFR 249.30(c) Table 1; None = not subject (249.1(b)(1)(i)(E))."""
+    def adjustment_pct_fully_phased(self) -> float | None:
+        """Table 1 percentage for the current category and wSTWF, ignoring any transition (None = not subject)."""
         return self._adjustment_pct()
 
     @property
-    def nsfr_rsf_adjustment_pct(self) -> float | None:
-        """RSF adjustment percentage, 12 CFR 249.105(b) Table 1; None = not subject."""
+    def adjustment_transition_until(self) -> dt.date | None:
+        """Date from which the fully phased percentage applies, if a transition is still running on ``as_of_date``.
+
+        Why: §249.30(d) and §249.105(c) (Decision D-147). None when no
+        transition is configured, nothing changes, the firm is not subject,
+        the firm adopted early, or the date has passed.
+        """
+        full, tr = self._adjustment_pct(), self.adjustment_transition
+        if full is None or tr is None or (tr.early_adoption and full > tr.prior_pct):
+            return None
+        eff = tr.effective_date(full)
+        return eff if eff is not None and self.as_of_date < eff else None
+
+    def _applied_adjustment_pct(self) -> float | None:
+        """The percentage to apply on ``as_of_date``: the prior one during a transition, else Table 1.
+
+        Example: prior 0.85, Table 1 now 1.00, report filed in 2027Q1: 0.85 on
+        2027-09-30, 1.00 from 2027-10-01 (§249.30(d)(1)).
+        """
+        if self.adjustment_transition_until is not None:
+            return self.adjustment_transition.prior_pct  # type: ignore[union-attr]
         return self._adjustment_pct()
+
+    @property
+    def lcr_outflow_adjustment_pct(self) -> float | None:
+        """Outflow adjustment percentage applied on the as-of date: §249.30(c) Table 1, with the §249.30(d) transition; None = not subject (249.1(b)(1)(i)(E))."""
+        return self._applied_adjustment_pct()
+
+    @property
+    def nsfr_rsf_adjustment_pct(self) -> float | None:
+        """RSF adjustment percentage applied on the as-of date: §249.105(b) Table 1, with the §249.105(c) transition; None = not subject."""
+        return self._applied_adjustment_pct()
 
     @property
     def lcr_calculation_frequency(self) -> str | None:
@@ -285,6 +387,8 @@ class FirmConfig:
             "reporting_entity": self.reporting_entity,
             "lcr_outflow_adjustment_pct": self.lcr_outflow_adjustment_pct,
             "nsfr_rsf_adjustment_pct": self.nsfr_rsf_adjustment_pct,
+            "adjustment_pct_fully_phased": self.adjustment_pct_fully_phased,
+            "adjustment_transition_until": self.adjustment_transition_until.isoformat() if self.adjustment_transition_until else None,
             "reporting_frequency": str(self.reporting_frequency),
             "bucket_tailoring_group": self.bucket_tailoring_group,
             "aggregate_long_buckets": self.aggregate_long_buckets,
@@ -306,8 +410,21 @@ def _parse_date(v: Any) -> dt.date:
 _FIRM_KEYS = {
     "name", "category", "entity_type", "avg_wstwf_bn", "reserve_balance_requirement_mn", "as_of_date",
     "reporting_currency", "reporting_entity", "reporting_entity_type", "is_consolidated_sub_of_cat3_ge75",
-    "aggregate_long_buckets", "legal_entities", "ia3_reported_gross_of_reserve_requirement",
+    "aggregate_long_buckets", "legal_entities", "ia3_reported_gross_of_reserve_requirement", "adjustment_transition",
 }
+_TRANSITION_KEYS = {"prior_pct", "change_report_filed_quarter", "early_adoption"}
+
+
+def _transition_from_dict(d: Any) -> AdjustmentTransition | None:
+    """Read the optional ``adjustment_transition:`` block; a blank ``prior_pct`` means no transition (Decision D-147)."""
+    if not d or d.get("prior_pct") is None:
+        return None
+    unknown = set(d) - _TRANSITION_KEYS
+    if unknown:
+        raise ConfigError(f"unknown adjustment_transition keys: {sorted(unknown)}")
+    if not d.get("change_report_filed_quarter"):
+        raise ConfigError("adjustment_transition.change_report_filed_quarter is required when prior_pct is set")
+    return AdjustmentTransition(float(d["prior_pct"]), str(d["change_report_filed_quarter"]), bool(d.get("early_adoption", False)))
 
 
 def firm_from_dict(d: dict[str, Any]) -> FirmConfig:
@@ -340,6 +457,7 @@ def firm_from_dict(d: dict[str, Any]) -> FirmConfig:
         aggregate_long_buckets=bool(d.get("aggregate_long_buckets", False)),
         legal_entities=tuple(entities),
         ia3_reported_gross_of_reserve_requirement=bool(d.get("ia3_reported_gross_of_reserve_requirement", False)),
+        adjustment_transition=_transition_from_dict(d.get("adjustment_transition")),
     )
 
 

@@ -21,6 +21,7 @@ passes to the test automatically.
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 
 import pytest
 
@@ -472,3 +473,16 @@ def test_coverage_gap_fallback_sovereign_deposit_uses_conservative_rate(firm) ->
     r = run(firm, s)
     assert r.outflows == pytest.approx(170.0)
     assert any(f.code == "COVERAGE_GAP_FALLBACK" for f in r.findings)
+
+
+def test_transition_ratio_shown_beside_fully_phased(firm) -> None:
+    """Proves that during an OAP increase transition the LCR uses the prior 85% and also reports the 100% figure (D-147)."""
+    from liquidity_ews.config import AdjustmentTransition
+
+    # Retail stable 1000 at 3% = 30 outflow. HQLA 1000. At 85%: TNCO 25.5, LCR 39.2157; fully phased 100%: TNCO 30, LCR 33.3333.
+    f = firm_variant(firm, avg_wstwf_bn=80.0, adjustment_transition=AdjustmentTransition(0.85, "2027Q1"), as_of_date=dt.date(2027, 6, 30))
+    r = run(f, snap(I_A=[reserves(1000)], O_D=[RETAIL_STABLE]))
+    assert r.oap == 0.85 and r.tnco == pytest.approx(25.5)
+    assert r.oap_fully_phased == 1.00 and r.ratio_fully_phased == pytest.approx(1000 / 30)
+    assert r.oap_cite.startswith("§249.30(d)(1)")
+    assert any(f_.code == "ADJUSTMENT_TRANSITION" for f_ in r.findings)
