@@ -8,8 +8,8 @@ Plain-English summary:
 
 Regulatory basis:
     Simplification recorded as Decision D-40. The 75% inflow cap (§249.30(a)) is
-    written in the code below as 0.75, a separate hardcoded copy of INFLOW_CAP in
-    lcr.py.
+    read from ``reference/regulatory_parameters.csv`` (``lcr_inflow_cap``), the
+    same value lcr.py uses.
 
 Details:
 
@@ -40,7 +40,7 @@ from typing import Mapping
 import numpy as np
 import pandas as pd
 
-from . import rules
+from . import reference_data, rules
 from .config import FirmConfig
 from .synth import FX_RATES_USD
 
@@ -104,7 +104,8 @@ def rough_ratios(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, result:
     out = tot("LCR", ("OUTFLOW",))
     inn = tot("LCR", ("INFLOW",))
     oap = firm.lcr_outflow_adjustment_pct or 1.0
-    net = oap * (out - min(inn, 0.75 * out))
+    cap = reference_data.parameter("lcr_inflow_cap")
+    net = oap * (out - min(inn, cap * out))
     asf = tot("NSFR", ("ASF",))
     rsf = tot("NSFR", ("RSF",))
     radj = firm.nsfr_rsf_adjustment_pct or 1.0

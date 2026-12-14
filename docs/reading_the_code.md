@@ -208,19 +208,33 @@ All commands run from the repository root.
 These were noticed during the commenting pass and left unchanged in the code for the
 owner to decide.
 
-- Some supervisory parameters are written directly in code rather than read from a
-  reference file: the Level 2 and 2B cap factors, the 75% inflow cap, the haircut
-  factors and the unsecured-excess routing rates in `lcr.py`; the RSF factors in
-  `nsfr.asset_rsf_factor` and the derivatives percentages in `nsfr.py`; the wSTWF
-  weight table in `stwf.py` (a check copy of the CSV); the category thresholds and the
-  OAP / RSF adjustment percentages in `config.py`; second copies of the cap factors in
-  `ews/metrics.py` (EWI-06), of the wSTWF thresholds in `ews/metrics.py`
-  (`WSTWF_THRESHOLDS_MN`), of the inflow cap in `diagnostics.py` and of the category
-  table in `workbook/calc_sheets.py`. The reconciliation keeps deliberate independent
-  copies. Each place has a comment saying so.
-- `docs/decisions.md` D-58 describes STWF item 1.d as brokered sweep deposits, while
+- Supervisory parameters that the engines use outside the mapping tables are now read
+  from `src/liquidity_ews/reference/regulatory_parameters.csv`, one row per parameter
+  with its cite and source (loader `reference_data.parameter`). Moved there in the
+  counsel changes (`docs/counsel/changes_status.md`): the Level 2 and 2B cap factors,
+  the 75% inflow cap, the haircut factors, the foreign central bank fallback rates
+  (`_REUSE_FALLBACK`) and the unsecured-excess routing rates in `lcr.py`; the
+  commitment-net Level 1 / 2A weights in `rules.py`; the margin-asset RSF factors in
+  `nsfr.asset_rsf_factor`, the derivatives percentages (5%, 85%, 15%) and the
+  interest rule-text factors in `nsfr.py`; the wSTWF weight table in `stwf.py` (still a
+  check copy of `stwf_mapping.csv`); the category thresholds and the OAP / RSF
+  adjustment percentages in `config.py`. The second copies in `ews/metrics.py` (EWI-06
+  cap factors, `WSTWF_THRESHOLDS_MN`) and `diagnostics.py` (inflow cap) now use the same
+  values instead of their own literals. The counsel changes added further rows there
+  (D-148 to D-152). Ratios on all 250 generated dates were identical before and after
+  the move.
+- Still written in code, on purpose or for another branch: the reconciliation in
+  `controls/reconciliation.py` keeps deliberate independent copies (`L2_CAP`,
+  `L2B_CAP`, `INFLOW_CAP`, `EXCESS_RATES`, `RT_FACTORS`, the new `AGED_FAIL_FACTORS`,
+  `NTX_FACTOR`, `PERP_FACTOR` and `ADJ_FALLBACK_FACTORS`, and the 1.00 / 0.85 weights in
+  `independent_amount`), because an independent check must not read the engine's
+  source; the category table in `workbook/calc_sheets.py` is left for the workbook
+  branch. Collateral-class groupings (for example the "Other" set in `rules.py` and the
+  E-5 to E-10 set in `nsfr.py`) are FR 2052a classifications, not rates, and stay in
+  code with their cites.
+- `docs/decisions.md` D-58 described STWF item 1.d as brokered sweep deposits, while
   `stwf.py`, `stwf_mapping.csv` (STWF-09) and spec 03 §13 describe it as firm short
-  positions involving Level 2B or non-HQLA.
+  positions involving Level 2B or non-HQLA. Corrected in D-58 (register Q-011, D-153).
 - `validation/sensitivity.py` cited "D-95" for the sensitivity conventions; the
   conventions are D-96 (D-95 is lineage). The docstring now says so.
 - The comment on `synth.FX_RATES_USD` says the rates are used for rough ratio checks

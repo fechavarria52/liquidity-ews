@@ -49,7 +49,7 @@ from typing import Mapping
 import numpy as np
 import pandas as pd
 
-from . import buckets, rules
+from . import buckets, reference_data, rules
 from .common import Finding, add_usd, findings_frame, intragroup_mask
 from .config import FirmConfig
 
@@ -57,12 +57,16 @@ from .config import FirmConfig
 #: §217.406 Table 1 weights by category and column.
 #: Columns A-D are remaining maturity: A <= 30 days (or no maturity), B 31-90,
 #: C 91-180, D 181-365 days. Example: category 3, column B -> 0.50.
-#: Note: these weights are written here as well as in ``reference/stwf_mapping.csv``
-#: (``factor`` column). The CSV drives the calculation; this copy is used to
-#: cross-check the CSV (see the AssertionError in ``compute_stwf``) and to weight item 1.d.
+#: Note: the weights are read from ``reference/regulatory_parameters.csv``
+#: (``stwf_weight_category<n>_column_<x>``), a second source beside the ``factor``
+#: column of ``reference/stwf_mapping.csv``. The mapping CSV drives the
+#: calculation; this table cross-checks it (see the AssertionError in
+#: ``compute_stwf``) and weights item 1.d.
 CATEGORY_OF_ITEM = {"1.a": 1, "1.b": 1, "1.c": 1, "1.d": 1, "2.a": 2, "2.b": 2, "3.a": 3, "3.b": 3, "3.c": 3, "4": 4}
-WEIGHTS = {1: (0.25, 0.10, 0.0, 0.0), 2: (0.50, 0.25, 0.10, 0.0), 3: (0.75, 0.50, 0.25, 0.10), 4: (1.0, 0.75, 0.50, 0.25)}
 COLUMNS = ("A", "B", "C", "D")
+# Reading tip: the nested comprehension builds {1: (wA, wB, wC, wD), 2: (...), ...}:
+# for each category k, a tuple (an unchangeable list) of its four column weights.
+WEIGHTS = {k: tuple(reference_data.parameter(f"stwf_weight_category{k}_column_{c.lower()}") for c in COLUMNS) for k in (1, 2, 3, 4)}
 
 
 def column_of_bucket(label: object) -> str | None:

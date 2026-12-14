@@ -80,7 +80,7 @@ from typing import Mapping
 import numpy as np
 import pandas as pd
 
-from . import bizdays, buckets, rules
+from . import bizdays, buckets, reference_data, rules
 from .common import FSE, NFWE, RETAIL, Finding, add_usd, counterparty_group, findings_frame, intragroup_mask
 from .config import FirmConfig
 
@@ -90,24 +90,26 @@ from .config import FirmConfig
 # ``from . import rules`` means "import the module rules.py from this same
 # package (folder)".
 
-# Rule-text constants. These are fixed numbers written into 12 CFR 249 itself,
-# not supervisory parameters that vary by firm, so they sit here as named
-# constants rather than in a config file. The ``#:`` marker is a documentation
-# comment that tools attach to the constant below it.
+# Rule-text constants. These are fixed numbers written into 12 CFR 249 itself.
+# They are read from ``reference/regulatory_parameters.csv``, where each row
+# carries its cite (CLAUDE.md rule 3), and kept under these names so the code
+# below reads like the rule. The ``#:`` marker is a documentation comment that
+# tools attach to the constant below it.
+_P = reference_data.parameter  # a short local name for the look-up function
 #: §249.21(d)-(e), (h)-(i): constants exactly as written in the rule (spec 02 §3.3).
 #: 0.6667 is the rule's rounding of 40/60 (Level 2 may be at most 40% of HQLA,
 #: i.e. at most 40/60 of Level 1); 0.1765 is its rounding of 15/85 (Level 2B at
 #: most 15% of HQLA).
-L2_CAP_FACTOR = 0.6667
-L2B_CAP_FACTOR = 0.1765
+L2_CAP_FACTOR = _P("lcr_level2_cap_factor")
+L2B_CAP_FACTOR = _P("lcr_level2b_cap_factor")
 #: §249.30(a)(2)(ii): inflows count only up to 75% of outflows.
-INFLOW_CAP = 0.75
+INFLOW_CAP = _P("lcr_inflow_cap")
 HQLA_LEVELS = ("L1", "L2A", "L2B")
 #: §249.21(b)(1)-(3): share of fair value that counts (0% / 15% / 50% haircuts).
 #: The calculation itself takes the rates from the App VI mapping rows
 #: (``reference/lcr_mapping.csv``); this dictionary (a lookup table of
 #: key -> value pairs) is kept as a reference copy for reports and tests.
-HAIRCUT_FACTOR = {"L1": 1.0, "L2A": 0.85, "L2B": 0.50}
+HAIRCUT_FACTOR = {"L1": _P("lcr_haircut_factor_level1"), "L2A": _P("lcr_haircut_factor_level2a"), "L2B": _P("lcr_haircut_factor_level2b")}
 
 PARAGRAPH_LABELS: dict[str, str] = {
     "§249.32(a)": "Retail funding", "§249.32(b)": "Structured transactions", "§249.32(c)": "Net derivative cash outflow",
@@ -199,6 +201,11 @@ class ExcessRoute:
     description: str
 
 
+def _xs_rate(suffix: str) -> float:
+    """Rate of one routed-excess line, e.g. "XS-H2" -> 1.0, from ``regulatory_parameters.csv`` (Decision D-44)."""
+    return _P(f"lcr_unsecured_excess_rate_{suffix.lower().replace('-', '_')}")
+
+
 def route_unsecured_excess(component: str, table: str, product: str, counterparty: object, insured: object) -> ExcessRoute:
     """Unsecured category for the part of a secured transaction not covered by collateral (spec 02 §15.4, D-44).
 
@@ -222,8 +229,9 @@ def route_unsecured_excess(component: str, table: str, product: str, counterpart
     rule weights MIN(100, 80) = 80; the remaining 20 goes to §249.32(h)(2)
     (financial sector entity, 100%), so 20 more of outflow.
 
-    Note: the rates below (5%, 25%, 10%, 40%, 100%, 20%, 50%, 0%) are written
-    in this function, not read from ``reference/lcr_mapping.csv``. Each one is
+    Note: the rates (5%, 25%, 10%, 40%, 100%, 20%, 50%, 0%) are read from
+    ``reference/regulatory_parameters.csv`` (``lcr_unsecured_excess_rate_*``,
+    one per line suffix), not from ``reference/lcr_mapping.csv``. Each one is
     the rate the cited paragraph itself gives; there is no App VI row to take
     it from, because App VI only says "treat the difference as unsecured".
     """
@@ -236,34 +244,34 @@ def route_unsecured_excess(component: str, table: str, product: str, counterpart
     if component == "OUTFLOW":
         if table == "O.D" and product in ("O.D.4", "O.D.7") and g != "RETAIL":
             if insured == "FDIC" and product == "O.D.4":
-                return ExcessRoute("XS-H3", "§249.32(h)(3)", 0.05, "N", "unsecured excess of collateralised operational deposit, fully insured")
-            return ExcessRoute("XS-H4", "§249.32(h)(4)", 0.25, "N", "unsecured excess of collateralised operational deposit")
+                return ExcessRoute("XS-H3", "§249.32(h)(3)", _xs_rate("XS-H3"), "N", "unsecured excess of collateralised operational deposit, fully insured")
+            return ExcessRoute("XS-H4", "§249.32(h)(4)", _xs_rate("XS-H4"), "N", "unsecured excess of collateralised operational deposit")
         if g == "RETAIL":
             if table == "O.D":
-                return ExcessRoute("XS-A2", "§249.32(a)(2)", 0.10, "N", "unsecured excess of collateralised retail deposit (other retail deposit)")
-            return ExcessRoute("XS-A5", "§249.32(a)(5)", 0.40, "N", "unsecured excess of retail secured funding (other retail funding)")
+                return ExcessRoute("XS-A2", "§249.32(a)(2)", _xs_rate("XS-A2"), "N", "unsecured excess of collateralised retail deposit (other retail deposit)")
+            return ExcessRoute("XS-A5", "§249.32(a)(5)", _xs_rate("XS-A5"), "N", "unsecured excess of retail secured funding (other retail funding)")
         if g == "FSE":
-            return ExcessRoute("XS-H2", "§249.32(h)(2)", 1.00, "Y_OPEN_DAY1", "unsecured excess, financial sector counterparty")
+            return ExcessRoute("XS-H2", "§249.32(h)(2)", _xs_rate("XS-H2"), "Y_OPEN_DAY1", "unsecured excess, financial sector counterparty")
         if g in ("NFWE", "CENTRAL_BANK"):
             # (h)(1)(i) 20% needs the whole amount insured *and* not a brokered deposit
             # ((h)(1)(ii)(B) gives 40% to a brokered deposit), Decision D-145.
             if table == "O.D" and insured == "FDIC" and product not in BROKERED_DEPOSIT_PIDS:
-                return ExcessRoute("XS-H1I", "§249.32(h)(1)(i)", 0.20, "Y_OPEN_EXCLUDED", "unsecured excess, non-financial wholesale, fully insured deposit")
+                return ExcessRoute("XS-H1I", "§249.32(h)(1)(i)", _xs_rate("XS-H1I"), "Y_OPEN_EXCLUDED", "unsecured excess, non-financial wholesale, fully insured deposit")
             if table == "O.D" and product in BROKERED_DEPOSIT_PIDS:
-                return ExcessRoute("XS-H1II", "§249.32(h)(1)(ii)(B)", 0.40, "Y_OPEN_EXCLUDED", "unsecured excess, non-financial wholesale, brokered deposit")
-            return ExcessRoute("XS-H1II", "§249.32(h)(1)(ii)(A)", 0.40, "Y_OPEN_EXCLUDED", "unsecured excess, non-financial wholesale, not fully insured")
-        return ExcessRoute("XS-H5", "§249.32(h)(5)", 1.00, "Y_OPEN_DAY1", "unsecured excess, counterparty not reported")
+                return ExcessRoute("XS-H1II", "§249.32(h)(1)(ii)(B)", _xs_rate("XS-H1II"), "Y_OPEN_EXCLUDED", "unsecured excess, non-financial wholesale, brokered deposit")
+            return ExcessRoute("XS-H1II", "§249.32(h)(1)(ii)(A)", _xs_rate("XS-H1II"), "Y_OPEN_EXCLUDED", "unsecured excess, non-financial wholesale, not fully insured")
+        return ExcessRoute("XS-H5", "§249.32(h)(5)", _xs_rate("XS-H5"), "Y_OPEN_DAY1", "unsecured excess, counterparty not reported")
     # Step 3 (inflows, §249.33): retail (c), wholesale (d), anything else (h) at 0%.
     if component == "INFLOW":
         if g == "RETAIL":
-            return ExcessRoute("XS-C", "§249.33(c)", 0.50, "Y_OPEN_EXCLUDED", "unsecured excess of secured lending to retail")
+            return ExcessRoute("XS-C", "§249.33(c)", _xs_rate("XS-C"), "Y_OPEN_EXCLUDED", "unsecured excess of secured lending to retail")
         if g in ("FSE", "CENTRAL_BANK"):
-            return ExcessRoute("XS-D1", "§249.33(d)(1)", 1.00, "Y_OPEN_DAY1", "unsecured excess of secured lending to financial sector / central bank")
+            return ExcessRoute("XS-D1", "§249.33(d)(1)", _xs_rate("XS-D1"), "Y_OPEN_DAY1", "unsecured excess of secured lending to financial sector / central bank")
         if g == "NFWE":
             if product == "I.S.7":
-                return ExcessRoute("XS-D2R", "§249.33(d)(2) proviso", 0.0, "N", "unsecured excess on a revolving facility: existing loan not an inflow")
-            return ExcessRoute("XS-D2", "§249.33(d)(2)", 0.50, "Y_OPEN_DAY1", "unsecured excess of secured lending to non-financial wholesale")
-        return ExcessRoute("XS-H", "§249.33(h)", 0.0, "N", "unsecured excess, counterparty not reported: other inflow at 0%")
+                return ExcessRoute("XS-D2R", "§249.33(d)(2) proviso", _xs_rate("XS-D2R"), "N", "unsecured excess on a revolving facility: existing loan not an inflow")
+            return ExcessRoute("XS-D2", "§249.33(d)(2)", _xs_rate("XS-D2"), "Y_OPEN_DAY1", "unsecured excess of secured lending to non-financial wholesale")
+        return ExcessRoute("XS-H", "§249.33(h)", _xs_rate("XS-H"), "N", "unsecured excess, counterparty not reported: other inflow at 0%")
     # Anything other than OUTFLOW / INFLOW is a programming error: stop loudly
     # (``raise`` stops the run with an error message) rather than guess.
     raise ValueError(component)
@@ -548,10 +556,10 @@ def hqla_amount(l1: float, l2a: float, l2b: float, al1: float, al2a: float, al2b
 
 # Fallback outflow rate for foreign central bank borrowing when no jurisdiction
 # rate is configured (Decision D-54): the §249.32(j)(1) secured funding rate for
-# the collateral's HQLA level (0% Level 1, 15% Level 2A, 50% Level 2B; non-HQLA
-# collateral falls back to 100% in the code below). These rates are written
-# here, not read from a reference file.
-_REUSE_FALLBACK = {"L1": 0.0, "L2A": 0.15, "L2B": 0.50}
+# the collateral's HQLA level (0% Level 1, 15% Level 2A, 50% Level 2B, 100%
+# non-HQLA), read from ``reference/regulatory_parameters.csv``.
+_REUSE_FALLBACK = {"L1": _P("lcr_foreign_cb_fallback_level1"), "L2A": _P("lcr_foreign_cb_fallback_level2a"), "L2B": _P("lcr_foreign_cb_fallback_level2b")}
+_REUSE_FALLBACK_NON_HQLA = _P("lcr_foreign_cb_fallback_non_hqla")
 
 
 def _resolve_foreign_cb(m: pd.DataFrame, options: LcrOptions, findings: list[Finding]) -> pd.DataFrame:
@@ -572,7 +580,7 @@ def _resolve_foreign_cb(m: pd.DataFrame, options: LcrOptions, findings: list[Fin
         else:
             cc = m.at[i, "collateral_class"]
             lvl = next((k for k in HQLA_LEVELS if cc in rules.COLLATERAL_SETS[k]), None)
-            rate, how = _REUSE_FALLBACK.get(lvl, 1.0), "no jurisdiction rate configured: §249.32(j)(1) rate for the collateral"
+            rate, how = _REUSE_FALLBACK.get(lvl, _REUSE_FALLBACK_NON_HQLA), "no jurisdiction rate configured: §249.32(j)(1) rate for the collateral"
             findings.append(Finding("assumption", "FOREIGN_CB_RATE_FALLBACK", f"{m.at[i, 'record_id']} ({sp}): {how} = {rate:.0%}", float(m.at[i, "amount"]), "§249.32(k)"))
         m.at[i, "factor"] = rate
         m.at[i, "weighted_amount"] = rate * m.at[i, "amount"]

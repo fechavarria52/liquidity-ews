@@ -510,9 +510,10 @@ def _derivatives(m: pd.DataFrame, snapshot: Mapping[str, pd.DataFrame], ctx: rul
     tda, tdl = t110 - t111, t112 - t113
     current = max(0.0, tda - tdl)
     # Step 4: 5% of gross derivative liabilities for potential valuation changes (§249.107(b)(5)).
-    pvc = 0.05 * t102_103
+    # The 5%, 85% and 15% rates are read from ``reference/regulatory_parameters.csv``.
+    pvc = _DERIV_PVC * t102_103
     # Step 5: 85% of default fund contributions and initial margin provided (§249.107(b)(6)-(7)).
-    dfc_im = 0.85 * (t104 + t105)
+    dfc_im = _DERIV_DFC_IM * (t104 + t105)
     # Step 6: the 15% top-up for 100%-RSF assets pledged as IM (§249.107(b)(7)).
     # Rule text applies it to IM only; FR 2052a does not split IM from DFC, so
     # the default uses the IM share of T104 + T105 (Decision D-60).
@@ -524,7 +525,7 @@ def _derivatives(m: pd.DataFrame, snapshot: Mapping[str, pd.DataFrame], ctx: rul
             findings.append(Finding("assumption", "DFC_TOPUP_IM_SHARE", f"Encumbrance Type 'Derivative IM and DFC' does not separate IM from DFC; the 15% top-up is applied to the IM share {share:.1%} of T104+T105", t106_109, "§249.107(b)(6)-(7); D-60"))
     else:
         raise ValueError(f"dfc_topup must be 'rule' or 'appendix', got {options.dfc_topup!r}")
-    topup = 0.15 * t106_109 * share
+    topup = _DERIV_TOPUP * t106_109 * share
     # Step 7: VM provided beyond the derivative liability keeps the RSF factor of
     # the asset posted (§249.107(b)(3), Decision D-61); S.DC.8 / S.DC.9 records
     # with Collateral Level "Overcollateralized".
@@ -555,14 +556,21 @@ def _derivatives(m: pd.DataFrame, snapshot: Mapping[str, pd.DataFrame], ctx: rul
 # Interest payable / receivable re-weighted to the rule text instead of App VIII
 # (Decision D-64, switch ``interest_follows_rule_text``). The factors 50% and 15%
 # are written here, with their cite, because no reference row carries them.
+#: §249.107(b)(5)-(7) derivatives rates: 5% of gross derivative liabilities, 85% of
+#: default fund contributions and initial margin, 15% top-up (spec 03 §7).
+_DERIV_PVC = reference_data.parameter("nsfr_derivatives_potential_valuation_rate")
+_DERIV_DFC_IM = reference_data.parameter("nsfr_derivatives_dfc_im_rate")
+_DERIV_TOPUP = reference_data.parameter("nsfr_derivatives_im_topup_rate")
+
 #: FR 2052a Appendix III collateral classes for ETFs, mutual fund shares and other equity investments
 #: (preferred shares, warrants, options): the classes register Q-047 (ii) names (Decision D-151).
 _FUND_EQUITY_CLASSES = frozenset({"E-5", "E-6", "E-7", "E-8", "E-9", "E-10"})
 
 _INTEREST_OVERRIDES = {
     # rule_id: (counterparty set or None = all matched, maturity token set or None, factor, cite)
-    "NSFR-043": (None, None, 0.50, "12 CFR 249.104(d)(1) (rule text; App VIII T43 gives 0%)"),
-    "NSFR-071": (FSE, frozenset(buckets.NSFR_TOKENS["LT_6M"]), 0.15, "12 CFR 249.106(a)(3)(ii) (rule text; App VIII T71 gives 50%)"),
+    "NSFR-043": (None, None, reference_data.parameter("nsfr_interest_payable_rule_text_asf"), "12 CFR 249.104(d)(1) (rule text; App VIII T43 gives 0%)"),
+    "NSFR-071": (FSE, frozenset(buckets.NSFR_TOKENS["LT_6M"]), reference_data.parameter("nsfr_interest_receivable_fse_lt6m_rule_text_rsf"),
+                 "12 CFR 249.106(a)(3)(ii) (rule text; App VIII T71 gives 50%)"),
 }
 
 
@@ -728,9 +736,9 @@ def compute_nsfr(
     # derivatives lines (for the workbook: one line per formula term)
     dl = pd.DataFrame([
         {"rule_id": "DERIV-CURRENT", "source": "ENGINE", "component": "RSF_DERIVATIVES", "cfr_cite": "§249.107(b)(1)", "factor": 1.0, "n_records": 0, "amount_usd": deriv["current_rsf"], "weighted_usd": deriv["current_rsf"], "description": "NSFR derivatives asset amount x 100%"},
-        {"rule_id": "DERIV-PVC", "source": "ENGINE", "component": "RSF_DERIVATIVES", "cfr_cite": "§249.107(b)(5)", "factor": 0.05, "n_records": 0, "amount_usd": deriv["T102_T103_gross_liability_plus_settlements"], "weighted_usd": deriv["potential_valuation_rsf"], "description": "5% of gross derivative liabilities"},
-        {"rule_id": "DERIV-DFC-IM", "source": "ENGINE", "component": "RSF_DERIVATIVES", "cfr_cite": "§249.107(b)(6)-(7)", "factor": 0.85, "n_records": 0, "amount_usd": deriv["T104_dfc"] + deriv["T105_im_provided"], "weighted_usd": deriv["dfc_im_rsf"], "description": "CCP default fund contributions and IM provided x 85%"},
-        {"rule_id": "DERIV-TOPUP", "source": "ENGINE", "component": "RSF_DERIVATIVES", "cfr_cite": "§249.107(b)(7)", "factor": 0.15, "n_records": 0, "amount_usd": deriv["T106_T109_100pct_assets_pledged"] * deriv["topup_share"], "weighted_usd": deriv["topup_rsf"], "description": "15% top-up of 100%-RSF assets pledged as IM"},
+        {"rule_id": "DERIV-PVC", "source": "ENGINE", "component": "RSF_DERIVATIVES", "cfr_cite": "§249.107(b)(5)", "factor": _DERIV_PVC, "n_records": 0, "amount_usd": deriv["T102_T103_gross_liability_plus_settlements"], "weighted_usd": deriv["potential_valuation_rsf"], "description": "5% of gross derivative liabilities"},
+        {"rule_id": "DERIV-DFC-IM", "source": "ENGINE", "component": "RSF_DERIVATIVES", "cfr_cite": "§249.107(b)(6)-(7)", "factor": _DERIV_DFC_IM, "n_records": 0, "amount_usd": deriv["T104_dfc"] + deriv["T105_im_provided"], "weighted_usd": deriv["dfc_im_rsf"], "description": "CCP default fund contributions and IM provided x 85%"},
+        {"rule_id": "DERIV-TOPUP", "source": "ENGINE", "component": "RSF_DERIVATIVES", "cfr_cite": "§249.107(b)(7)", "factor": _DERIV_TOPUP, "n_records": 0, "amount_usd": deriv["T106_T109_100pct_assets_pledged"] * deriv["topup_share"], "weighted_usd": deriv["topup_rsf"], "description": "15% top-up of 100%-RSF assets pledged as IM"},
         {"rule_id": "DERIV-EXCESS-VM", "source": "ENGINE", "component": "RSF_DERIVATIVES", "cfr_cite": "§249.107(b)(3)", "factor": np.nan, "n_records": 0, "amount_usd": deriv["excess_vm_provided"], "weighted_usd": deriv["excess_vm_rsf"], "description": "VM provided in excess of the liability at the asset's RSF"},
         {"rule_id": "DERIV-AGENT-IM", "source": "ENGINE", "component": "RSF_DERIVATIVES", "cfr_cite": "§249.107(b)(7)", "factor": np.nan, "n_records": 0, "amount_usd": np.nan, "weighted_usd": deriv["agent_im_rsf"], "description": "IM posted for unguaranteed agent-cleared trades (on balance sheet) at §249.106 factor"},
     ])

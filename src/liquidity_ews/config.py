@@ -43,9 +43,10 @@ How it fits:
     master, schema.py reads the tailoring group and field reliefs.
 
 Note on parameters: the category thresholds ($50bn, $75bn) and the Table 1
-percentages (100% / 85% / 70%) are written in this module, with their cites,
-rather than in a reference file. The firm-specific inputs (category, average
-wSTWF, reserve balance requirement) come from ``config/firm.yaml``.
+percentages (100% / 85% / 70%) are read from
+``reference/regulatory_parameters.csv``, where each row carries its cite. The
+firm-specific inputs (category, average wSTWF, reserve balance requirement)
+come from ``config/firm.yaml``.
 """
 
 from __future__ import annotations
@@ -57,15 +58,21 @@ from typing import Any
 
 import yaml
 
-from . import bizdays, vocab
+from . import bizdays, reference_data, vocab
 
 CATEGORIES = ("I", "II", "III", "IV")
 ENTITY_TYPES = ("BHC", "IHC")
 # Average wSTWF thresholds in USD billions (Decision D-11): "$75 billion or more"
 # (12 CFR 249.30(c), 249.105(b); FR 2052a daily reporting for Category III) and
 # "$50 billion or more" (12 CFR 249.1(b)(1), Category IV applicability).
-WSTWF_DAILY_THRESHOLD_BN = 75.0
-WSTWF_CAT4_THRESHOLD_BN = 50.0
+# Both are read from ``reference/regulatory_parameters.csv`` with their cites.
+WSTWF_DAILY_THRESHOLD_BN = reference_data.parameter("firm_wstwf_threshold_daily_bn")
+WSTWF_CAT4_THRESHOLD_BN = reference_data.parameter("firm_wstwf_threshold_cat4_bn")
+#: Table 1 percentages shared by the OAP (§249.30(c)) and the RSF adjustment (§249.105(b)).
+ADJ_PCT_CAT1_2 = reference_data.parameter("firm_adjustment_pct_category1_2")
+ADJ_PCT_CAT3_GE75 = reference_data.parameter("firm_adjustment_pct_category3_ge75")
+ADJ_PCT_CAT3_LT75 = reference_data.parameter("firm_adjustment_pct_category3_lt75")
+ADJ_PCT_CAT4_GE50 = reference_data.parameter("firm_adjustment_pct_category4_ge50")
 
 
 class ConfigError(ValueError):
@@ -254,16 +261,17 @@ class FirmConfig:
         (spec 02 §1, spec 03 §1.2; Decisions D-12, D-53).
         Example: Category III with average wSTWF of $60bn -> 0.85; the same
         firm at $75bn -> 1.00; Category IV at $40bn -> None (not subject).
-        The percentages 1.00 / 0.85 / 0.70 are the Table 1 values, written here.
+        The percentages 1.00 / 0.85 / 0.70 are the Table 1 values, read from
+        ``reference/regulatory_parameters.csv``.
         """
         if self.category in ("I", "II"):
-            return 1.00
+            return ADJ_PCT_CAT1_2
         if self.category == "III":
             if self.avg_wstwf_bn >= WSTWF_DAILY_THRESHOLD_BN or self.is_consolidated_sub_of_cat3_ge75:
-                return 1.00
-            return 0.85
+                return ADJ_PCT_CAT3_GE75
+            return ADJ_PCT_CAT3_LT75
         if self.avg_wstwf_bn >= WSTWF_CAT4_THRESHOLD_BN:
-            return 0.70
+            return ADJ_PCT_CAT4_GE50
         return None
 
     @property

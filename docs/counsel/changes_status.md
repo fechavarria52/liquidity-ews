@@ -25,3 +25,18 @@ ratios" is for the as-of date 2026-12-10 unless stated. Decisions are in
 
 Not implemented (owner input needed): Q-001, Q-058, Q-064, Q-067, see
 `docs/counsel/owner_decisions_needed.md`.
+
+## Step 2: hardcoded supervisory parameters moved to the reference CSV
+
+Status: done. New file `src/liquidity_ews/reference/regulatory_parameters.csv` (loader
+`reference_data.parameter`), each row with its cite and source. Moved: `lcr.py` cap
+factors, inflow cap, haircut factors, `_REUSE_FALLBACK` (plus the 100% non-HQLA
+fallback), the 13 unsecured-excess routing rates; `rules.py` commitment-net weights;
+`nsfr.py` derivatives 5% / 85% / 15%, interest rule-text factors, margin-asset factors
+(with Q-052); `stwf.py` `WEIGHTS`; `config.py` thresholds and Table 1 percentages;
+`ews/metrics.py` and `diagnostics.py` second copies now use the same values. Kept: the
+independent copies in `controls/reconciliation.py`; the category table in
+`workbook/calc_sheets.py` (other branch). Check: `ratios --all` time series identical on
+all 250 dates and 71 columns before and after the move; reconciliation 250 / 250 pass.
+Test added: `test_reference.py::test_regulatory_parameters_are_cited_and_used_by_the_engines`.
+

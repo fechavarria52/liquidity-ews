@@ -773,11 +773,14 @@ def _amount(rule: Rule, fr: _Frame, idx: np.ndarray) -> tuple[np.ndarray, np.nda
         v = np.fmin(ma, cv)
         v = np.where(np.isnan(ma) | np.isnan(cv), np.nan, v)
         return v, np.isnan(v)
-    # The 1.0 / 0.85 weights mirror the App VI amount expression ``_COMMITMENT_EXPR`` above.
+    # The 1.0 / 0.85 weights mirror the App VI amount expression ``_COMMITMENT_EXPR`` above;
+    # they are the §249.21(b)(1)-(2) shares of fair value that count, read from
+    # ``reference/regulatory_parameters.csv``.
     if a.kind == "commitment_net":
         cv = np.nan_to_num(fr.num("collateral_value")[idx], nan=0.0)
         cc = fr.values("collateral_class").iloc[idx]
-        w = np.where(cc.isin(COLLATERAL_SETS["L1"]).to_numpy(), 1.0, np.where(cc.isin(COLLATERAL_SETS["L2A"]).to_numpy(), 0.85, 0.0))
+        w1, w2a = ref.parameter("lcr_haircut_factor_level1"), ref.parameter("lcr_haircut_factor_level2a")
+        w = np.where(cc.isin(COLLATERAL_SETS["L1"]).to_numpy(), w1, np.where(cc.isin(COLLATERAL_SETS["L2A"]).to_numpy(), w2a, 0.0))
         v = np.maximum(0.0, ma - cv * w)
         return v, np.isnan(ma)
     if a.kind == "first_nonnull":

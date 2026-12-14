@@ -66,7 +66,7 @@ import pandas as pd
 
 from .. import buckets, lcr as L, nsfr as N, rules, storage, stwf as W
 from ..common import RETAIL, consolidated_entities, usd_rate
-from ..config import FirmConfig
+from ..config import WSTWF_CAT4_THRESHOLD_BN, WSTWF_DAILY_THRESHOLD_BN, FirmConfig
 from ..forecast import assumptions as FA
 from ..forecast import ladder as LAD
 
@@ -109,11 +109,11 @@ BASES: dict[str, dict[str, str]] = {
 
 # wSTWF (weighted short-term wholesale funding) thresholds in USD millions used by
 # EWI-14 to measure the distance to the next category threshold: $50bn (Category IV
-# LCR applicability) and $75bn (Category II / III full requirement). These repeat
-# WSTWF_CAT4_THRESHOLD_BN and WSTWF_DAILY_THRESHOLD_BN in config.py (Decision D-11)
-# as a separate hardcoded copy. Reading tip: ``50_000.0`` is 50000.0; Python allows
-# underscores in numbers to make them easier to read.
-WSTWF_THRESHOLDS_MN = (50_000.0, 75_000.0)  # Category IV LCR applicability; Category II/III >= $75bn (12 CFR 252.5 / 249.30)
+# LCR applicability) and $75bn (Category II / III full requirement). They are
+# WSTWF_CAT4_THRESHOLD_BN and WSTWF_DAILY_THRESHOLD_BN of config.py (Decision D-11,
+# read from ``reference/regulatory_parameters.csv``) converted from billions to
+# millions (x 1,000).
+WSTWF_THRESHOLDS_MN = (WSTWF_CAT4_THRESHOLD_BN * 1000.0, WSTWF_DAILY_THRESHOLD_BN * 1000.0)  # 12 CFR 249.1(b)(1); 249.30(c)
 
 
 # Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
@@ -455,8 +455,8 @@ def compute_date_metrics(inp: DateInputs, cfg: Mapping[str, Any] | None = None) 
     # may be at most 0.1765 x (Level 1 + Level 2A) (15/85). Both are tested before
     # and after the unwind adjustment (adj_*), and the higher use counts.
     # Example: L1 60, L2A 30, L2B 5: L2 cap use = 35 / (0.6667 x 60) = 0.875.
-    # NOTE: 0.6667 and 0.1765 are written as literals here, a second copy of
-    # L2_CAP_FACTOR and L2B_CAP_FACTOR in lcr.py, not read from a reference file.
+    # The multipliers are L2_CAP_FACTOR and L2B_CAP_FACTOR of lcr.py, which reads
+    # them from ``reference/regulatory_parameters.csv``.
     h = r.hqla
     hrec = r.records[r.records["component"].isin(["HQLA_L1", "HQLA_L2A", "HQLA_L2B"])]
     l1rows = hrec[hrec["component"] == "HQLA_L1"]
@@ -466,8 +466,8 @@ def compute_date_metrics(inp: DateInputs, cfg: Mapping[str, Any] | None = None) 
                         _row("D", h["L1"] - float(l1rows["weighted_usd"].sum()), "reserve balance requirement") if abs(h["L1"] - float(l1rows["weighted_usd"].sum())) > 1e-9 else None])
     pre = h["L1"] + h["L2A"] + h["L2B"]
     M[("EWI-06", "l1_share")] = _ratio(h["L1"], pre)
-    M[("EWI-06", "l2_cap_use")] = np.nanmax([_ratio(h["L2A"] + h["L2B"], 0.6667 * h["L1"]), _ratio(h["adj_L2A"] + h["adj_L2B"], 0.6667 * h["adj_L1"])])
-    M[("EWI-06", "l2b_cap_use")] = np.nanmax([_ratio(h["L2B"], 0.1765 * (h["L1"] + h["L2A"])), _ratio(h["adj_L2B"], 0.1765 * (h["adj_L1"] + h["adj_L2A"]))])
+    M[("EWI-06", "l2_cap_use")] = np.nanmax([_ratio(h["L2A"] + h["L2B"], L.L2_CAP_FACTOR * h["L1"]), _ratio(h["adj_L2A"] + h["adj_L2B"], L.L2_CAP_FACTOR * h["adj_L1"])])
+    M[("EWI-06", "l2b_cap_use")] = np.nanmax([_ratio(h["L2B"], L.L2B_CAP_FACTOR * (h["L1"] + h["L2A"])), _ratio(h["adj_L2B"], L.L2B_CAP_FACTOR * (h["adj_L1"] + h["adj_L2A"]))])
     non1 = hrec[hrec["component"] != "HQLA_L1"].groupby("collateral_class")["weighted_usd"].sum()
     M[("EWI-06", "max_non_l1_class_share")] = _ratio(float(non1.max()), pre) if len(non1) else 0.0
     M[("EWI-06", "cap_use_max")] = float(np.nanmax([M[("EWI-06", "l2_cap_use")], M[("EWI-06", "l2b_cap_use")]]))

@@ -6,6 +6,8 @@ Why it matters to a reviewer:
     edit to a reference file is caught at once.
 """
 
+import pytest
+
 from liquidity_ews import buckets, reference_data as ref, schema, vocab
 
 
@@ -61,3 +63,20 @@ def test_canonical_aliases() -> None:
     """Proves that known alternative spellings are mapped to the canonical value."""
     assert vocab.canonical("counterparty", "Government Sponsored Entity") == "GSE"
     assert vocab.canonical("sub_product", "Unsettled (Forward)") == "Unsettled - Forward"
+
+
+def test_regulatory_parameters_are_cited_and_used_by_the_engines() -> None:
+    """Proves that every row of regulatory_parameters.csv has a number, a cite and a source, and the engines read the same values (CLAUDE.md rule 3)."""
+    from liquidity_ews import config, lcr, nsfr, stwf
+
+    df = ref.regulatory_parameters()
+    assert df["parameter"].is_unique
+    assert (df["cfr_cite"].str.len() > 0).all() and (df["source"].str.len() > 0).all()
+    df["value"].astype(float)  # every value parses as a number
+    # Hand check of a few: §249.21 caps 0.6667 / 0.1765, inflow cap 75%, Category III < $75bn at 85%, Category 4 column D 25%.
+    assert (lcr.L2_CAP_FACTOR, lcr.L2B_CAP_FACTOR, lcr.INFLOW_CAP) == (0.6667, 0.1765, 0.75)
+    assert config.ADJ_PCT_CAT3_LT75 == 0.85 and config.WSTWF_DAILY_THRESHOLD_BN == 75.0
+    assert stwf.WEIGHTS[4][3] == 0.25 and nsfr._DERIV_PVC == 0.05
+    assert lcr.route_unsecured_excess("OUTFLOW", "O.S", "O.S.1", "Bank", "Uninsured").rate == 1.0
+    with pytest.raises(ref.ReferenceDataError):
+        ref.parameter("no_such_parameter")
