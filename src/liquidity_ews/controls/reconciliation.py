@@ -110,6 +110,9 @@ EXCESS_RATES = {"XS-H3": "0.05", "XS-H4": "0.25", "XS-A2": "0.10", "XS-A5": "0.4
 RT_FACTORS = {"NSFR-043": "0.50", "NSFR-071": "0.15"}
 #: Fallback factors for unroutable S.B.5 / S.B.6 adjustments (register Q-007, D-148), by line id
 #: prefix: asset increase 100% RSF (§249.106(a)(7)), liability increase 0% ASF, liability decrease 100% ASF.
+#: Failed trade date receivables treated as aged fails (register Q-038, D-149), by line suffix:
+#: financial sector entity 15% (§249.106(a)(3)(ii)), other 50% (§249.106(a)(4)(iv)).
+AGED_FAIL_FACTORS = {"AF-FSE": "0.15", "AF": "0.50"}
 ADJ_FALLBACK_FACTORS = {"ADJ-FB-ASSET-INCREASE": "1.00", "ADJ-FB-LIABILITY-INCREASE": "0", "ADJ-FB-LIABILITY-DECREASE": "1.00"}
 # Level 1 and Level 2A collateral classes (Appendix III), written out independently of asset_categories.csv;
 # used only for the committed-facility amount expression (§249.32(e)).
@@ -201,6 +204,8 @@ def independent_factor(rule_id: str) -> Decimal:
     base = rule_id.split("+")[0]
     if base.startswith("ADJ-FB-"):
         return Decimal(ADJ_FALLBACK_FACTORS[base])
+    if "*AF" in base:
+        return Decimal(AGED_FAIL_FACTORS[base.split("*", 1)[1]])
     if base.endswith("*RT"):
         return Decimal(RT_FACTORS[base[:-3]])
     f = FACTORS.get(base)

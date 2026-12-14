@@ -290,3 +290,23 @@ def test_unroutable_adjustment_fallback_cases() -> None:
     # Both fields reported: the larger in size is used (-50, not 30).
     both = pd.Series({"record_id": "Y", "product": "S.B.6", "maturity_amount": 30.0, "market_value": -50.0, "currency": "USD"})
     assert nsfr._fallback_amount(both) == -50.0
+
+
+def _unsettled_sale(cp: str, amt: float, fsb: str) -> dict:
+    """An unsettled regular-way sale (O.S.8): a trade date receivable of ``amt`` from ``cp``."""
+    return {"product": "O.S.8", "sub_product": "Unsettled - Regular Way", "maturity_amount": amt, "forward_start_amount": amt, "forward_start_bucket": fsb,
+            "maturity_bucket": "Day 2", "collateral_class": "A-1-Q", "collateral_value": amt, "treasury_control": "Y", "internal": "N",
+            "settlement": "Bilateral", "rehypothecated": "N", "counterparty": cp}
+
+
+def test_failed_trade_date_receivables_are_aged_fails(firm) -> None:
+    """Proves that Open (failed) trade date receivables take 15% (FSE) / 50% (other) RSF and on-time ones 0% (§249.106(a)(1)(v), D-149)."""
+    # Bank 100 failed -> 0.15 x 100 = 15; corporate 100 failed -> 0.50 x 100 = 50; bank 100 settling day 2 -> 0. RSF lines 65.
+    s = snap(S_B=[CAPITAL], O_S=[_unsettled_sale(CP_FSE, 100.0, "Open"), _unsettled_sale(CP_NFC, 100.0, "Open"), _unsettled_sale(CP_FSE, 100.0, "Day 1")])
+    r = run(firm, s)
+    t53 = r.records[r.records["rule_id"].str.startswith("NSFR-053")]
+    assert t53["weighted_usd"].sum() == pytest.approx(65.0)
+    assert "AGED_FAIL_RECEIVABLES" in {f.code for f in r.findings} and "FAILED_TRADES_AS_TRADE_DATE" not in {f.code for f in r.findings}
+    off = run(firm, s, options=nsfr.NsfrOptions(aged_fail_receivables=False))
+    assert off.records.loc[off.records["rule_id"].str.startswith("NSFR-053"), "weighted_usd"].sum() == pytest.approx(0.0)
+    assert "FAILED_TRADES_AS_TRADE_DATE" in {f.code for f in off.findings}

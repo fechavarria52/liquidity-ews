@@ -105,6 +105,11 @@ class NsfrOptions:
     segregated_is_unencumbered: bool = True
     #: §249.104(d)(1) / §249.106(a)(3)(ii) instead of App VIII T43 0% / T71 50% for interest payable / receivable (D-64).
     interest_follows_rule_text: bool = True
+    #: §249.106(a)(1)(v): a trade date receivable gets 0% only if "not more than five business days past the
+    #: scheduled settlement date". FR 2052a cannot show the age of a fail, so failed receivables (O.S.8,
+    #: Forward Start Bucket = Open) are treated as aged fails at 15% (FSE) / 50% (other) (register Q-038, D-149).
+    #: False keeps App VIII T53 at 0% and raises a warning.
+    aged_fail_receivables: bool = True
 
 
 @dataclass
@@ -619,6 +624,27 @@ def compute_nsfr(
                 m.loc[sel, "cfr_cite"] = cite
                 m.loc[sel, "rule_id"] = m.loc[sel, "rule_id"] + "*RT"
                 findings.append(Finding("assumption", "INTEREST_RULE_TEXT", f"{rid}: {int(sel.sum())} records re-weighted at {f:.0%} per {cite}", float(m.loc[sel, "amount"].sum()), cite))
+    # Step 6b: failed trade date receivables (register Q-038, Decision D-149).
+    # §249.106(a)(1)(v) gives 0% only to a receivable "not more than five business
+    # days past the scheduled settlement date"; FR 2052a reports any fail with
+    # Forward Start Bucket "Open" and cannot show its age, so each Open receivable
+    # is treated as an aged fail: a day-1 claim (§249.101(d)) at 15% for a financial
+    # sector entity (§249.106(a)(3)(ii)) or 50% otherwise (§249.106(a)(4)(iv)).
+    # Payables (T34, §249.104(e)(1)) test only the contractual settlement period,
+    # so a failed purchase stays at 0%. Lines get "*AF-FSE" / "*AF" appended.
+    fail = (base_id == "NSFR-053") & (m["forward_start_bucket"] == "Open") & (m["component"] == "RSF")
+    if fail.any() and options.aged_fail_receivables:
+        fse = m["counterparty"].isin(list(FSE))
+        for sel, sfx, key, cite in ((fail & fse, "*AF-FSE", "nsfr_aged_fail_receivable_fse_rsf", "12 CFR 249.106(a)(3)(ii) (aged fail; D-149)"),
+                                    (fail & ~fse, "*AF", "nsfr_aged_fail_receivable_other_rsf", "12 CFR 249.106(a)(4)(iv) (aged fail; D-149)")):
+            if sel.any():
+                f = reference_data.parameter(key)
+                m.loc[sel, "factor"] = f
+                m.loc[sel, "weighted_amount"] = f * m.loc[sel, "amount"]
+                m.loc[sel, "cfr_cite"] = cite
+                m.loc[sel, "rule_id"] = m.loc[sel, "rule_id"] + sfx
+        findings.append(Finding("assumption", "AGED_FAIL_RECEIVABLES", f"{int(fail.sum())} failed trade date receivables (Forward Start Bucket = Open) treated as "
+                                "more than five business days past settlement: 15% FSE / 50% other (D-149)", float(m.loc[fail, "amount"].sum()), "§249.106(a)(1)(v)"))
     # Step 7: convert to USD with the fixed synthetic FX rates (Decision D-41).
     m = add_usd(m, ("amount", "weighted_amount"))
     m["weighted_usd"] = m["weighted_amount_usd"]
@@ -630,10 +656,13 @@ def compute_nsfr(
         own = os_[(os_["sub_product"] == "Covered Federal Reserve Facility Funding") & os_["collateral_class"].isin(["Y-1", "Y-2", "Y-3"])]
         if not own.empty:
             findings.append(Finding("warning", "CFRFF_OWN_ISSUED_NOT_MAPPED", f"{len(own)} CFRFF records secured by own-issued securities should stay in the NSFR (§249.108(b)); App VIII excludes all CFRFF and no rule-text mapping exists", float(own["maturity_amount"].sum()), "§249.108(b)"))
-    # trade-date items: the 5-business-day limit cannot be tested from 2052a
-    td = m[m["rule_id"].str.split("+").str[0].isin(["NSFR-034", "NSFR-053"]) & (m["forward_start_bucket"] == "Open")]
+    # Trade date receivables: the five-business-day limit cannot be tested from
+    # FR 2052a. Warn only when failed receivables are left at 0% (switch off,
+    # D-149); payables need no age test (§249.104(e)(1), register Q-038).
+    td = m[(m["rule_id"].str.split("+").str[0] == "NSFR-053") & (m["forward_start_bucket"] == "Open")]
     if not td.empty:
-        findings.append(Finding("warning", "FAILED_TRADES_AS_TRADE_DATE", f"{len(td)} failed settlements (Forward Start Bucket = Open) still weighted as trade-date items", float(td["amount_usd"].sum()), "§249.104(e)(1); §249.106(a)(1)(v)"))
+        findings.append(Finding("warning", "FAILED_TRADES_AS_TRADE_DATE", f"{len(td)} failed trade date receivables (Forward Start Bucket = Open) still weighted at 0% "
+                                "although §249.106(a)(1)(v) excludes those more than five business days past settlement", float(td["amount_usd"].sum()), "§249.106(a)(1)(v)"))
 
     # Step 9: derivatives RSF (§249.107).
     deriv = _derivatives(m, prepared, ctx, options, findings)
@@ -647,7 +676,7 @@ def compute_nsfr(
     records = scored[rec_cols].reset_index(drop=True)
     lines = records.groupby(["rule_id", "source", "component", "cfr_cite", "factor"], as_index=False, dropna=False).agg(
         n_records=("record_id", "size"), amount_usd=("amount_usd", "sum"), weighted_usd=("weighted_usd", "sum"))
-    lines["description"] = lines["rule_id"].str.split("+").str[0].str.replace("*RT", "", regex=False).map(lambda x: rule_index[x].description if x in rule_index else "")
+    lines["description"] = lines["rule_id"].str.split("+").str[0].str.split("*").str[0].map(lambda x: rule_index[x].description if x in rule_index else "")
     # derivatives lines (for the workbook: one line per formula term)
     dl = pd.DataFrame([
         {"rule_id": "DERIV-CURRENT", "source": "ENGINE", "component": "RSF_DERIVATIVES", "cfr_cite": "§249.107(b)(1)", "factor": 1.0, "n_records": 0, "amount_usd": deriv["current_rsf"], "weighted_usd": deriv["current_rsf"], "description": "NSFR derivatives asset amount x 100%"},
@@ -683,7 +712,8 @@ def compute_nsfr(
     rsf_full = adj_full * before
     # Step 14: report any App VIII switch in use, then the completeness check
     # (every record scored or explained, Decision D-35, D-50).
-    if not options.excess_vm_provided or options.dfc_topup == "appendix" or not options.segregated_is_unencumbered or not options.interest_follows_rule_text:
+    if (not options.excess_vm_provided or options.dfc_topup == "appendix" or not options.segregated_is_unencumbered or not options.interest_follows_rule_text
+            or not options.aged_fail_receivables):
         findings.append(Finding("info", "APPENDIX_VIII_SWITCHES", f"non-default switches (App VIII behaviour): {dataclasses.asdict(options)}", None, "spec 03 §14.A"))
     cov = rules.coverage_report(evaluation, "NSFR")
     unexpl = cov[cov["reason"].isin(rules.UNEXPLAINED_REASONS)] if not cov.empty else cov
