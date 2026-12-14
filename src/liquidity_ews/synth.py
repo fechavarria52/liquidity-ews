@@ -978,6 +978,11 @@ class SyntheticBank:
         d = self.day
         ent = self.firm.reporting_entity
         rows: dict[str, list[dict[str, Any]]] = {t: [] for t in vocab.tables()}
+        # Source rows (Decision D-116): beside every row we keep where it came from
+        # (the position id and how the row was made), so the workbook can rebuild
+        # each FR 2052a record's amounts from the rows behind it. ``srcs[t][i]``
+        # describes ``rows[t][i]``; nothing here changes the records themselves.
+        srcs: dict[str, list[dict[str, Any]]] = {t: [] for t in vocab.tables()}
         claims = self._claims()
         claims_cc: dict[str, float] = {}
         for cc, v, _, _ in claims:
@@ -1075,6 +1080,7 @@ class SyntheticBank:
                 if p in self.sec_borrow_short:
                     r["effective_maturity_bucket"] = buckets.OPEN
             rows[t].append(r)
+            srcs[t].append({"source_id": f"POS-{p.pos_id:06d}", "source_kind": "position", "segment": p.seg})
             if p.pos_id in mb_by_id:  # matched-book repo leg (collateral received is re-used)
                 rows["O.S"].append(
                     {
@@ -1084,6 +1090,7 @@ class SyntheticBank:
                         "counterparty_id": f"FMU-{(p.pos_id % 3) + 1:04d}", "currency": "USD", "converted": "False",
                     }
                 )
+                srcs["O.S"].append({"source_id": f"POS-{p.pos_id:06d}", "source_kind": "matched-book re-use leg of the position", "segment": p.seg})
         # I.A.7 encumbered owned securities
         for cc, v, etype, eff in claims:
             src = largest.get(cc)
@@ -1097,9 +1104,15 @@ class SyntheticBank:
                     "effective_maturity_bucket": eff, "business_line": "Treasury", "currency": src.attrs.get("currency", "USD"), "converted": "False",
                 }
             )
+            srcs["I.A"].append({"source_id": f"CLAIM-{cc}-{etype}", "source_kind": f"encumbrance claim on {cc} holdings ({etype})", "segment": src.seg})
         out: dict[str, pd.DataFrame] = {}
+        source_frames: list[pd.DataFrame] = []
         for t in vocab.tables():
-            out[t] = _finalize(t, rows[t])
+            key_map: dict[tuple[str, ...], str] = {}
+            out[t] = _finalize(t, rows[t], key_map)
+            source_frames.append(_source_frame(t, rows[t], srcs[t], key_map))
+        #: The source rows of the latest snapshot (one row per pre-aggregation row; see :func:`_source_frame`).
+        self.last_sources = pd.concat(source_frames, ignore_index=True)
         out[schema.COMMENTS_TABLE] = _comments(ent)
         return out
 
@@ -1159,8 +1172,17 @@ def _comments(ent: str) -> pd.DataFrame:
     return df
 
 
-def _finalize(table: str, rows: list[dict[str, Any]]) -> pd.DataFrame:
-    """Aggregate rows with identical non-numeric values (Appendix I), round, drop sub-floor rows, assign record ids."""
+def _row_key(r: dict[str, Any], keys: list[str]) -> tuple[str, ...]:
+    """The aggregation key of one row: its non-numeric values as text (Risk Weight to 6 significant digits)."""
+    return tuple("" if r.get(c) is None else (f"{r[c]:.6g}" if isinstance(r.get(c), float) else str(r[c])) for c in keys)
+
+
+def _finalize(table: str, rows: list[dict[str, Any]], key_map: dict[tuple[str, ...], str] | None = None) -> pd.DataFrame:
+    """Aggregate rows with identical non-numeric values (Appendix I), round, drop sub-floor rows, assign record ids.
+
+    ``key_map``, when given, is filled with aggregation key -> record id, so the
+    source rows can be tied to the record they were added into (Decision D-116).
+    """
     cols = [c for c in schema.table_columns(table) if c != "record_id"]
     num = set(schema.numeric_columns(table))
     if not rows:
@@ -1173,7 +1195,7 @@ def _finalize(table: str, rows: list[dict[str, Any]]) -> pd.DataFrame:
     agg: dict[tuple[str, ...], list[float]] = {}
     first: dict[tuple[str, ...], dict[str, Any]] = {}
     for r in rows:
-        k = tuple("" if r.get(c) is None else (f"{r[c]:.6g}" if isinstance(r.get(c), float) else str(r[c])) for c in keys)
+        k = _row_key(r, keys)
         vals = agg.setdefault(k, [math.nan] * len(sum_cols))
         if k not in first:
             first[k] = {c: r.get(c) for c in keys}
@@ -1208,7 +1230,43 @@ def _finalize(table: str, rows: list[dict[str, Any]]) -> pd.DataFrame:
         else:
             g[c] = g[c].astype("object").where(g[c].notna(), None)
     g.insert(0, "record_id", [f"{table}-{i + 1:06d}" for i in range(len(g))])
+    if key_map is not None:
+        for rec, rid in zip(recs, g["record_id"]):
+            key_map[_row_key(rec, keys)] = rid
     return g.reset_index(drop=True)
+
+
+#: Record id given to a source row whose record was dropped below the 0.01 reporting floor.
+BELOW_FLOOR = "(below 0.01 floor, not reported)"
+
+
+def _source_frame(table: str, rows: list[dict[str, Any]], srcs: list[dict[str, Any]], key_map: dict[tuple[str, ...], str]) -> pd.DataFrame:
+    """One table's source rows: where each row came from, the record it was added into, and its unrounded amounts.
+
+    Why: traceability (Decision D-116). A reviewer must be able to rebuild every
+    FR 2052a amount from the rows behind it; the workbook's Source tab sums these
+    rows by record id with live formulas.
+    Inputs: the table code, the generator's rows before aggregation, the source
+    description of each row (same order) and the key -> record id map filled by
+    :func:`_finalize`. Output: a DataFrame (a table of rows and columns, from the
+    pandas library) with columns table, record_id, source_id, source_kind,
+    segment and the table's numeric amount columns (Risk Weight excluded: it is
+    part of the key, not an amount).
+    Example: two retail deposit positions of 10.004 and 5.003 with the same
+    fields give two source rows that both point at record O.D-000001 = 15.01.
+    """
+    num = set(schema.numeric_columns(table))
+    cols = [c for c in schema.table_columns(table) if c != "record_id"]
+    keys = [c for c in cols if c not in num or c == "risk_weight"]
+    sum_cols = [c for c in cols if c in num and c != "risk_weight"]
+    out = []
+    for r, s in zip(rows, srcs, strict=True):
+        d = {"table": table, "record_id": key_map.get(_row_key(r, keys), BELOW_FLOOR), **s}
+        for c in sum_cols:
+            v = r.get(c)
+            d[c] = None if v is None or (isinstance(v, float) and math.isnan(v)) else float(v)
+        out.append(d)
+    return pd.DataFrame(out, columns=["table", "record_id", "source_id", "source_kind", "segment"] + sum_cols)
 
 
 def products_generated(snapshots: list[dict[str, pd.DataFrame]]) -> list[str]:

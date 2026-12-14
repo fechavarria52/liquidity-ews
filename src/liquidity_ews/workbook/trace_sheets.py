@@ -1,0 +1,341 @@
+"""Traceability tabs: Source_Rows, Appendix_Lists and Record_Checks.
+
+Plain-English summary:
+    Makes every FR 2052a data element traceable inside the workbook, in two
+    directions below the record:
+
+    * Amount: the Source_Rows tab lists the rows (positions and derived rows)
+      that the generator added together into each record. On Record_Checks a live
+      SUMIFS (an Excel function that adds the cells of one column whose row
+      matches a condition) rebuilds each record's amounts from those rows.
+    * Classification: the Appendix_Lists tab holds the FR 2052a Appendix I to IV
+      lists (products per table, sub-products, counterparty groups, collateral
+      class requirements, forward-start exclusions, asset categories, maturity
+      buckets and the firm's bucket tailoring). On Record_Checks live formulas
+      test each record's field values against those lists.
+
+    Upward tracing (record to rule to ratio) is on the FR2052a, data and
+    calculation tabs, so with these tabs a number can be followed from the
+    Dashboard down to the rows behind a record and the appendix rule that
+    allows its classification.
+
+Regulatory basis:
+    FR 2052a instructions (02/26/2025): Appendix I (p. 80, tables, fields and
+    aggregation), II-a (p. 86, sub-products), II-b (p. 88, counterparty),
+    II-c (p. 91, collateral class), II-d (p. 95, forward start exclusions),
+    III (p. 98, asset categories), IV-a and IV-b (pp. 101 to 102, maturity
+    buckets and tailoring). Lists come from the reference CSVs
+    (``src/liquidity_ews/reference/``). Design: Decisions D-116 to D-118.
+
+How it fits:
+    Called by build.py after the FR2052a tab is written (it needs that tab's
+    column letters). Each check total registers its Python counterpart with
+    ``ctx.rec`` for the Reconciliation tab: the tie-out from
+    :func:`liquidity_ews.sources.tie_out` and the Appendix failures from
+    :func:`liquidity_ews.workbook.inputs.appendix_failures`.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
+
+from .. import buckets, schema, vocab
+from .calc_sheets import A, Ctx, _link, rng
+from .styles import F_INT, F_SCI, F_USD, Writer, get_column_letter, pass_fail, print_setup, protect
+
+LISTS = "Appendix_Lists"
+CHECKS = "Record_Checks"
+SOURCES = "Source_Rows"
+
+#: Tie-out tolerance in native-currency millions (Decision D-118): Appendix I amounts are
+#: reported to 0.01, so a rounded record may differ from its unrounded source sum by up to
+#: 0.005; 1E-9 more absorbs floating-point noise. A control setting, not a supervisory parameter.
+TOL_SOURCE = 0.005 + 1e-9
+
+#: Amount columns of the Source_Rows tab, in a fixed order (the numeric FR 2052a fields
+#: that are added up when rows are aggregated; Risk Weight is part of the key, not an amount).
+SOURCE_META = ["table", "record_id", "source_id", "source_kind", "segment"]
+
+
+def _ref_csv(name: str) -> pd.DataFrame:
+    """Read one reference CSV shipped with the package."""
+    return pd.read_csv(Path(vocab.__file__).parent / "reference" / name, dtype=str, keep_default_na=False)
+
+
+# ============================================================================ Appendix_Lists
+def sheet_appendix_lists(ctx: Ctx) -> None:
+    """Write the Appendix_Lists tab: the FR 2052a Appendix I to IV lists the Record_Checks formulas look up.
+
+    Why: a reviewer must see the rule that allows each classification, not only
+    a pass mark (Decision D-117). Every list is copied from the reference CSVs
+    and labelled with its appendix and page.
+    Output: named column ranges in ``ctx.ranges`` (for example ``ap_pid``).
+    """
+    f = ctx.inp.firm
+    ws = ctx.wb.create_sheet(LISTS)
+    w = Writer(ws)
+    w.title("Appendix_Lists - FR 2052a Appendix I to IV lists used by Record_Checks (from the reference CSVs)",
+            "Instructions dated 02/26/2025. App. I p. 80; II-a p. 86; II-b p. 88; II-c p. 91; II-d p. 95; III p. 98; IV-a p. 101; IV-b p. 102.",
+            f"Bucket tailoring shown for the firm: Appendix IV-b group {f.bucket_tailoring_group}, aggregation of >= 1 year maturities "
+            f"{'elected' if f.aggregate_long_buckets else 'not elected'} (config/firm.yaml). ALL = every Appendix IV-a bucket is allowed.")
+    hr = 5
+    pinfo = vocab.products_by_pid()
+    tab_of = vocab.table_of_pid()
+    all_b = frozenset(buckets.BUCKETS)
+
+    # Step 1: products by table (Appendix I and II), with each product's requirements.
+    prod_rows, sp_rows, sp2_rows, cp_rows, mbl_rows = [], [], [], [], []
+    for pid, info in pinfo.items():
+        sps = vocab.sub_products(pid)
+        sp2 = [v for v in (info.get("subproduct2_values") or "").split("|") if v]
+        cpl = schema._canonical_cp_list(info.get("counterparty_applicable") or "")  # noqa: SLF001 - same parser as the engine
+        allowed = buckets.allowed_buckets(f.bucket_tailoring_group, pid, f.aggregate_long_buckets)
+        prod_rows.append([tab_of[pid], pid, info.get("product_name", ""), "Y" if sps else "N", "Y" if sp2 else "N",
+                          info.get("counterparty_required", ""), "Y" if cpl is not None else "N", info.get("collateral_class_required", ""),
+                          info.get("forward_start_allowed", ""), "ALL" if allowed == all_b else "LIST"])
+        sp_rows += [[pid, v] for v in sps]
+        sp2_rows += [[pid, v] for v in sp2]
+        cp_rows += [[pid, v] for v in sorted(cpl or [])]
+        if allowed != all_b:
+            mbl_rows += [[pid, b] for b in buckets.BUCKETS if b in allowed]
+    ac = _ref_csv("asset_categories.csv")
+    valid_cc = set(vocab.enum_values("collateral_class") or ())
+    ac_rows = [[c, d, lvl] for c, d, lvl in zip(ac["code"], ac["description"], ac["hqla_level"]) if c in valid_cc]
+    mb_rows = [[b, i] for i, b in enumerate(buckets.BUCKETS)]
+    cpv_rows = [[v] for v in (vocab.enum_values("counterparty") or ())]
+
+    # Each block: (first column, block title, headers, rows, {range key: column offset}).
+    blocks = [
+        (1, "Products by table (App. I / II)", ["Table", "PID", "Product", "Sub-product required (II-a)", "Sub-Product 2 required (II-a)",
+                                                 "Counterparty required (II-b)", "Counterparty group listed (II-b)", "Collateral class (II-c)",
+                                                 "Forward start allowed (II-d)", "Buckets allowed (IV-b)"], prod_rows,
+         {"ap_tab": 0, "ap_pid": 1, "ap_spreq": 3, "ap_sp2req": 4, "ap_cpreq": 5, "ap_cplist": 6, "ap_cc": 7, "ap_fs": 8, "ap_mb": 9}),
+        (12, "Sub-products (II-a)", ["PID", "Sub-product"], sp_rows, {"sp_pid": 0, "sp_val": 1}),
+        (15, "Sub-Product 2 (II-a)", ["PID", "Sub-Product 2"], sp2_rows, {"sp2_pid": 0, "sp2_val": 1}),
+        (18, "Applicable counterparties (II-b)", ["PID", "Counterparty"], cp_rows, {"cp_pid": 0, "cp_val": 1}),
+        (21, "Counterparty values", ["Counterparty"], cpv_rows, {"cpv": 0}),
+        (23, "Asset categories (III)", ["Code", "Description", "HQLA level"], ac_rows, {"ac_code": 0}),
+        (27, "Maturity buckets (IV-a)", ["Bucket", "Order"], mb_rows, {"mb_val": 0}),
+        (30, "Restricted buckets (IV-b)", ["PID", "Allowed bucket"], mbl_rows, {"mbl_pid": 0, "mbl_val": 1}),
+    ]
+    for c0, title, hdr, rows, keys in blocks:
+        w.put(hr - 1, c0, title, "label_b")
+        w.header(hr, c0, hdr)
+        for i, row in enumerate(rows):
+            for j, v in enumerate(row):
+                w.put(hr + 1 + i, c0 + j, v, "label", F_INT if isinstance(v, int) else None)
+        r1 = hr + max(len(rows), 1)
+        for k, off in keys.items():
+            ctx.ranges[k] = rng(LISTS, get_column_letter(c0 + off), hr + 1, r1)
+    w.widths([7, 8, 34, 10, 10, 10, 10, 13, 10, 10, 2, 8, 34, 2, 8, 30, 2, 8, 30, 2, 30, 2, 9, 50, 10, 2, 16, 6, 2, 8, 16])
+    ws.freeze_panes = f"A{hr + 1}"
+    print_setup(ws)
+    protect(ws)
+
+
+# ============================================================================ Source_Rows
+def sheet_source_rows(ctx: Ctx, rows: dict[str, int]) -> None:
+    """Write the Source_Rows tab: every row the generator added into a record, with its unrounded amounts.
+
+    Why: amount lineage below the record (Decision D-116). Column A links each
+    source row to its record on the FR2052a tab.
+    """
+    src = ctx.inp.sources
+    ws = ctx.wb.create_sheet(SOURCES)
+    w = Writer(ws)
+    amt_cols = [c for c in src.columns if c not in SOURCE_META]
+    w.title(f"Source_Rows - the {len(src):,} rows behind the FR 2052a records of {ctx.inp.as_of} (synthetic positions)",
+            "Native-currency millions, unrounded. Each record = the sum of its source rows, rounded to 0.01 (Appendix I aggregation). "
+            "Source ids are synthetic position ids (POS-...) or derived rows (CLAIM-...).",
+            "Column A links to the record on FR2052a. Record_Checks column M rebuilds every record's amounts from these rows with SUMIFS. "
+            "Proof that these rows belong to the stored records: the rebuilt snapshot's hash equals the manifest's (Decision D-116).")
+    hr = 5
+    w.header(hr, 1, ["#", "Table", "Record id", "Source id", "How the row was made", "Segment"] + amt_cols)
+    r0 = hr + 1
+    for i, d in enumerate(src.to_dict("records")):
+        r = r0 + i
+        w.put(r, 1, i + 1, "label", F_INT)
+        _link(ws, r, 1, d["record_id"], rows)
+        w.put(r, 2, d["table"], "engine")
+        w.put(r, 3, d["record_id"], "engine")
+        w.put(r, 4, d["source_id"], "engine")
+        w.put(r, 5, d["source_kind"], "engine")
+        w.put(r, 6, d["segment"], "engine")
+        for j, c in enumerate(amt_cols):
+            v = d[c]
+            w.put(r, 7 + j, None if pd.isna(v) else float(v), "engine", F_USD)
+    r1 = r0 + max(len(src), 1) - 1
+    ctx.ranges["src_rid"] = rng(SOURCES, "C", r0, r1)
+    for j, c in enumerate(amt_cols):
+        ctx.ranges[f"src:{c}"] = rng(SOURCES, get_column_letter(7 + j), r0, r1)
+    ws.auto_filter.ref = f"A{hr}:{get_column_letter(6 + len(amt_cols))}{r1}"
+    w.widths([7, 7, 14, 22, 34, 16] + [13] * len(amt_cols))
+    ws.freeze_panes = f"D{r0}"
+    print_setup(ws)
+    protect(ws)
+
+
+# ============================================================================ Record_Checks
+def _lk(ctx: Ctx, key: str, r: int) -> str:
+    """Excel text that looks up this record's product on Appendix_Lists and returns one requirement column."""
+    return f"INDEX({ctx.ranges[key]},MATCH($C{r},{ctx.ranges['ap_pid']},0))"
+
+
+def _check_formulas(ctx: Ctx, table: str, r: int) -> dict[str, str]:
+    """The Appendix check formulas of one record row, written for the fields its table has.
+
+    Why: each formula repeats one step of the engine's validation (schema.validate
+    steps 2 and 5 to 10) so the two can be reconciled (Decision D-117).
+    A check that does not apply to the table shows "n/a".
+    Example: an O.D record has no Sub-product field, so its column E shows "n/a".
+    """
+    cols = set(schema.table_columns(table))
+
+    def fld(c: str) -> str:
+        """Reference to this record's value of field ``c`` on the FR2052a tab ("" if the tab has no such column)."""
+        letter = ctx.refs.get(f"rec_col:{c}")
+        return f"FR2052a!${letter}{r}" if letter else '""'
+
+    R = ctx.ranges
+    gate = f'$D{r}<>"OK","n/a"'
+    out = {"product": f'=IF(COUNTIFS({R["ap_tab"]},$A{r},{R["ap_pid"]},$C{r})>0,"OK","FAIL")'}
+    # Step 1 (II-a): sub-product required, allowed for the product, or absent.
+    if "sub_product" in cols:
+        sp = fld("sub_product")
+        out["sub_product"] = (f'=IF({gate},IF({_lk(ctx, "ap_spreq", r)}="Y",IF({sp}="","FAIL",IF(COUNTIFS({R["sp_pid"]},$C{r},{R["sp_val"]},{sp})>0,"OK","FAIL")),'
+                              f'IF({sp}="","OK","FAIL")))')
+    if "sub_product2" in cols:
+        s2 = fld("sub_product2")
+        out["sub_product2"] = (f'=IF({gate},IF({_lk(ctx, "ap_sp2req", r)}="Y",IF({s2}="","FAIL",IF(COUNTIFS({R["sp2_pid"]},$C{r},{R["sp2_val"]},{s2})>0,"OK","FAIL")),'
+                               f'IF({s2}="","OK","FAIL")))')
+    # Step 2 (II-b): counterparty required, a valid value, in the product's group; VRDN only for O.O.5.
+    if "counterparty" in cols:
+        cp = fld("counterparty")
+        out["counterparty"] = (f'=IF({gate},IF(AND({_lk(ctx, "ap_cpreq", r)}="Y",{cp}=""),"FAIL",IF({cp}="","OK",IF(COUNTIF({R["cpv"]},{cp})=0,"FAIL",'
+                               f'IF(AND({_lk(ctx, "ap_cplist", r)}="Y",COUNTIFS({R["cp_pid"]},$C{r},{R["cp_val"]},{cp})=0),"FAIL",'
+                               f'IF(AND({cp}="Municipalities for VRDN Structures",$C{r}<>"O.O.5"),"FAIL","OK"))))))')
+    # Step 3 (II-c and III): collateral class required / not applicable / dependent, and a valid asset category.
+    if "collateral_class" in cols:
+        cc = fld("collateral_class")
+        st = _lk(ctx, "ap_cc", r)
+        dep = "\"OK\""
+        if "collateral_value" in cols:
+            cv = fld("collateral_value")
+            dep = f'IF(AND({st}="Dependent",{cc}<>"",{cv}=""),"FAIL",IF(AND({st}="Dependent",{cc}="",{cv}<>""),"FAIL","OK"))'
+        out["collateral_class"] = (f'=IF({cc}<>"",IF(COUNTIF({R["ac_code"]},{cc})=0,"FAIL",IF({gate},IF({st}="Not Applicable","FAIL",{dep}))),'
+                                   f'IF({gate},IF({st}="Required","FAIL",{dep})))')
+    # Step 4 (II-d): forward start excluded, required, complete; bucket valid and not Perpetual.
+    if "forward_start_amount" in cols and "forward_start_bucket" in cols:
+        fa, fb = fld("forward_start_amount"), fld("forward_start_bucket")
+        fs = _lk(ctx, "ap_fs", r)
+        out["forward_start"] = (f'=IF(({fa}="")<>({fb}=""),"FAIL",IF({fb}="Perpetual","FAIL",IF(AND({fb}<>"",COUNTIF({R["mb_val"]},{fb})=0),"FAIL",'
+                                f'IF({gate},IF(AND({fs}="N",OR({fa}<>"",{fb}<>"")),"FAIL",IF(AND({fs}="Required",OR({fa}="",{fb}="")),"FAIL","OK"))))))')
+    elif table == "S.FX":
+        fb, a1, a2 = fld("forward_start_bucket"), fld("forward_start_amount_currency1"), fld("forward_start_amount_currency2")
+        out["forward_start"] = (f'=IF({fb}="","OK",IF(AND({a1}="",{a2}=""),"FAIL",IF(COUNTIF({R["mb_val"]},{fb})=0,"FAIL","OK")))')
+    # Step 5 (IV-a and IV-b): bucket is an Appendix IV-a value and allowed by the firm's tailoring.
+    if "maturity_bucket" in cols:
+        mb = fld("maturity_bucket")
+        out["maturity_bucket"] = (f'=IF({mb}="","OK",IF(COUNTIF({R["mb_val"]},{mb})=0,"FAIL",IF($D{r}<>"OK","OK",'
+                                  f'IF(AND({_lk(ctx, "ap_mb", r)}="LIST",COUNTIFS({R["mbl_pid"]},$C{r},{R["mbl_val"]},{mb})=0),"FAIL","OK"))))')
+    return out
+
+
+#: Record_Checks columns D to J: (check name, header, appendix cite for the Reconciliation tab).
+CHECK_COLS = [
+    ("product", "Product in table (App. I / II)", "FR 2052a App. I p. 80; II"),
+    ("sub_product", "Sub-product (II-a)", "FR 2052a App. II-a p. 86"),
+    ("sub_product2", "Sub-Product 2 (II-a)", "FR 2052a App. II-a p. 86"),
+    ("counterparty", "Counterparty (II-b)", "FR 2052a App. II-b p. 88"),
+    ("collateral_class", "Collateral class (II-c, III)", "FR 2052a App. II-c p. 91; III p. 98"),
+    ("forward_start", "Forward start (II-d)", "FR 2052a App. II-d p. 95"),
+    ("maturity_bucket", "Maturity bucket (IV-a, IV-b)", "FR 2052a App. IV-a p. 101; IV-b p. 102"),
+]
+
+
+def sheet_record_checks(ctx: Ctx, rows: dict[str, int]) -> None:
+    """Write the Record_Checks tab: one row per FR 2052a record with its Appendix checks and its source tie-out.
+
+    Why: every data element must be traceable (Decisions D-116 to D-118). Rows
+    are in the same order as the FR2052a tab, so row n here is row n there.
+    Columns: A to C the record (links); D to J the Appendix checks (OK / FAIL /
+    n/a); K the Appendix result; L the number of source rows; M the largest gap
+    between a reported amount and the sum of its source rows; N the tie-out;
+    O the overall result.
+    Example: a record of 15.01 built from 10.004 + 5.003 = 15.007 has a gap of
+    0.003, within the 0.005 tolerance, so N shows PASS.
+    """
+    inp = ctx.inp
+    has_src = inp.sources is not None
+    ws = ctx.wb.create_sheet(CHECKS)
+    w = Writer(ws)
+    w.title(f"Record_Checks - traceability of every FR 2052a record of {inp.as_of}: Appendix I to IV checks and tie-out to source rows",
+            "D to J test the record's fields against the lists on Appendix_Lists (live formulas; n/a = the table has no such field). "
+            "M = largest |sum of source rows - reported amount| over the record's amount fields (Source_Rows).",
+            "Row n here is row n on FR2052a. Both checks are reconciled with the Python engine on the Reconciliation tab. "
+            "Tolerance (D-118): amounts are reported to 0.01, so a rounded record may differ from its unrounded sources by up to 0.005.")
+    w.put(4, 1, "Source tie-out tolerance (native mn)", "label_b")
+    w.put(4, 5, TOL_SOURCE, "input", F_SCI)
+    ctx.names["TOL_SOURCE"] = A(CHECKS, "E", 4)
+    hr = 5
+    hdr = ["Table", "Record id", "Product"] + [h for _, h, _ in CHECK_COLS] + ["Appendix result", "# source rows", "Largest source gap",
+                                                                           "Source tie-out", "Overall"]
+    w.header(hr, 1, hdr)
+    recs = inp.records.sort_values(["table", "record_id"]).reset_index(drop=True)
+    r0 = hr + 1
+    amt_of = {t: [c for c in schema.numeric_columns(t) if c != "risk_weight"] for t in vocab.tables()}
+    for i, (t, rid) in enumerate(zip(recs["table"], recs["record_id"])):
+        r = r0 + i
+        w.put(r, 1, f"=FR2052a!A{r}", "link")
+        w.put(r, 2, f"=FR2052a!B{r}", "link")
+        _link(ws, r, 2, rid, rows)
+        w.put(r, 3, f"=FR2052a!C{r}", "link")
+        forms = _check_formulas(ctx, t, r)
+        for j, (k, _, _) in enumerate(CHECK_COLS):
+            w.put(r, 4 + j, forms.get(k, "n/a"), "formula" if k in forms else "label")
+        w.put(r, 11, f'=IF(COUNTIF(D{r}:J{r},"FAIL")=0,"PASS","FAIL")', "check")
+        if has_src:
+            w.put(r, 12, f"=COUNTIF({ctx.ranges['src_rid']},$B{r})", "formula", F_INT)
+            # Step 6: rebuild each amount field from the source rows (SUMIFS) and take the largest gap.
+            # N() turns a blank reported field into 0, the same as SUMIFS over blank source cells.
+            gaps = [f"ABS(SUMIFS({ctx.ranges['src:' + c]},{ctx.ranges['src_rid']},$B{r})-N(FR2052a!${ctx.refs['rec_col:' + c]}{r}))"
+                    for c in amt_of[t] if f"src:{c}" in ctx.ranges and f"rec_col:{c}" in ctx.refs]
+            w.put(r, 13, f"=MAX({','.join(gaps)})" if gaps else 0, "formula", F_SCI)
+            w.put(r, 14, f'=IF(AND(L{r}>0,M{r}<=TOL_SOURCE),"PASS","FAIL")', "check")
+            w.put(r, 15, f'=IF(AND(K{r}="PASS",N{r}="PASS"),"PASS","FAIL")', "check")
+        else:
+            w.put(r, 12, "n/a")
+            w.put(r, 13, "n/a")
+            w.put(r, 14, "n/a")
+            w.put(r, 15, f'=K{r}', "check")
+    r1 = r0 + max(len(recs), 1) - 1
+    pass_fail(ws, f"D{r0}:O{r1}")
+    ws.auto_filter.ref = f"A{hr}:O{r1}"
+    w.widths([7, 14, 9, 11, 11, 11, 11, 11, 11, 11, 10, 9, 11, 10, 9])
+    ws.freeze_panes = f"D{r0}"
+    print_setup(ws)
+    protect(ws)
+    _register(ctx, r0, r1)
+
+
+def _register(ctx: Ctx, r0: int, r1: int) -> None:
+    """Register the Record_Checks totals against the Python values for the Reconciliation tab (Decisions D-116, D-117)."""
+    inp = ctx.inp
+    fails = inp.appendix_fails
+    for j, (k, h, cite) in enumerate(CHECK_COLS):
+        col = get_column_letter(4 + j)
+        ctx.rec("Traceability", f"Records failing the Appendix check: {h} (Excel vs engine validation)", cite,
+                f'COUNTIF({rng(CHECKS, col, r0, r1)},"FAIL")', len(fails.get(k, set())), "count")
+    union = set().union(*fails.values()) if fails else set()
+    ctx.rec("Traceability", "Records failing any Appendix I to IV check", "FR 2052a App. I to IV", f'COUNTIF({rng(CHECKS, "K", r0, r1)},"FAIL")', len(union), "count")
+    if inp.sources is not None:
+        tie = inp.source_tie
+        ctx.rec("Traceability", "Source rows on Source_Rows vs the rebuilt generator run", "D-116", f"COUNTA({ctx.ranges['src_rid']})", len(inp.sources), "count")
+        ctx.rec("Traceability", "Records with no source row", "D-116", f'COUNTIF({rng(CHECKS, "L", r0, r1)},0)', int((tie["n_sources"] == 0).sum()), "count")
+        ctx.rec("Traceability", "Records whose amounts tie out to their source rows", "FR 2052a App. I p. 80; D-118",
+                f'COUNTIF({rng(CHECKS, "N", r0, r1)},"PASS")', int(tie["ties"].sum()), "count")
+
+
+__all__ = ["sheet_appendix_lists", "sheet_source_rows", "sheet_record_checks", "CHECK_COLS", "TOL_SOURCE"]

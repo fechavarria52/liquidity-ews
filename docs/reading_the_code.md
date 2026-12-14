@@ -73,6 +73,7 @@ the place to start reading; the docstring there gives the paragraph-level detail
 | Lineage (Decision D-95) | `src/liquidity_ews/controls/lineage.py` | `trace` |
 | Independent validation, sensitivities (Decisions D-96, D-97) | `src/liquidity_ews/validation/` | `run_validation`, `run_sensitivities` |
 | Workbook as independent check (Decisions D-109 to D-115) | `src/liquidity_ews/workbook/` | `build.generate`, `recon_sheet.sheet_reconciliation` |
+| Traceability below the record: source rows and Appendix I to IV checks (Decisions D-116 to D-118) | `src/liquidity_ews/sources.py`, `src/liquidity_ews/workbook/trace_sheets.py` | `rebuild_source_rows`, `tie_out`, `sheet_record_checks` |
 
 ## 3. Glossary of Python and data terms
 

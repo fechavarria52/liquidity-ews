@@ -46,6 +46,9 @@ SHEET_GUIDE = [
     ("Dashboard", "Overall EWS state, LCR / NSFR / wSTWF / ILST headline (links to the formula tabs), 29 indicators, trend charts, reconciliation status."),
     ("Config", "Firm category, average wSTWF, reserve requirement, targets (inputs); OAP / RSF adjustment looked up from the §249.30(c) / §249.105(b) tables."),
     ("FR2052a", "Every FR 2052a record of the as-of date, with formula counts of its LCR / NSFR / wSTWF rows."),
+    ("Record_Checks", "Traceability of every record: Appendix I to IV checks of its fields (live formulas) and tie-out of its amounts to its source rows."),
+    ("Source_Rows", "The rows (synthetic positions and derived rows) added together into each FR 2052a record, unrounded, linked to the record."),
+    ("Appendix_Lists", "FR 2052a Appendix I to IV lists (products, sub-products, counterparties, collateral class, forward start, asset categories, buckets)."),
     ("LCR_Data", "LCR match rows (record x rule line): engine-assigned rule / component / amount; FX, rate and weighted amount by formula."),
     ("NSFR_Data", "NSFR ASF / RSF match rows, same layout."),
     ("Deriv_Data", "Inputs of the §249.107 derivatives formula."),
@@ -1061,7 +1064,9 @@ def sheet_readme(ctx: Ctx) -> None:
     for t in ["1. Dashboard LCR -> named range LCR -> LCR tab (row 'Liquidity coverage ratio') -> HQLA and TNCO lines above it.",
               "2. Each LCR line is SUMIFS over LCR_Data (weighted = USD amount x rate). The rate comes from Rules by rate key; FX from Config.",
               "3. LCR_Data column A (row number) links to the FR 2052a record (column B) on the FR2052a tab. Section 7 of the LCR tab totals every rule line.",
-              "4. Reconciliation shows each Excel line beside the engine value at $0.01. Use Formulas > Trace Precedents in Excel to walk the chain.",
+              "4. Below the record: Record_Checks (same row as FR2052a) rebuilds the record's amounts from Source_Rows with SUMIFS and tests its fields "
+              "against the Appendix I to IV lists on Appendix_Lists.",
+              "5. Reconciliation shows each Excel line beside the engine value at $0.01. Use Formulas > Trace Precedents in Excel to walk the chain.",
               "What-if: change a yellow input (Config category, a Rules rate) and watch LCR / NSFR move; the engine is not changed. See docs/workbook_guide.md."]:
         w.put(r, 1, t, wrap=True)
         ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=4)

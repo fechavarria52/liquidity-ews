@@ -42,7 +42,7 @@ from ..report_tables import ROOT, build_report_tables
 from ..synth import FX_RATES_USD
 
 #: Workbook layout / formula version (bumped whenever a formula or tab changes).
-WORKBOOK_VERSION = "WB-2026.12-v1"
+WORKBOOK_VERSION = "WB-2026.12-v2"
 
 #: Supplementary-table key for routed unsecured excess lines (lcr.route_unsecured_excess).
 XS_ROUTES: list[tuple[str, str, str, str, object, object]] = [
@@ -131,6 +131,9 @@ class WorkbookInputs:
     fx_rates: dict[str, float]
     asset_rsf: pd.DataFrame
     manifest_counts: dict[str, int]
+    sources: pd.DataFrame | None = None
+    source_tie: pd.DataFrame | None = None
+    appendix_fails: dict[str, set[str]] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
 
 
@@ -314,8 +317,12 @@ def check_against_logged_run(inp: "WorkbookInputs") -> list[str]:
 
 
 def collect(as_of: str, config_path: Path | None = None, data_dir: Path | None = None, firm: FirmConfig | None = None,
-            evaluation_hook=None) -> WorkbookInputs:
-    """Collect the inputs for one as-of date. ``evaluation_hook(ev)`` may modify the rule evaluation (what-if proofs)."""
+            evaluation_hook=None, with_sources: bool = True) -> WorkbookInputs:
+    """Collect the inputs for one as-of date. ``evaluation_hook(ev)`` may modify the rule evaluation (what-if proofs).
+
+    ``with_sources`` re-runs the generator to rebuild the source rows behind each
+    record (about 30 seconds; Decision D-116); the Source_Rows tab is left out without it.
+    """
     data = Path(data_dir) if data_dir else ROOT / "data"
     if firm is None:
         firm = load_firm_config(config_path or ROOT / "config" / "firm.yaml")
@@ -410,9 +417,59 @@ def collect(as_of: str, config_path: Path | None = None, data_dir: Path | None =
         targets={"lcr": st.lcr_target, "nsfr": st.nsfr_target}, fx_rates=dict(FX_RATES_USD), asset_rsf=asset_rsf,
         manifest_counts={k: int(v) for k, v in snap_entry.get("records", {}).items() if k != "Comments"},
     )
+    if with_sources:
+        # Traceability below the record (Decision D-116): the source rows and the Python tie-out.
+        from .. import sources as src_mod
+
+        inp.sources = src_mod.rebuild_source_rows(as_of, data_dir=data, config_path=config_path)
+        inp.source_tie = src_mod.tie_out(inp.sources, recs)
+    inp.appendix_fails = appendix_failures(snap, f)
     if evaluation_hook is None:
         inp.notes += check_against_logged_run(inp)
     return inp
+
+
+#: Validation codes behind each Appendix check column of the Record_Checks tab (Decision D-117).
+#: E_INVALID_VALUE is assigned by the column it was raised on (see APPENDIX_INVALID_COLUMN).
+APPENDIX_CHECK_CODES: dict[str, tuple[str, ...]] = {
+    "product": ("E_PRODUCT_TABLE",),
+    "sub_product": ("E_SUBPRODUCT_REQUIRED", "E_SUBPRODUCT_NOT_ALLOWED", "E_SUBPRODUCT_NOT_APPLICABLE"),
+    "sub_product2": ("E_SUBPRODUCT2_REQUIRED", "E_SUBPRODUCT2_NOT_APPLICABLE"),
+    "counterparty": ("E_COUNTERPARTY_REQUIRED", "E_COUNTERPARTY_NOT_APPLICABLE"),
+    "collateral_class": ("E_COLLATERAL_REQUIRED", "E_COLLATERAL_NOT_APPLICABLE", "E_COLLATERAL_VALUE_MISSING", "E_COLLATERAL_CLASS_MISSING"),
+    "forward_start": ("E_FORWARD_START_NOT_ALLOWED", "E_FORWARD_START_REQUIRED", "E_FORWARD_START_INCOMPLETE"),
+    "maturity_bucket": ("E_BUCKET_TAILORING",),
+}
+APPENDIX_INVALID_COLUMN = {"sub_product": "sub_product", "counterparty": "counterparty", "collateral_class": "collateral_class",
+                           "forward_start_bucket": "forward_start", "maturity_bucket": "maturity_bucket"}
+
+
+def appendix_failures(snapshot: dict[str, pd.DataFrame], firm: FirmConfig) -> dict[str, set[str]]:
+    """Python side of the Record_Checks tab: the record ids failing each Appendix I to IV check.
+
+    Why: the workbook's live Appendix checks are reconciled against the engine's
+    own validation (schema.validate), check by check (Decision D-117).
+    Inputs: the snapshot and the firm configuration of the date (needed for the
+    Appendix IV-b tailoring). Output: check name -> set of failing record ids.
+    Example: a record O.W-000007 with no Counterparty where II-b requires one
+    gives {"counterparty": {"O.W-000007"}, ...}.
+    """
+    from .. import schema
+
+    out: dict[str, set[str]] = {k: set() for k in APPENDIX_CHECK_CODES}
+    code_to_check = {c: k for k, codes in APPENDIX_CHECK_CODES.items() for c in codes}
+    for t, df in snapshot.items():
+        if t == "Comments" or df is None or df.empty:
+            continue
+        for f in schema.validate(t, df, firm, max_per_check=10**9):
+            if f.severity != "error" or not f.record_id:
+                continue
+            k = code_to_check.get(f.code)
+            if k is None and f.code == "E_INVALID_VALUE":
+                k = APPENDIX_INVALID_COLUMN.get(f.column or "")
+            if k is not None:
+                out[k].add(f.record_id)
+    return out
 
 
 __all__ = ["WorkbookInputs", "RuleRow", "collect", "build_rule_rows", "WORKBOOK_VERSION"]

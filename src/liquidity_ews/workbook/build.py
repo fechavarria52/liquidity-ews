@@ -25,7 +25,7 @@ from .inputs import WorkbookInputs
 from .recon_sheet import add_count_checks, sheet_reconciliation
 
 #: Final tab order (reviewer-friendly; README first, Metadata last).
-SHEET_ORDER = ["README", "Dashboard", "Config", "FR2052a", "LCR_Data", "NSFR_Data", "Deriv_Data", "STWF_Data", "Rules", "LCR", "NSFR", "wSTWF",
+SHEET_ORDER = ["README", "Dashboard", "Config", "FR2052a", "Record_Checks", "Source_Rows", "Appendix_Lists", "LCR_Data", "NSFR_Data", "Deriv_Data", "STWF_Data", "Rules", "LCR", "NSFR", "wSTWF",
                "Forecast", "ILST", "ILST_Daily", "Indicators", "Indicator_History", "Ratio_History", "Review", "Model_Inventory", "Issues", "Validation",
                "Reconciliation", "Audit", "Metadata"]
 
@@ -46,6 +46,13 @@ def build(inp: WorkbookInputs, with_reports: bool = True) -> tuple[Workbook, cs.
     cs.sheet_rules(ctx)
     rows = cs._record_rows(inp)
     cs.sheet_records(ctx)
+    # Traceability below the record (Decisions D-116 to D-118): appendix lists, source rows, per-record checks.
+    from . import trace_sheets as ts
+
+    ts.sheet_appendix_lists(ctx)
+    if inp.sources is not None:
+        ts.sheet_source_rows(ctx, rows)
+    ts.sheet_record_checks(ctx, rows)
     cs.sheet_lcr_data(ctx, rows)
     cs.sheet_nsfr_data(ctx, rows)
     cs.sheet_deriv_data(ctx, rows)

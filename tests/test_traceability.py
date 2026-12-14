@@ -1,0 +1,118 @@
+"""Traceability below the FR 2052a record: source rows, Appendix I to IV checks and the Record_Checks tab.
+
+Why it matters to a reviewer:
+    Every data element of the EUC must be traceable (Decisions D-116 to D-118).
+    These tests prove that each record's amounts can be rebuilt from the rows
+    the generator added into it, that the rebuild is refused when it would not
+    belong to the stored data, that the engine's Appendix checks catch a broken
+    classification, and that the workbook's live formulas flag a record whose
+    amount or counterparty no longer agrees with its sources or Appendix II-b.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pandas as pd
+import pytest
+
+from liquidity_ews import sources, storage, vocab
+from liquidity_ews.workbook import build, recalc
+from liquidity_ews.workbook.inputs import appendix_failures, collect
+
+HAVE_SOFFICE = recalc.soffice_path() is not None
+
+
+def _needs_cp(pid: str) -> bool:
+    """True when Appendix II-b requires a Counterparty for the product."""
+    return vocab.products_by_pid()[pid]["counterparty_required"] == "Y"
+
+
+def _records(snap: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """All records of a snapshot in one frame with a ``table`` column (Comments excluded)."""
+    return pd.concat([d.assign(table=t) for t, d in snap.items() if t != "Comments"], ignore_index=True)
+
+
+def test_every_record_ties_out_to_its_source_rows(generated):
+    """Proves that every record of the last test date equals the sum of its source rows, rounded to 0.01."""
+    data, _ = generated
+    d = storage.list_dates(data)[-1]
+    src = sources.rebuild_source_rows(d, data_dir=data)
+    recs = _records(storage.read_snapshot(data, d))
+    tie = sources.tie_out(src, recs)
+    assert len(tie) == len(recs)
+    assert tie["ties"].all()
+    assert (tie["n_sources"] >= 1).all()
+    assert set(src["record_id"]) <= set(recs["record_id"]) | {"(below 0.01 floor, not reported)"}
+
+
+def test_tie_out_flags_a_changed_amount(generated):
+    """Proves that a record whose reported amount moved by more than 0.005 no longer ties out."""
+    data, _ = generated
+    d = storage.list_dates(data)[-1]
+    src = sources.rebuild_source_rows(d, data_dir=data)
+    recs = _records(storage.read_snapshot(data, d))
+    i = recs.index[recs["table"] == "O.D"][0]
+    recs.loc[i, "maturity_amount"] += 0.01
+    tie = sources.tie_out(src, recs)
+    assert not tie.loc[tie["record_id"] == recs.at[i, "record_id"], "ties"].item()
+    assert tie["ties"].sum() == len(recs) - 1
+
+
+def test_rebuild_refused_when_hash_differs(generated, tmp_path):
+    """Proves that source rows are refused when the rebuilt snapshot does not match the manifest's hash."""
+    data, manifest = generated
+    d = storage.list_dates(data)[-1]
+    fake = json.loads(json.dumps(manifest))
+    for s in fake["snapshots"]:
+        if s["date"] == d:
+            s["snapshot_sha256"] = "0" * 64
+    (tmp_path / "manifest.json").write_text(json.dumps(fake))
+    with pytest.raises(sources.SourceRowsError):
+        sources.rebuild_source_rows(d, data_dir=tmp_path)
+
+
+def test_appendix_failures_clean_and_broken(generated, firm):
+    """Proves that the engine's Appendix checks find nothing on clean data and catch a missing required counterparty (II-b)."""
+    data, _ = generated
+    d = storage.list_dates(data)[-1]
+    snap = storage.read_snapshot(data, d)
+    assert not set().union(*appendix_failures(snap, firm).values())
+    t = next(t for t, df in snap.items() if t != "Comments" and "counterparty" in df.columns and df["product"].map(_needs_cp).any())
+    df = snap[t].copy()
+    j = df.index[df["product"].map(_needs_cp)][0]
+    rid = df.at[j, "record_id"]
+    df.loc[j, "counterparty"] = None
+    snap[t] = df
+    fails = appendix_failures(snap, firm)
+    assert rid in fails["counterparty"]
+
+
+@pytest.mark.skipif(not HAVE_SOFFICE, reason="LibreOffice (soffice) not installed: recalculation tests skipped")
+def test_record_checks_tab_passes_and_flags_breaks(generated, tmp_path):
+    """Proves that Record_Checks passes every record on clean data and flags a changed amount and a removed counterparty."""
+    data, _ = generated
+    d = storage.list_dates(data)[-1]
+    inp = collect(d, data_dir=data)
+    path, ctx = build.write(inp, tmp_path / "clean.xlsx", with_reports=False)
+    vals = recalc.read_values(recalc.recalculate(path, tmp_path / "rc"))
+    res = build.verify_values(vals, ctx)
+    assert res["n_errors"] == 0 and res["recon_status"] == "PASS", res["recon_fails"][:5]
+    rc = vals["Record_Checks"]
+    n = len(inp.records)
+    assert all(rc[f"O{r}"] == "PASS" for r in range(6, 6 + n))
+
+    # Break one record two ways on the FR2052a tab input: amount +1.00 and its required counterparty removed.
+    recs = inp.records.sort_values(["table", "record_id"]).reset_index(drop=True)
+    i = int(recs.index[recs["product"].map(_needs_cp) & (recs["maturity_amount"].notna())][0])
+    rid = recs.at[i, "record_id"]
+    m = inp.records["record_id"] == rid
+    inp.records.loc[m, "maturity_amount"] = inp.records.loc[m, "maturity_amount"] + 1.0
+    inp.records.loc[m, "counterparty"] = None
+    path2, _ = build.write(inp, tmp_path / "broken.xlsx", with_reports=False)
+    rc2 = recalc.read_values(recalc.recalculate(path2, tmp_path / "rc2"))["Record_Checks"]
+    r = 6 + i
+    assert rc2[f"B{r}"] == rid
+    assert rc2[f"G{r}"] == "FAIL"  # counterparty (II-b)
+    assert rc2[f"N{r}"] == "FAIL"  # source tie-out
+    assert rc2[f"O{r}"] == "FAIL"

@@ -320,6 +320,9 @@ def sheet_records(ctx: Ctx) -> None:
     ctx.ranges["rec_table"] = rng("FR2052a", "A", r0, r1)
     ctx.ranges["rec_id"] = rng("FR2052a", "B", r0, r1)
     ctx.refs["rec_r0"] = str(r0)
+    # Column letter of every FR 2052a field on this tab, for the Record_Checks tab (Decision D-117).
+    for j, c in enumerate(raw_cols):
+        ctx.refs[f"rec_col:{c}"] = get_column_letter(9 + j)
     lr, nr, dr, sr = (ctx.ranges[k] for k in ("lcr_id", "nsfr_id", "deriv_id", "stwf_id"))
     for i, rec in enumerate(recs.itertuples(index=False)):
         r = r0 + i
