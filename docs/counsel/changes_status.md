@@ -12,6 +12,7 @@ ratios" is for the as-of date 2026-12-10 unless stated. Decisions are in
 | Q-061 | done | D-142 | config/thresholds.yaml, ews/metrics.py, ews/status.py, ilst/schema.py, ilst/run.py, review/workflow.py, report_tables.py, docs | test_ews.py: test_buffer_shortfall_is_breach_only_on_approved_parameters; test_review.py: test_override_cannot_downgrade_a_regulatory_minimum_breach; test_ilst.py: test_buffer_shortfall_on_illustrative_parameters_is_logged_red | none (no buffer shortfall; parameters illustrative, so a shortfall would show RED) |
 | Q-062 | done | D-143 | ews/status.py, config/thresholds.yaml, docs | test_ews.py: test_breach_types_split_actual_and_projected, test_three_consecutive_actual_lcr_breaches_flag_the_plan_rule | none (status and notify text only); 2026-12-08 LCR 100.08%, so no three-day run |
 | Q-014 | done | D-144 | config.py, config/firm.yaml, lcr.py, ilst/inputs.py, docs | test_lcr.py: test_reserve_requirement_not_deducted_twice_from_net_ia3 (existing test_reserve_balance_requirement_deducted now sets the gross flag) | none (requirement is zero) |
+| Q-020 | done (mostly already in the engine; see D-145) | D-145 | lcr.py, controls/reconciliation.py, docs | test_lcr.py: test_routed_excess_add_on_scope_follows_its_paragraph, test_insured_brokered_excess_is_not_at_20_percent; reconciliation adds an add-on scope check | none (no routed excess in the generated data) |
 
 Not implemented (owner input needed): Q-001, Q-058, Q-064, Q-067, see
 `docs/counsel/owner_decisions_needed.md`.

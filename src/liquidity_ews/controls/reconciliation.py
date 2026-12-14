@@ -112,6 +112,10 @@ RT_FACTORS = {"NSFR-043": "0.50", "NSFR-071": "0.15"}
 # used only for the committed-facility amount expression (§249.32(e)).
 L1_SET = {"A-0-Q", "A-1-Q", "A-2-Q", "A-3-Q", "A-4-Q", "A-5-Q", "CB-1-Q", "CB-2-Q", "S-1-Q", "S-2-Q", "S-3-Q", "S-4-Q"}
 L2A_SET = {"CB-3-Q", "G-1-Q", "G-2-Q", "G-3-Q", "S-5-Q", "S-6-Q", "S-7-Q"}
+#: §249.30(b)(1)(i): outflow and inflow paragraphs in the maturity mismatch add-on, written out
+#: independently of lcr.py (Decision D-145): a routed excess line counts by its own paragraph.
+MMA_OUTFLOW_SCOPE = ("§249.32(g)", "§249.32(h)(1)", "§249.32(h)(2)", "§249.32(h)(5)", "§249.32(j)", "§249.32(k)", "§249.32(l)")
+MMA_INFLOW_SCOPE = ("§249.33(c)", "§249.33(d)", "§249.33(e)", "§249.33(f)")
 SNAPSHOT_TABLES = ("I.A", "I.U", "I.S", "I.O", "O.W", "O.S", "O.D", "O.O", "S.DC", "S.L", "S.B", "S.I", "S.FX")
 LADDER_TABLES = {"I.U": "inflow", "I.S": "inflow", "I.O": "inflow", "O.W": "outflow", "O.S": "outflow", "O.D": "outflow", "O.O": "outflow"}
 
@@ -357,6 +361,12 @@ def reconcile_lcr(ck: _Checks, res, idx: Mapping) -> dict[str, Decimal]:
     addon = D(res.addon)
     # add-on: its day table must be backed by the in-scope weighted records (engine day mapping, independent sums)
     mma_recs = res.records[res.records["mma_day"].notna()]
+    # add-on scope: every record in the day table must carry, as its own cite (the part before
+    # " [" on a routed excess line), a paragraph listed in §249.30(b)(1) (Decision D-145).
+    own = mma_recs["cfr_cite"].astype(str).str.split(" [", regex=False).str[0].str.split(";").str[0].str.strip()
+    scope = [MMA_OUTFLOW_SCOPE if c == "OUTFLOW" else MMA_INFLOW_SCOPE for c in mma_recs["component"]]
+    out_of_scope = sum(1 for o, sc in zip(own, scope) if not o.startswith(sc))
+    ck.exact("LCR", "total", "add-on records outside §249.30(b)(1) scope", out_of_scope, 0, "n_records")
     ind_k = ind.set_index(["line", "table", "record_id"])
     for c, col in (("OUTFLOW", "outflow_day"), ("INFLOW", "inflow_day")):
         sel = mma_recs[mma_recs["component"] == c]

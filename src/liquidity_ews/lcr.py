@@ -177,6 +177,12 @@ def check_mma_tags() -> list[str]:
 
 
 # ===================================================================== unsecured excess routing
+#: FR 2052a deposit products that are brokered deposits by their product definition:
+#: O.D.8 non-reciprocal brokered accounts ("obtained through a deposit broker") and
+#: O.D.13 reciprocal accounts ("brokered deposits received through a reciprocal deposit
+#: placement network"), as worded in reference/products.csv. Used for §249.32(h)(1)(ii)(B).
+BROKERED_DEPOSIT_PIDS = ("O.D.8", "O.D.13")
+
 # Reading tip: ``@dataclass(frozen=True)`` is a decorator (a line starting with
 # @ that adds behaviour to the definition below it). It turns the class into a
 # dataclass (a simple named container for related fields) whose fields cannot
@@ -202,8 +208,13 @@ def route_unsecured_excess(component: str, table: str, product: str, counterpart
     counterparty; the open-maturity treatment follows §249.31(a)(4) /
     §249.30(b)(3) for the category the excess lands in.
 
-    Why: §249.32(j)(2) and §249.33(f)(2) treat only the collateralised amount
-    as secured, so the rest needs an unsecured rate (Decision D-44).
+    Why: the secured rates apply only "to the extent that the funds are secured
+    by" the stated collateral (§249.32(j)(1), §249.33(f)(1)), so the rest needs
+    an unsecured rate (Decision D-44, cite corrected by D-145 per register Q-020).
+    The add-on tag follows the paragraph the excess lands in: excess routed to
+    §249.32(a) (retail) or (h)(3) / (h)(4) (operational deposits) is outside the
+    maturity mismatch add-on, because §249.30(b)(1) lists only (h)(1), (h)(2)
+    and (h)(5) of paragraph (h) and does not list (a) (D-145).
     Inputs: outflow or inflow, the FR 2052a table and product id (PID), the
     counterparty type and the deposit-insurance flag.
     Output: an ``ExcessRoute`` (cite, rate, add-on tag).
@@ -234,8 +245,12 @@ def route_unsecured_excess(component: str, table: str, product: str, counterpart
         if g == "FSE":
             return ExcessRoute("XS-H2", "§249.32(h)(2)", 1.00, "Y_OPEN_DAY1", "unsecured excess, financial sector counterparty")
         if g in ("NFWE", "CENTRAL_BANK"):
-            if table == "O.D" and insured == "FDIC":
+            # (h)(1)(i) 20% needs the whole amount insured *and* not a brokered deposit
+            # ((h)(1)(ii)(B) gives 40% to a brokered deposit), Decision D-145.
+            if table == "O.D" and insured == "FDIC" and product not in BROKERED_DEPOSIT_PIDS:
                 return ExcessRoute("XS-H1I", "§249.32(h)(1)(i)", 0.20, "Y_OPEN_EXCLUDED", "unsecured excess, non-financial wholesale, fully insured deposit")
+            if table == "O.D" and product in BROKERED_DEPOSIT_PIDS:
+                return ExcessRoute("XS-H1II", "§249.32(h)(1)(ii)(B)", 0.40, "Y_OPEN_EXCLUDED", "unsecured excess, non-financial wholesale, brokered deposit")
             return ExcessRoute("XS-H1II", "§249.32(h)(1)(ii)(A)", 0.40, "Y_OPEN_EXCLUDED", "unsecured excess, non-financial wholesale, not fully insured")
         return ExcessRoute("XS-H5", "§249.32(h)(5)", 1.00, "Y_OPEN_DAY1", "unsecured excess, counterparty not reported")
     # Step 3 (inflows, §249.33): retail (c), wholesale (d), anything else (h) at 0%.

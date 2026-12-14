@@ -418,3 +418,23 @@ def test_reserve_requirement_not_deducted_twice_from_net_ia3(firm) -> None:
     assert r.hqla["reserve_balance_requirement"] == 0.0 and r.hqla["L1"] == pytest.approx(100.0)
     assert any(x.code == "RESERVE_REQUIREMENT_IN_IA3" for x in r.findings)
 
+
+
+def test_routed_excess_add_on_scope_follows_its_paragraph() -> None:
+    """Proves that routed excess enters the add-on only when its own paragraph is in §249.30(b)(1): retail (a) and operational (h)(3)/(h)(4) are out (D-145, register Q-020)."""
+    cases = [("OUTFLOW", "O.S", "O.S.1", "Retail", None), ("OUTFLOW", "O.D", "O.D.4", "Non-Financial Corporate", "FDIC"),
+             ("OUTFLOW", "O.D", "O.D.7", "Non-Financial Corporate", None), ("OUTFLOW", "O.S", "O.S.1", "Bank", None),
+             ("OUTFLOW", "O.D", "O.D.6", "Non-Financial Corporate", "FDIC"), ("INFLOW", "I.S", "I.S.1", "Retail", None)]
+    for comp, table, prod, cp, ins in cases:
+        rt = lcr.route_unsecured_excess(comp, table, prod, cp, ins)
+        assert (rt.mma != "N") == lcr.mma_in_scope(rt.cite, comp), (prod, cp, rt)
+    assert lcr.route_unsecured_excess("OUTFLOW", "O.S", "O.S.1", "Retail", None).cite == "§249.32(a)(5)"
+    assert lcr.route_unsecured_excess("INFLOW", "I.S", "I.S.1", "Retail", None).rate == 0.50  # §249.33(c)
+
+
+def test_insured_brokered_excess_is_not_at_20_percent() -> None:
+    """Proves that the excess of a fully insured non-financial deposit takes 20% only if it is not brokered: O.D.6 20%, O.D.8 40% (D-145)."""
+    # Excess of 10 on each: O.D.6 -> 0.20 x 10 = 2; O.D.8 (brokered) -> 0.40 x 10 = 4.
+    assert lcr.route_unsecured_excess("OUTFLOW", "O.D", "O.D.6", "Non-Financial Corporate", "FDIC").rate * 10 == pytest.approx(2.0)
+    rt = lcr.route_unsecured_excess("OUTFLOW", "O.D", "O.D.8", "Non-Financial Corporate", "FDIC")
+    assert rt.cite == "§249.32(h)(1)(ii)(B)" and rt.rate * 10 == pytest.approx(4.0)
