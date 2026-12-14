@@ -45,7 +45,7 @@ indicators:
       - {id: EWI-01.A1, status: AMBER, kind: level, metric: lcr, op: "<", value: 1.10, text: "LCR below the internal target (110%; TUNED from 115%, = forecast.yaml internal target)"}
     breach:
       - {id: EWI-01.B1, kind: level, metric: lcr, op: "<", value: 1.00, requires: lcr_subject, text: "LCR below the 100% minimum (12 CFR 249.10; notification 249.40(a))"}
-      - {id: EWI-01.B2, kind: level, metric: lcr_projected_min, op: "<", value: 1.00, requires: lcr_subject, text: "projected LCR below 100% within 30 days (BAU roll-forward)"}
+      - {id: EWI-01.B2, kind: level, metric: lcr_projected_min, op: "<", value: 1.00, requires: lcr_subject, text: "projected LCR below 100% within 30 days (BAU roll-forward); PROJECTED_BREACH: escalate, no 249.40(a) notification (a projection is not a calculated LCR; D-143)"}
   EWI-02:
     primary_metric: dlcr_5d
     display: pp
@@ -63,7 +63,7 @@ indicators:
       - {id: EWI-03.A1, status: AMBER, kind: level, metric: nsfr, op: "<", value: 1.10, text: "NSFR below the internal target (110%)"}
     breach:
       - {id: EWI-03.B1, kind: level, metric: nsfr, op: "<", value: 1.00, requires: nsfr_subject, text: "NSFR below the 100% minimum (12 CFR 249.100; notification 249.110)"}
-      - {id: EWI-03.B2, kind: level, metric: nsfr_projected_min, op: "<", value: 1.00, requires: nsfr_subject, text: "projected NSFR below 100% within 30 days (BAU roll-forward)"}
+      - {id: EWI-03.B2, kind: level, metric: nsfr_projected_min, op: "<", value: 1.00, requires: nsfr_subject, text: "projected NSFR below 100% within 30 days (BAU roll-forward); PROJECTED_BREACH: escalate for a 249.110(a) notification determination (D-143)"}
   EWI-04:
     primary_metric: dnsfr_20d
     display: pp

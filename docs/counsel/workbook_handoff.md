@@ -37,3 +37,11 @@ D-109). Each entry names the sheet, the cells or formula and the exact change.
 - EWI-07 has a new rule `EWI-07.B1` in `config/thresholds.yaml`; a sheet that lists the
   rules of each indicator from the threshold file picks it up by itself.
 
+## Q-062 (D-143): breach types
+
+- `ews_overall.csv` has a new column `breach_type` (after `overall_state`); `ews_status.csv`
+  has `breach_type` and `consecutive_actual_breach_days`. The overall `notify` text for a
+  BREACH now depends on the type. A sheet that shows the escalation tier should show
+  `breach_type` beside the state and take `notify` from the engine, not from a fixed
+  "249.40 / 249.110" label.
+

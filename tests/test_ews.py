@@ -317,3 +317,28 @@ def test_buffer_shortfall_is_breach_only_on_approved_parameters(ts):
     assert approved["status"] == "BREACH" and "EWI-07.B1" in approved["rules_fired"]
     # Coverage 1.05 (buffer 105, need 100) is only AMBER either way.
     assert ST.evaluate_indicator(ts, "EWI-07", {col("EWI-07", "ula_coverage"): 1.05, col("EWI-07", "ilst_parameters_approved"): 1.0})["status"] == "AMBER"
+
+
+def test_breach_types_split_actual_and_projected(ts):
+    """Proves that an actual LCR below 100% is ACTUAL_BREACH and a projection-only breach is PROJECTED_BREACH without 249.40 wording (D-143, register Q-062)."""
+    actual = ST.evaluate_indicator(ts, "EWI-01", {col("EWI-01", "lcr"): 0.99, col("EWI-01", "lcr_projected_min"): 0.98, col("EWI-01", "lcr_subject"): 1.0})
+    assert actual["status"] == "BREACH" and actual["breach_type"] == ST.ACTUAL_BREACH
+    # LCR 1.02 today but projected 0.97 within 30 days (BAU roll-forward): projected only.
+    proj = ST.evaluate_indicator(ts, "EWI-01", {col("EWI-01", "lcr"): 1.02, col("EWI-01", "lcr_projected_min"): 0.97, col("EWI-01", "lcr_subject"): 1.0})
+    assert proj["status"] == "BREACH" and proj["breach_type"] == ST.PROJECTED_BREACH
+    assert "no 249.40(a) notification" in ST.BREACH_NOTIFY[ST.PROJECTED_BREACH] and "249.40" not in ST.BREACH_NOTIFY[ST.PROJECTED_BREACH_STRESS]
+    # Overall: a date whose only breach is projected carries the projected notify text.
+    st = pd.DataFrame([{"date": "d1", "indicator_id": "EWI-01", "status": "BREACH", "breach_type": ST.PROJECTED_BREACH, "main_category": "Regulatory ratio"}])
+    ov = ST.overall(st).iloc[0]
+    assert ov["breach_type"] == ST.PROJECTED_BREACH and ov["notify"] == ST.BREACH_NOTIFY[ST.PROJECTED_BREACH]
+
+
+def test_three_consecutive_actual_lcr_breaches_flag_the_plan_rule(ts):
+    """Proves that the third consecutive business day of actual LCR below 100% notes the 249.40(b)(2) plan, and a day at 100.08% breaks the run (D-143)."""
+    # LCR 0.99, 1.0008, 0.9996, 0.98, 0.97: the run restarts after the 100.08% day, so only the last date is day 3.
+    lcr = [0.99, 1.0008, 0.9996, 0.98, 0.97]
+    W = pd.DataFrame({col("EWI-01", "lcr"): lcr, col("EWI-01", "lcr_subject"): [1.0] * 5}, index=[f"2026-12-0{i}" for i in range(1, 6)])
+    out = ST.evaluate(W, ts)
+    e = out[out["indicator_id"] == "EWI-01"].set_index("date")
+    assert e["consecutive_actual_breach_days"].tolist() == [1, 0, 1, 2, 3]
+    assert "249.40(b)(2)" in e.loc["2026-12-05", "notes"] and "249.40(b)(2)" not in e.loc["2026-12-04", "notes"]

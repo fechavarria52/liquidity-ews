@@ -14,7 +14,10 @@ Plain-English summary:
 Regulatory basis:
     Spec 04 B.1 and B.3.6; status logic recorded as Decision D-99. BREACH refers to
     the LCR / NSFR minimums (§249.10, §249.100) and the notification process of
-    §249.40 / §249.110. The tier table is illustrative and must align with the
+    §249.40 / §249.110. Since Decision D-143 (register Q-062) a BREACH carries a
+    ``breach_type``: ACTUAL_BREACH (notification obligation), PROJECTED_BREACH
+    (BAU projection: escalate for a notification determination) or
+    PROJECTED_BREACH_STRESS (monitoring and CFP escalation only). The tier table is illustrative and must align with the
     firm's approved CFP (12 CFR 252.34(f)(2)(ii)(C), as cited below).
 
 How it fits:
@@ -61,6 +64,25 @@ TIERS = {
             "authority": "CRO / ALCO decides whether to recommend CFP invocation", "sla_hours": 2},
     "BREACH": {"escalation_tier": 3, "notify": "Event management team, CEO/CFO, risk committee; regulatory notification process (249.40 / 249.110)",
                "authority": "Decision-makers named in the CFP; the system only records the decision", "sla_hours": 1},
+}
+
+# Breach types (register Q-062, Decision D-143). The severity stays BREACH (tier 3) for all
+# three, so the status vocabulary used by the review queue and the explanation checks is
+# unchanged; ``breach_type`` says which obligation follows.
+ACTUAL_BREACH = "ACTUAL_BREACH"
+PROJECTED_BREACH = "PROJECTED_BREACH"
+PROJECTED_BREACH_STRESS = "PROJECTED_BREACH_STRESS"
+#: Rule metrics that are projections rather than calculated ratios.
+PROJECTED_METRICS = ("lcr_projected_min", "nsfr_projected_min")
+#: What each breach type triggers. Cites are those recorded in the counsel register entry Q-062.
+BREACH_NOTIFY = {
+    ACTUAL_BREACH: "Event management team, CEO/CFO, risk committee; notification obligation: LCR calculated below the minimum on a business day "
+                   "(249.40(a); plan after three consecutive business days, 249.40(b)(2)) / NSFR below 1.0 (249.110(a), 10 business days)",
+    PROJECTED_BREACH: "Event management team, CEO/CFO, risk committee; escalate the same day for a documented notification determination "
+                      "(NSFR: 249.110(a) runs from the date an event has occurred that would cause the shortfall); a projected LCR is not a "
+                      "calculated LCR, so no 249.40(a) notification",
+    PROJECTED_BREACH_STRESS: "Event management team, CEO/CFO, risk committee; monitoring and CFP escalation only (stress-scenario projection, "
+                             "not an occurred event): no notification",
 }
 # The four manual market indicators (see manual.py).
 MARKET_IDS = ("EWI-X1", "EWI-X2", "EWI-X3", "EWI-X4")
@@ -135,7 +157,14 @@ def evaluate_indicator(ts: ThresholdSet, ind: str, row: Mapping[str, float]) -> 
         status = NOT_PROVIDED if manual else NOT_AVAILABLE
         rule_fired = "manual input not provided" if manual else "insufficient history for every rule"
     pm = spec.get("primary_metric")
-    return {"indicator_id": ind, "status": status, "rule_fired": rule_fired,
+    # Step 4 (Decision D-143): for a BREACH, say whether it is actual or projected. An actual
+    # rule that fired wins; a projection is "stress" unless the projection scenario is BAU.
+    breach_type = None
+    if status == "BREACH":
+        actual = any(s == "BREACH" and r.metric not in PROJECTED_METRICS for s, r in fired)
+        scen = str((ts.settings.get("projection") or {}).get("scenario", "BAU")).upper()
+        breach_type = ACTUAL_BREACH if actual else (PROJECTED_BREACH if scen == "BAU" else PROJECTED_BREACH_STRESS)
+    return {"indicator_id": ind, "status": status, "rule_fired": rule_fired, "breach_type": breach_type,
             "rules_fired": ",".join(r.rule_id for _, r in fired), "notes": "; ".join(notes),
             "primary_metric": pm, "value": row.get(col(ind, pm), np.nan) if pm else np.nan,
             "display": spec.get("display", "ratio"), "source": "manual input" if manual else "computed (FR 2052a / engines)",
@@ -170,8 +199,17 @@ def evaluate(W: pd.DataFrame, ts: ThresholdSet) -> pd.DataFrame:
     out["prior_value"] = g["value"].shift(1)
     out["status_changed"] = out["prior_status"].notna() & (out["status"] != out["prior_status"])
     out["flagged"] = out["status"].isin(["AMBER", "RED", "BREACH"])
+    # Consecutive dates (snapshot dates are business days) with an actual BREACH of the same
+    # indicator: three or more on the LCR is the 249.40(b)(2) plan trigger (Decision D-143).
+    # Reading tip: ``(x != x.shift()).cumsum()`` numbers each unbroken run of equal values.
+    act = out["breach_type"].eq(ACTUAL_BREACH)
+    run_id = (act != act.groupby(out["indicator_id"]).shift()).cumsum()
+    out["consecutive_actual_breach_days"] = act.groupby([out["indicator_id"], run_id]).cumsum().where(act, 0).astype(int)
+    plan = act & out["indicator_id"].eq("EWI-01") & (out["consecutive_actual_breach_days"] >= 3)
+    out.loc[plan, "notes"] = out.loc[plan, "notes"].map(lambda n: (n + "; " if n else "") + "LCR below the minimum for 3 or more consecutive business days: plan to the Board (249.40(b)(2))")
     cols = ["date", "indicator_id", "name", "category", "main_category", "source", "status", "prior_status", "status_changed", "flagged",
-            "primary_metric", "display", "value", "prior_value", "rule_fired", "rules_fired", "notes", "thresholds_applied"]
+            "primary_metric", "display", "value", "prior_value", "rule_fired", "rules_fired", "notes", "thresholds_applied", "breach_type",
+            "consecutive_actual_breach_days"]
     return out[cols].sort_values(["date", "indicator_id"]).reset_index(drop=True)
 
 
@@ -193,9 +231,13 @@ def overall(status: pd.DataFrame, three_amber_rule: bool = True) -> pd.DataFrame
         reasons = []
         amb = g[g["status"] == "AMBER"].groupby("main_category").size()
         cat3 = [c for c, n in amb.items() if n >= 3]
+        btype = None
         if cnt.get("BREACH"):
             st = "BREACH"
             reasons.append("breach: " + ", ".join(g.loc[g["status"] == "BREACH", "indicator_id"]))
+            # The overall breach type is the most serious one present: actual, then projected (BAU), then stress (D-143).
+            types = set(g.loc[g["status"] == "BREACH", "breach_type"].dropna()) if "breach_type" in g else set()
+            btype = next((b for b in (ACTUAL_BREACH, PROJECTED_BREACH, PROJECTED_BREACH_STRESS) if b in types), ACTUAL_BREACH)
         elif cnt.get("RED") or (three_amber_rule and cat3):
             st = "RED"
             if cnt.get("RED"):
@@ -209,7 +251,8 @@ def overall(status: pd.DataFrame, three_amber_rule: bool = True) -> pd.DataFrame
             st = "GREEN"
         miss = g.loc[g["status"].isin([NOT_PROVIDED, NOT_AVAILABLE]), "indicator_id"].tolist()
         t = TIERS[st]
-        rows.append({"date": d, "overall_state": st, "escalation_tier": t["escalation_tier"], "notify": t["notify"], "authority": t["authority"],
+        notify = BREACH_NOTIFY[btype] if btype else t["notify"]
+        rows.append({"date": d, "overall_state": st, "breach_type": btype, "escalation_tier": t["escalation_tier"], "notify": notify, "authority": t["authority"],
                      "sla_hours": t["sla_hours"], "n_green": cnt.get("GREEN", 0), "n_amber": cnt.get("AMBER", 0), "n_red": cnt.get("RED", 0),
                      "n_breach": cnt.get("BREACH", 0), "n_not_available": cnt.get(NOT_AVAILABLE, 0), "n_not_provided": cnt.get(NOT_PROVIDED, 0),
                      "not_green_not_computed": ", ".join(miss), "reasons": " | ".join(reasons),
