@@ -117,6 +117,8 @@ def test_record_checks_tab_passes_and_flags_breaks(generated, tmp_path):
     rid = recs.at[i, "record_id"]
     m = inp.records["record_id"] == rid
     inp.records.loc[m, "counterparty"] = None
+    # The counterparty now comes from the front-office rows (D-122): remove it there as well.
+    inp.sources.loc[inp.sources["record_id"] == rid, "key:counterparty"] = None
     # The FR2052a amounts are built from Source_Rows (D-120), so the amount break goes into a source row.
     j = inp.sources.index[inp.sources["record_id"] == rid][0]
     inp.sources.loc[j, "maturity_amount"] += 1.0
@@ -127,3 +129,37 @@ def test_record_checks_tab_passes_and_flags_breaks(generated, tmp_path):
     assert rc2[f"G{r}"] == "FAIL"  # counterparty (II-b)
     assert rc2[f"R{r}"] == "FAIL"  # source-built amount no longer matches the stored file
     assert rc2[f"O{r}"] == "FAIL"
+    # Break the mapping inside the workbook: an unknown product code on one source row shows UNMAPPED,
+    # its record's fields no longer match the stored file and the row no longer matches its record (D-122).
+    wb3 = openpyxl.load_workbook(path)
+    ws = wb3["Source_Rows"]
+    col = ctx.refs["srcc_col:code:product"]
+    rid3 = ws["B6"].value
+    ws[f"{col}6"] = "PRD-9999"  # the record's first source row: the record itself changes
+    # A later row of a record with several rows: the record keeps its fields, the row no longer matches them.
+    k = next(r for r in range(8, ws.max_row + 1) if ws[f"B{r}"].value == ws[f"B{r - 1}"].value)
+    ws[f"{col}{k}"] = "PRD-9999"
+    path3 = tmp_path / "unmapped.xlsx"
+    wb3.save(path3)
+    v3 = recalc.read_values(recalc.recalculate(path3, tmp_path / "rc3"))
+    assert v3["Source_Rows"][f"{ctx.refs['srcf_col:product']}6"] == "UNMAPPED"
+    r3 = 6 + int(recs.index[recs["record_id"] == rid3][0])
+    assert v3["Record_Checks"][f"T{r3}"] == "FAIL"
+    assert v3["Source_Rows"][f"{ctx.refs['srck_col:key_ok']}{k}"] == "FAIL"
+
+
+def test_front_office_mappings_reproduce_every_stored_field(generated):
+    """Proves that the front-office codes and dates, put through the EUC mapping tables and bucket rule, give back every stored FR 2052a field."""
+    from liquidity_ews import source_codes as sc
+
+    data, _ = generated
+    d = storage.list_dates(data)[-1]
+    src = sources.rebuild_source_rows(d, data_dir=data)
+    fo = sc.front_office_frame(src, d)
+    assert not any(c.startswith("key:") or c == "table" for c in fo.columns)  # no liquidity classification in the source rows
+    der = sc.derive_fields(fo, d)
+    for f in sc.DERIVED_ORDER:
+        exp = src["table"] if f == "table" else src[f"key:{f}"]
+        got = der[f]
+        bad = [i for i, (a, b) in enumerate(zip(exp, got)) if (None if sc._blank(a) else a) != (None if sc._blank(b) else b)]
+        assert not bad, (f, bad[:3])

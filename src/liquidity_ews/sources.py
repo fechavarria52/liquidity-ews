@@ -40,6 +40,10 @@ from .config import load_firm_config
 from .report_tables import ROOT
 
 
+#: Descriptive columns of a source row (everything that is not an amount or a ``key:`` field).
+SOURCE_META_COLS = ("table", "record_id", "source_id", "source_kind", "segment", "maturity_type", "maturity_date", "forward_start_date")
+
+
 class SourceRowsError(RuntimeError):
     """The rebuilt snapshot does not match the stored one, so its source rows cannot be trusted."""
 
@@ -117,7 +121,7 @@ def tie_out(sources: pd.DataFrame, records: pd.DataFrame) -> pd.DataFrame:
     record_id). Output: one row per record with n_sources and ties (True/False).
     Example: sources 10.004 + 5.003 = 15.007 and reported 15.01 tie out.
     """
-    amount_cols = [c for c in sources.columns if c not in ("table", "record_id", "source_id", "source_kind", "segment")]
+    amount_cols = [c for c in sources.columns if c not in SOURCE_META_COLS and not c.startswith("key:")]
     sums = sources.groupby("record_id")[amount_cols].sum(min_count=1)
     counts = sources.groupby("record_id").size()
     out = []

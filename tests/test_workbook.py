@@ -43,7 +43,7 @@ def _shipped(date: str) -> bool:
 
 needs_shipped = pytest.mark.skipif(not _shipped(AS_OF), reason="shipped data/ not populated (run generate, ratios --all, ews --all, ... see docs/report_tables.md)")
 
-EXPECTED_SHEETS = ["README", "Dashboard", "Config", "FR2052a", "Product_Map", "Record_Checks", "Source_Rows", "Appendix_Lists", "LCR_Data", "NSFR_Data", "Deriv_Data", "STWF_Data", "Rules", "LCR", "NSFR", "wSTWF",
+EXPECTED_SHEETS = ["README", "Dashboard", "Config", "FR2052a", "Product_Map", "Record_Checks", "Source_Rows", "Source_Mappings", "Appendix_Lists", "LCR_Data", "NSFR_Data", "Deriv_Data", "STWF_Data", "Rules", "LCR", "NSFR", "wSTWF",
                    "Forecast", "ILST", "ILST_Daily", "Indicators", "Indicator_History", "Ratio_History", "Review", "Model_Inventory", "Issues", "Validation",
                    "Reconciliation", "Audit", "Metadata"]
 KEY_NAMES = ("LCR", "NSFR", "HQLA", "TNCO", "ASF", "RSF", "OAP")

@@ -45,13 +45,16 @@ How it fits:
 
 from __future__ import annotations
 
+import datetime as dt
 from pathlib import Path
 
 import pandas as pd
 
-from .. import buckets, schema, vocab
+from .. import buckets, schema, source_codes as sc, vocab
 from .calc_sheets import A, Ctx, _link, rng
-from .styles import F_INT, F_SCI, F_USD, Writer, get_column_letter, pass_fail, print_setup, protect
+from openpyxl.utils import column_index_from_string
+
+from .styles import F_DATE, F_INT, F_SCI, F_USD, Writer, get_column_letter, pass_fail, print_setup, protect
 
 LISTS = "Appendix_Lists"
 CHECKS = "Record_Checks"
@@ -61,11 +64,6 @@ SOURCES = "Source_Rows"
 #: reported to 0.01, so a rounded record may differ from its unrounded source sum by up to
 #: 0.005; 1E-9 more absorbs floating-point noise. A control setting, not a supervisory parameter.
 TOL_SOURCE = 0.005 + 1e-9
-
-#: Amount columns of the Source_Rows tab, in a fixed order (the numeric FR 2052a fields
-#: that are added up when rows are aggregated; Risk Weight is part of the key, not an amount).
-SOURCE_META = ["table", "record_id", "source_id", "source_kind", "segment"]
-
 
 def _ref_csv(name: str) -> pd.DataFrame:
     """Read one reference CSV shipped with the package."""
@@ -231,76 +229,292 @@ def record_amount_formula(ctx: Ctx, amount_field: str, rid: str, rows: dict[str,
     return None
 
 
-def plan_source_ranges(ctx: Ctx) -> None:
-    """Fix the Source_Rows column ranges before any tab is written, so the FR2052a tab can sum them (Decision D-120).
+MAPS = "Source_Mappings"
 
-    Why: the FR2052a tab is written first, but its amount cells are formulas over
-    Source_Rows. The range of each column depends only on the number of source
-    rows, which is known in advance.
+#: Front-office columns of the Source_Rows tab: (column key, header). Codes come first, then
+#: dates, then facts that need no mapping. Decision D-122.
+_DATE_COLS = [("maturity_type", "Maturity type (TERM / OPEN / PERPETUAL)"), ("maturity_date", "Maturity date"),
+              ("forward_start_date", "Forward start date"), ("encumbrance_end_type", "Encumbrance end type"),
+              ("encumbrance_end_date", "Encumbrance end date")]
+
+
+def _fo_columns() -> list[tuple[str, str]]:
+    """The front-office columns of Source_Rows, in order: (key, header)."""
+    cols = [("code:product", "Product code (booking system)"), ("code:product_reference", "Reference product code (S.B adjustments)")]
+    cols += [(f"code:{f}", f"{sys_} code") for f, (_, sys_) in sc.CODED_FIELDS.items()]
+    cols += _DATE_COLS
+    cols += [(f, f"{f} (front office)") for f in sc.PASS_FIELDS]
+    return cols
+
+
+#: FR 2052a fields that Source_Rows derives with a formula (the rest are passed through as they are).
+_DERIVED = [f for f in sc.DERIVED_ORDER if f not in sc.PASS_FIELDS]
+
+
+def _src_layout(ctx: Ctx) -> None:
+    """Fix every Source_Rows column letter and range before any tab is written (Decisions D-120, D-122).
+
+    Why: the FR2052a tab is written first, but its cells are formulas over
+    Source_Rows. Column positions depend only on the list of columns and the
+    number of rows, which are known in advance.
+    Layout: A #, B record id, C source id, D how made, E segment, then the
+    front-office columns, then the derived FR 2052a fields, then the key
+    check, then the amounts.
+    """
+    fo = ctx.fo
+    r0, r1 = 6, 6 + max(len(fo), 1) - 1
+    ctx.refs["src_r0"], ctx.refs["src_r1"] = str(r0), str(r1)
+    ctx.ranges["src_rid"] = rng(SOURCES, "B", r0, r1)
+    c = 6
+    layout: list[tuple[str, str, str]] = []
+    for k, h in _fo_columns():
+        layout.append(("fo", k, h))
+    for f in _DERIVED:
+        layout.append(("derived", f, f"{f} (FR 2052a, mapped)"))
+    layout.append(("keycheck", "fields_key", "FR 2052a fields of this row (joined)"))
+    layout.append(("keycheck", "key_ok", "Same fields as its record"))
+    amt_cols = [x for x in fo.columns if x not in ("record_id", "source_id", "source_kind", "segment") and x not in dict(_fo_columns())]
+    for a in amt_cols:
+        layout.append(("amount", a, a))
+    ctx.src_layout = []
+    for kind, k, h in layout:
+        letter = get_column_letter(c)
+        ctx.src_layout.append((kind, k, h, letter))
+        key = {"fo": "srcc", "derived": "srcf", "keycheck": "srck", "amount": "src"}[kind]
+        ctx.ranges[f"{key}:{k}"] = rng(SOURCES, letter, r0, r1)
+        ctx.refs[f"{key}_col:{k}"] = letter
+        c += 1
+
+
+def field_source_col(ctx: Ctx, f: str) -> str | None:
+    """The Source_Rows range an FR 2052a field is read from: its derived column, or the front-office column for a pass-through fact."""
+    return ctx.ranges.get(f"srcf:{f}") or ctx.ranges.get(f"srcc:{f}")
+
+
+def plan_source_ranges(ctx: Ctx) -> None:
+    """Build the front-office rows and the Source_Mappings tab, and fix the Source_Rows layout (Decisions D-120, D-122).
+
+    Why: the FR2052a tab is written first and reads Source_Rows by formula, so
+    the column letters and the mapping-table ranges must exist before it.
+    That the mappings reproduce the stored file is proved in the workbook
+    (Record_Checks column T) and in tests/test_traceability.py.
     """
     src = ctx.inp.sources
+    ctx.fo = None
     if src is None:
         return
-    r0 = 6
-    r1 = r0 + max(len(src), 1) - 1
-    amt_cols = [c for c in src.columns if c not in SOURCE_META]
-    ctx.ranges["src_rid"] = rng(SOURCES, "C", r0, r1)
-    for j, c in enumerate(amt_cols):
-        ctx.ranges[f"src:{c}"] = rng(SOURCES, get_column_letter(7 + j), r0, r1)
+    ctx.fo = sc.front_office_frame(src, str(ctx.inp.as_of))
+    sheet_source_mappings(ctx)
+    _src_layout(ctx)
 
 
-def source_amount_formula(ctx: Ctx, column: str, r: int) -> str | None:
-    """The FR2052a amount formula for one field of the record in row ``r``: the sum of its source rows, rounded to 0.01.
+def sheet_source_mappings(ctx: Ctx) -> None:
+    """Write the Source_Mappings tab: the liquidity-risk mapping tables that turn front-office codes into FR 2052a values.
 
-    Why: the reported FR 2052a amount is derived from the source rows (Appendix I
-    aggregation, p. 80; Decision D-120). Returns None when there are no source rows.
-    Example: sources 10.004 and 5.003 give ``=ROUND(SUMIFS(...),2)`` = 15.01.
+    Why: Felix, 2026-12-14: front-office systems carry their own codes, and
+    the mapping to FR 2052a lives in the EUC where a reviewer can see and test
+    it (Decision D-122). One block per mapped field; the maturity bucket table
+    (Appendix IV-a, p. 101) turns a day count into a bucket.
+    Example: product code PRD-0001 maps to table I.A, PID I.A.1; 12 days to
+    maturity falls in the bucket whose first day is the largest one not above
+    12, which is "Day 12".
     """
-    key = f"src:{column}"
-    if key not in ctx.ranges:
-        return None
-    return f"=ROUND(SUMIFS({ctx.ranges[key]},{ctx.ranges['src_rid']},$B{r}),2)"
-
-
-def sheet_source_rows(ctx: Ctx, rows: dict[str, int]) -> None:
-    """Write the Source_Rows tab: every row the generator added into a record, with its unrounded amounts.
-
-    Why: amount lineage below the record (Decision D-116). Column A links each
-    source row to its record on the FR2052a tab.
-    """
-    src = ctx.inp.sources
-    ws = ctx.wb.create_sheet(SOURCES)
+    ws = ctx.wb.create_sheet(MAPS)
     w = Writer(ws)
-    amt_cols = [c for c in src.columns if c not in SOURCE_META]
-    w.title(f"Source_Rows - the {len(src):,} rows behind the FR 2052a records of {ctx.inp.as_of} (synthetic positions)",
-            "Native-currency millions, unrounded. Each record = the sum of its source rows, rounded to 0.01 (Appendix I aggregation). "
-            "Source ids are synthetic position ids (POS-...) or derived rows (CLAIM-...).",
-            "Column A links to the record on FR2052a. Record_Checks column M rebuilds every record's amounts from these rows with SUMIFS. "
-            "Proof that these rows belong to the stored records: the rebuilt snapshot's hash equals the manifest's (Decision D-116).")
-    hr = 5
-    w.header(hr, 1, ["#", "Table", "Record id", "Source id", "How the row was made", "Segment"] + amt_cols)
-    r0 = hr + 1
-    for i, d in enumerate(src.to_dict("records")):
-        r = r0 + i
-        w.put(r, 1, i + 1, "label", F_INT)
-        _link(ws, r, 1, d["record_id"], rows)
-        w.put(r, 2, d["table"], "engine")
-        w.put(r, 3, d["record_id"], "engine")
-        w.put(r, 4, d["source_id"], "engine")
-        w.put(r, 5, d["source_kind"], "engine")
-        w.put(r, 6, d["segment"], "engine")
-        for j, c in enumerate(amt_cols):
-            v = d[c]
-            w.put(r, 7 + j, None if pd.isna(v) else float(v), "engine", F_USD)
-    r1 = r0 + max(len(src), 1) - 1
-    ws.auto_filter.ref = f"A{hr}:{get_column_letter(6 + len(amt_cols))}{r1}"
-    w.widths([7, 7, 14, 22, 34, 16] + [13] * len(amt_cols))
-    ws.freeze_panes = f"D{r0}"
+    w.title(f"Source_Mappings - Liquidity Risk mapping tables: front-office codes to FR 2052a values (as of {ctx.inp.as_of})",
+            "Source_Rows holds front-office data only (booking, settlement, customer and securities masters). Every FR 2052a field on Source_Rows "
+            "is a formula that looks its code up here (INDEX / MATCH), or computes its maturity bucket from the dates and the as-of date below.",
+            "Codes are synthetic (source_codes.py). The FR 2052a values are copied straight from the reference CSVs the engine reads "
+            "(src/liquidity_ews/reference/); each table names its file. A code missing from a table shows UNMAPPED on Source_Rows and fails the checks. D-122.")
+    w.put(4, 1, "As-of date (T)", "label_b")
+    w.put(4, 3, dt.date.fromisoformat(str(ctx.inp.as_of)), "input", F_DATE)
+    ctx.names["AS_OF_DATE"] = A(MAPS, "C", 4)
+    r = 6
+
+    def block(key: str, title: str, cite: str, hdr: list[str], data: list[list]) -> None:
+        """Write one mapping table and record the range of each of its columns as ``map:<key>:<i>``."""
+        nonlocal r
+        w.section(r, f"{title} ({cite})", len(hdr))
+        r += 1
+        w.header(r, 1, hdr)
+        r0 = r + 1
+        for i, row in enumerate(data):
+            for j, v in enumerate(row):
+                w.put(r0 + i, 1 + j, v, "input" if j > 0 else "label")
+        r1 = r0 + max(len(data), 1) - 1
+        for j in range(len(hdr)):
+            ctx.ranges[f"map:{key}:{j}"] = rng(MAPS, get_column_letter(1 + j), r0, r1)
+        r = r1 + 2
+
+    pm = sc.product_map()
+    block("product", "Product codes to FR 2052a table, PID and sub-product", "FR 2052a App. I p. 80; II-a p. 86; file reference/products.csv",
+          ["Product code", "Front-office description", "FR 2052a table", "PID", "Sub-product"],
+          [[a, b, c, d, e or None] for a, b, c, d, e in pm[["code", "source_description", "table", "pid", "sub_product"]].itertuples(index=False)])
+    cites = {"counterparty": "App. II-b p. 88", "collateral_class": "App. III p. 98", "business_line": "field definition; synthetic desks",
+             "accounting_designation": "field definition", "settlement": "field definition", "encumbrance_type": "field definition",
+             "insured": "field definition", "maturity_optionality": "field definition", "loss_absorbency": "field definition",
+             "sub_product2": "App. II-a p. 86", "collateral_level": "field definition"}
+    files = {"counterparty": "reference/counterparty_types.csv", "collateral_class": "reference/asset_categories.csv",
+             "business_line": "synthetic desks of the generator (synth.py)", "settlement": "settlement lists in vocab.py"}
+    for f, (prefix, system) in sc.CODED_FIELDS.items():
+        fm = sc.field_map(f)
+        src_file = files.get(f, "reference/field_values.csv")
+        block(f, f"{system} to FR 2052a {f}", "FR 2052a " + cites.get(f, "field definition") + f"; file {src_file}", ["Code", "Front-office description", f"FR 2052a {f}"],
+              [list(x) for x in fm[["code", "source_description", "value"]].itertuples(index=False)])
+    term = [b for b in buckets.BUCKETS if b not in (buckets.OPEN, buckets.PERPETUAL)]
+    block("bucket", "Days to maturity to FR 2052a maturity bucket (TERM items; OPEN gives Open, PERPETUAL gives Perpetual)", "FR 2052a App. IV-a p. 101; file reference/maturity_buckets.csv",
+          ["Bucket", "From day", "To day"], [[b, *buckets.bucket_range(b)] for b in term])
+    w.widths([12, 58, 22, 10, 40])
+    ws.freeze_panes = "A6"
     print_setup(ws)
     protect(ws)
 
 
+def _lookup(ctx: Ctx, key: str, code_cell: str, out_col: int) -> str:
+    """Excel text: the value in column ``out_col`` of mapping table ``key`` for the code in ``code_cell`` ("" for a blank result)."""
+    v = f"INDEX({ctx.ranges[f'map:{key}:{out_col}']},MATCH({code_cell},{ctx.ranges[f'map:{key}:0']},0))"
+    return f'IFERROR(IF({v}="","",{v}),"UNMAPPED")'
+
+
+def _derived_formula(ctx: Ctx, f: str, r: int) -> str:
+    """The Source_Rows formula of one derived FR 2052a field in row ``r`` (Decision D-122).
+
+    Example: counterparty is ``=IF($K6="","",IFERROR(...INDEX/MATCH on the customer segment table...,"UNMAPPED"))``;
+    maturity bucket is "Open" for OPEN, "Perpetual" for PERPETUAL, else the bucket whose
+    first day is the largest not above (maturity date - as-of date).
+    """
+    C = lambda k: f"${ctx.refs['srcc_col:' + k]}{r}"  # noqa: E731 - Reading tip: lambda is a one-line function
+    if f in ("table", "product", "sub_product"):
+        return "=" + _lookup(ctx, "product", C("code:product"), {"table": 2, "product": 3, "sub_product": 4}[f])
+    if f in ("collection_reference", "product_reference", "sub_product_reference"):
+        code = C("code:product_reference")
+        return f'=IF({code}="","",{_lookup(ctx, "product", code, {"collection_reference": 2, "product_reference": 3, "sub_product_reference": 4}[f])})'
+    if f in sc.CODED_FIELDS:
+        code = C(f"code:{f}")
+        return f'=IF({code}="","",{_lookup(ctx, f, code, 2)})'
+    if f in sc.DATE_FIELDS:
+        tcol, dcol = sc.DATE_FIELDS[f]
+        days = f"{C(dcol)}-AS_OF_DATE"
+        bk = f'IFERROR(INDEX({ctx.ranges["map:bucket:0"]},MATCH({days},{ctx.ranges["map:bucket:1"]},1)),"MATURED")'
+        if tcol is None:
+            return f'=IF({C(dcol)}="","",{bk})'
+        t = C(tcol)
+        return f'=IF({t}="","",IF({t}="OPEN","Open",IF({t}="PERPETUAL","Perpetual",{bk})))'
+    raise KeyError(f)
+
+
+def _joined(cells: list[str]) -> str:
+    """Excel text joining cells with "|" (the & operator), for comparing all fields of a row at once."""
+    return '&"|"&'.join(cells)
+
+
+def source_amount_formula(ctx: Ctx, column: str, r: int) -> str | None:
+    """The FR2052a amount formula for one field of the record in row ``r``: the sum of its source rows, rounded to 0.01, blank if none has a value.
+
+    Why: the reported FR 2052a amount is derived from the source rows (Appendix I
+    aggregation, p. 80; Decision D-120). A field none of the rows fills is blank
+    by formula, not zero (Felix, 2026-12-14; D-123). Returns None without source rows.
+    Example: sources 10.004 and 5.003 give 15.01.
+    """
+    key = f"src:{column}"
+    if key not in ctx.ranges:
+        return None
+    col, rid = ctx.ranges[key], ctx.ranges["src_rid"]
+    return f'=IF(COUNTIFS({rid},$B{r},{col},"<>")=0,"",ROUND(SUMIFS({col},{rid},$B{r}),2))'
+
+
+def record_field_formula(ctx: Ctx, f: str, r: int, first_row_cell: str) -> str | None:
+    """The FR2052a formula of a descriptive field: the value on the record's first source row, blank if that is blank (D-122, D-123).
+
+    Why: every row of a record carries the same fields (that is how Appendix I
+    aggregation groups them), and Source_Rows column "Same fields as its
+    record" proves it row by row. ``first_row_cell`` holds the position of the
+    record's first source row (a MATCH on the record id).
+    """
+    col = field_source_col(ctx, f)
+    if col is None:
+        return None
+    v = f"INDEX({col},{first_row_cell})"
+    return f'=IF({v}="","",{v})'
+
+
+def sheet_source_rows(ctx: Ctx, rows: dict[str, int]) -> None:
+    """Write the Source_Rows tab: front-office data of every row behind a record, the FR 2052a fields derived by formula, and the amounts.
+
+    Why: amount and classification lineage below the record (Decisions D-116,
+    D-122). Front-office columns are inputs (blue): codes, dates and plain facts
+    as a booking or settlement system holds them, with no liquidity
+    classification. The FR 2052a fields are formulas over Source_Mappings.
+    A field the row's table does not have is ``=""`` (blank by formula, D-123).
+    """
+    fo = ctx.fo
+    ws = ctx.wb.create_sheet(SOURCES)
+    w = Writer(ws)
+    w.title(f"Source_Rows - the {len(fo):,} front-office rows behind the FR 2052a records of {ctx.inp.as_of} (synthetic positions)",
+            "Blue = front-office data (codes, dates, facts; no liquidity classification). Black = formulas: FR 2052a fields mapped on Source_Mappings, "
+            "maturity buckets from the dates (days after the as-of date, Appendix IV-a). Amounts in native-currency millions, unrounded.",
+            "Column A links to the record on FR2052a; each record = the sum of its rows, rounded to 0.01. 'Same fields as its record' proves every row "
+            "of a record maps to the same FR 2052a fields. The rebuilt snapshot's hash equals the manifest's (Decision D-116).")
+    hr = 5
+    hdr = ["#", "Record id", "Source id", "How the row was made", "Segment"] + [h for _, _, h, _ in ctx.src_layout]
+    w.header(hr, 1, hdr)
+    r0 = hr + 1
+    rec_cols = {t: set(schema.table_columns(t)) for t in vocab.tables()}
+    tab_of = dict(zip(ctx.inp.sources["record_id"], ctx.inp.sources["table"]))
+    keyrng = f"FR2052a!${ctx.refs['rec_col:_fields_key']}$6:${ctx.refs['rec_col:_fields_key']}${ctx.refs['rec_r1']}"
+    for i, d in enumerate(fo.to_dict("records")):
+        r = r0 + i
+        w.put(r, 1, i + 1, "label", F_INT)
+        _link(ws, r, 1, d["record_id"], rows)
+        for c, k in enumerate(("record_id", "source_id", "source_kind", "segment"), start=2):
+            w.put(r, c, d[k], "engine")
+        cols = rec_cols[tab_of[d["record_id"]]] | {"table"}
+        for kind, k, _, letter in ctx.src_layout:
+            c = column_index_from_string(letter)
+            if kind == "fo":
+                v = d.get(k)
+                fmt = F_DATE if k.endswith("_date") else None
+                w.put(r, c, None if sc._blank(v) else v, "input", fmt)  # noqa: SLF001
+            elif kind == "derived":
+                w.put(r, c, _derived_formula(ctx, k, r) if k in cols else '=""', "formula")
+            elif k == "fields_key":
+                w.put(r, c, "=" + _joined([f"${ctx.refs[('srcf_col:' if f in _DERIVED else 'srcc_col:') + f]}{r}" for f in sc.DERIVED_ORDER]), "formula")
+            elif k == "key_ok":
+                kc = ctx.refs["srck_col:fields_key"]
+                w.put(r, c, f'=IF(${kc}{r}=INDEX({keyrng},MATCH($B{r},{ctx.ranges["rec_id"]},0)),"PASS","FAIL")', "check")
+            else:
+                v = d.get(k)
+                w.put(r, c, None if v is None or pd.isna(v) else float(v), "engine", F_USD)
+    r1 = r0 + max(len(fo), 1) - 1
+    last = ctx.src_layout[-1][3]
+    pass_fail(ws, f"{ctx.refs['srck_col:key_ok']}{r0}:{ctx.refs['srck_col:key_ok']}{r1}")
+    ws.auto_filter.ref = f"A{hr}:{last}{r1}"
+    w.widths([7, 14, 22, 30, 16] + [14] * len(ctx.src_layout))
+    ws.freeze_panes = f"D{r0}"
+    print_setup(ws)
+    protect(ws)
+    ctx.rec("Traceability", "Source rows whose mapped FR 2052a fields equal their record's (D-122)", "FR 2052a App. I p. 80; D-122",
+            f'COUNTIF({ctx.ranges["srck:key_ok"]},"PASS")', len(fo), "count")
+
+
 # ============================================================================ Record_Checks
+def _excel_text(v: object) -> str:
+    """How Excel shows a value when it is joined with "&": blank as "", whole numbers without ".0" (so 1.0 is "1")."""
+    if hasattr(v, "item") and not isinstance(v, str):
+        v = v.item()  # a numpy number (from pandas) as a plain Python number
+    if v is None or (isinstance(v, float) and v != v):
+        return ""
+    if isinstance(v, float):
+        return str(int(v)) if v.is_integer() else repr(v)
+    return str(v)
+
+
+def stored_fields_key(rec: pd.Series, table: str) -> str:
+    """The stored record's FR 2052a fields joined with "|" in Source_Rows order; fields the table lacks are "" (Decision D-122)."""
+    cols = set(schema.table_columns(table)) | {"table"}
+    return "|".join(_excel_text(rec.get(f)) if f in cols else "" for f in sc.DERIVED_ORDER)
+
+
 def _lk(ctx: Ctx, key: str, r: int) -> str:
     """Excel text that looks up this record's product on Appendix_Lists and returns one requirement column."""
     return f"INDEX({ctx.ranges[key]},MATCH($C{r},{ctx.ranges['ap_pid']},0))"
@@ -406,7 +620,8 @@ def sheet_record_checks(ctx: Ctx, rows: dict[str, int]) -> None:
     hr = 5
     hdr = ["Table", "Record id", "Product"] + [h for _, h, _ in CHECK_COLS] + ["Appendix result", "# source rows", "Largest source gap",
                                                                            "Source tie-out", "Overall", "Stored file: sum of amount fields (engine)",
-                                                                           "FR2052a tab: sum of amount fields (from sources)", "Matches stored file"]
+                                                                           "FR2052a tab: sum of amount fields (from sources)", "Matches stored file",
+                                                                           "Stored file: FR 2052a fields (engine, joined)", "Fields from sources = stored file"]
     w.header(hr, 1, hdr)
     recs = inp.records.sort_values(["table", "record_id"]).reset_index(drop=True)
     r0 = hr + 1
@@ -430,7 +645,7 @@ def sheet_record_checks(ctx: Ctx, rows: dict[str, int]) -> None:
                     for c in amt_of[t] if f"src:{c}" in ctx.ranges and f"rec_col:{c}" in ctx.refs]
             w.put(r, 13, f"=MAX({','.join(gaps)})" if gaps else 0, "formula", F_SCI)
             w.put(r, 14, f'=IF(AND(L{r}>0,M{r}<=TOL_SOURCE),"PASS","FAIL")', "check")
-            w.put(r, 15, f'=IF(AND(K{r}="PASS",N{r}="PASS",R{r}="PASS"),"PASS","FAIL")', "check")
+            w.put(r, 15, f'=IF(AND(K{r}="PASS",N{r}="PASS",R{r}="PASS",T{r}="PASS"),"PASS","FAIL")', "check")
             # Step 7: the FR2052a amounts are built from the sources (D-120); compare their total with the
             # stored FR 2052a file, so a changed source row shows here even though it ties out to itself.
             cols = [c for c in amt_of[t] if f"rec_col:{c}" in ctx.refs]
@@ -438,15 +653,18 @@ def sheet_record_checks(ctx: Ctx, rows: dict[str, int]) -> None:
             w.put(r, 16, tot, "engine", F_USD)
             w.put(r, 17, "=" + ("+".join(f"N(FR2052a!${ctx.refs['rec_col:' + c]}{r})" for c in cols) or "0"), "formula", F_USD)
             w.put(r, 18, f'=IF(ABS(Q{r}-P{r})<=1E-8,"PASS","FAIL")', "check")
+            # Step 8: the FR 2052a fields mapped from the front-office rows (D-122) against the stored file, joined.
+            w.put(r, 19, stored_fields_key(stored.loc[rid], t), "engine")
+            w.put(r, 20, f'=IF(FR2052a!${ctx.refs["rec_col:_fields_key"]}{r}=S{r},"PASS","FAIL")', "check")
         else:
             w.put(r, 12, "n/a")
             w.put(r, 13, "n/a")
             w.put(r, 14, "n/a")
             w.put(r, 15, f'=K{r}', "check")
     r1 = r0 + max(len(recs), 1) - 1
-    pass_fail(ws, f"D{r0}:R{r1}")
-    ws.auto_filter.ref = f"A{hr}:R{r1}"
-    w.widths([7, 14, 9, 11, 11, 11, 11, 11, 11, 11, 10, 9, 11, 10, 9, 14, 14, 10])
+    pass_fail(ws, f"D{r0}:T{r1}")
+    ws.auto_filter.ref = f"A{hr}:T{r1}"
+    w.widths([7, 14, 9, 11, 11, 11, 11, 11, 11, 11, 10, 9, 11, 10, 9, 14, 14, 10, 40, 10])
     ws.freeze_panes = f"D{r0}"
     print_setup(ws)
     protect(ws)
@@ -471,6 +689,8 @@ def _register(ctx: Ctx, r0: int, r1: int) -> None:
                 f'COUNTIF({rng(CHECKS, "N", r0, r1)},"PASS")', int(tie["ties"].sum()), "count")
         ctx.rec("Traceability", "Records whose source-built amounts match the stored FR 2052a file", "D-120",
                 f'COUNTIF({rng(CHECKS, "R", r0, r1)},"PASS")', int(len(inp.records)), "count")
+        ctx.rec("Traceability", "Records whose FR 2052a fields, mapped from front-office rows, match the stored file", "D-122",
+                f'COUNTIF({rng(CHECKS, "T", r0, r1)},"PASS")', int(len(inp.records)), "count")
         # The FR2052a amounts are now formulas over Source_Rows (D-120); prove they rebuild the stored
         # FR 2052a file exactly, table by table and field by field.
         f0, f1 = int(ctx.refs["rec_r0"]), int(ctx.refs["rec_r1"])
@@ -502,7 +722,7 @@ def _map_rows() -> pd.DataFrame:
     frames = []
     for name, fw, label in MAP_FILES:
         df = _ref_csv(name)
-        df = df.assign(framework=df["framework"] if fw is None else fw, source=label)
+        df = df.assign(framework=df["framework"] if fw is None else fw, source=f"{label}; file reference/{name}")
         # The LCR file names the component lcr_component, the others nsfr_component or component.
         comp = next(c for c in ("lcr_component", "nsfr_component", "component") if c in df.columns)
         rate = next(c for c in ("rate_or_haircut", "factor") if c in df.columns)
@@ -540,7 +760,9 @@ def sheet_product_map(ctx: Ctx) -> None:
             "Rules: FR 2052a Appendix VI (LCR), VII (wSTWF) and VIII (NSFR) mapping documents (instructions p. 106; Fed staff aids, "
             "not part of the rule), plus the engine's supplementary rules for records no Fed row covers (Decision D-50).",
             "Filters are shown as written in the mapping files ({L1} etc. are collateral groups, LE_30D = maturity within 30 days, "
-            "NOT_IN / IN = excluded / allowed values). Counts on the data tabs are live COUNTIF formulas; 'records matched' is the engine's result.")
+            "NOT_IN / IN = excluded / allowed values). Counts on the data tabs are live COUNTIF formulas; 'records matched' is the engine's result. "
+            "Single source of truth: the rules are copied straight from src/liquidity_ews/reference/lcr_mapping.csv, stwf_mapping.csv, nsfr_mapping.csv "
+            "and supplementary_rules.csv, the same files the engine reads; the Source column names each row's file.")
     maps = _map_rows()
     m = inp.evaluation.matches
     act = m[m["active"]]

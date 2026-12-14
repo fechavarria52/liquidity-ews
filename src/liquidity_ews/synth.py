@@ -985,6 +985,20 @@ class SyntheticBank:
         # each FR 2052a record's amounts from the rows behind it. ``srcs[t][i]``
         # describes ``rows[t][i]``; nothing here changes the records themselves.
         srcs: dict[str, list[dict[str, Any]]] = {t: [] for t in vocab.tables()}
+
+        def mat_src(q: Pos) -> dict[str, Any]:
+            """The position's maturity as a source system holds it: a type (TERM, OPEN or PERPETUAL) and dates (Decision D-122)."""
+            if q.mode == "open":
+                out = {"maturity_type": "OPEN", "maturity_date": None}
+            elif q.mode == "perpetual":
+                out = {"maturity_type": "PERPETUAL", "maturity_date": None}
+            elif q.mode == "rel":
+                out = {"maturity_type": "TERM", "maturity_date": d + dt.timedelta(days=q.rel_days)}
+            else:
+                out = {"maturity_type": "TERM", "maturity_date": q.mat}
+            out["forward_start_date"] = d + dt.timedelta(days=q.fs_rel) if q.fs_rel is not None else None
+            return out
+
         claims = self._claims()
         claims_cc: dict[str, float] = {}
         for cc, v, _, _ in claims:
@@ -1082,7 +1096,7 @@ class SyntheticBank:
                 if p in self.sec_borrow_short:
                     r["effective_maturity_bucket"] = buckets.OPEN
             rows[t].append(r)
-            srcs[t].append({"source_id": f"POS-{p.pos_id:06d}", "source_kind": "position", "segment": p.seg})
+            srcs[t].append({"source_id": f"POS-{p.pos_id:06d}", "source_kind": "position", "segment": p.seg, **mat_src(p)})
             if p.pos_id in mb_by_id:  # matched-book repo leg (collateral received is re-used)
                 rows["O.S"].append(
                     {
@@ -1092,7 +1106,8 @@ class SyntheticBank:
                         "counterparty_id": f"FMU-{(p.pos_id % 3) + 1:04d}", "currency": "USD", "converted": "False",
                     }
                 )
-                srcs["O.S"].append({"source_id": f"POS-{p.pos_id:06d}", "source_kind": "matched-book re-use leg of the position", "segment": p.seg})
+                srcs["O.S"].append({"source_id": f"POS-{p.pos_id:06d}", "source_kind": "matched-book re-use leg of the position", "segment": p.seg,
+                                    **mat_src(p), "forward_start_date": None})
         # I.A.7 encumbered owned securities
         for cc, v, etype, eff in claims:
             src = largest.get(cc)
@@ -1106,7 +1121,8 @@ class SyntheticBank:
                     "effective_maturity_bucket": eff, "business_line": "Treasury", "currency": src.attrs.get("currency", "USD"), "converted": "False",
                 }
             )
-            srcs["I.A"].append({"source_id": f"CLAIM-{cc}-{etype}", "source_kind": f"encumbrance claim on {cc} holdings ({etype})", "segment": src.seg})
+            srcs["I.A"].append({"source_id": f"CLAIM-{cc}-{etype}", "source_kind": f"encumbrance claim on {cc} holdings ({etype})", "segment": src.seg,
+                                **mat_src(src), "forward_start_date": None})
         out: dict[str, pd.DataFrame] = {}
         source_frames: list[pd.DataFrame] = []
         for t in vocab.tables():
@@ -1252,8 +1268,10 @@ def _source_frame(table: str, rows: list[dict[str, Any]], srcs: list[dict[str, A
     description of each row (same order) and the key -> record id map filled by
     :func:`_finalize`. Output: a DataFrame (a table of rows and columns, from the
     pandas library) with columns table, record_id, source_id, source_kind,
-    segment and the table's numeric amount columns (Risk Weight excluded: it is
-    part of the key, not an amount).
+    segment, the maturity as a source system holds it (maturity_type,
+    maturity_date, forward_start_date), the table's numeric amount columns (Risk
+    Weight excluded: it is part of the key, not an amount) and the row's key
+    fields as ``key:<field>`` columns.
     Example: two retail deposit positions of 10.004 and 5.003 with the same
     fields give two source rows that both point at record O.D-000001 = 15.01.
     """
@@ -1267,8 +1285,14 @@ def _source_frame(table: str, rows: list[dict[str, Any]], srcs: list[dict[str, A
         for c in sum_cols:
             v = r.get(c)
             d[c] = None if v is None or (isinstance(v, float) and math.isnan(v)) else float(v)
+        # The row's descriptive (key) fields as the generator set them (Decision D-122); the workbook turns
+        # product, sub-product, counterparty and collateral class into source codes and maps them back.
+        for c in keys:
+            v = r.get(c)
+            d[f"key:{c}"] = None if v is None or (isinstance(v, float) and math.isnan(v)) else v
         out.append(d)
-    return pd.DataFrame(out, columns=["table", "record_id", "source_id", "source_kind", "segment"] + sum_cols)
+    meta = ["table", "record_id", "source_id", "source_kind", "segment", "maturity_type", "maturity_date", "forward_start_date"]
+    return pd.DataFrame(out, columns=meta + sum_cols + [f"key:{c}" for c in keys])
 
 
 def products_generated(snapshots: list[dict[str, pd.DataFrame]]) -> list[str]:

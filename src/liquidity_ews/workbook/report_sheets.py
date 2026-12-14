@@ -48,7 +48,10 @@ SHEET_GUIDE = [
     ("FR2052a", "Every FR 2052a record of the as-of date, with formula counts of its LCR / NSFR / wSTWF rows."),
     ("Product_Map", "How each FR 2052a product maps to the LCR, NSFR and wSTWF: products with their rules, and every Appendix VI / VII / VIII rule with its filters and counts."),
     ("Record_Checks", "Traceability of every record: Appendix I to IV checks of its fields (live formulas) and tie-out of its amounts to its source rows."),
-    ("Source_Rows", "The rows (synthetic positions and derived rows) added together into each FR 2052a record, unrounded, linked to the record."),
+    ("Source_Rows", "The front-office rows (synthetic positions and derived rows) behind each FR 2052a record: codes, dates and facts as booking and settlement "
+                    "systems hold them, the FR 2052a fields mapped from them by formula, and the unrounded amounts, linked to the record."),
+    ("Source_Mappings", "The Liquidity Risk mapping tables: front-office product, security, customer, desk, book, settlement and other codes to FR 2052a "
+                        "values, and the day-count table that turns maturity dates into Appendix IV-a buckets."),
     ("Appendix_Lists", "FR 2052a Appendix I to IV lists (products, sub-products, counterparties, collateral class, forward start, asset categories, buckets)."),
     ("LCR_Data", "LCR match rows (record x rule line): engine-assigned rule / component / amount; FX, rate and weighted amount by formula."),
     ("NSFR_Data", "NSFR ASF / RSF match rows, same layout."),
@@ -1065,8 +1068,9 @@ def sheet_readme(ctx: Ctx) -> None:
     for t in ["1. Dashboard LCR -> named range LCR -> LCR tab (row 'Liquidity coverage ratio') -> HQLA and TNCO lines above it.",
               "2. Each LCR line is SUMIFS over LCR_Data (weighted = USD amount x rate). The rate comes from Rules by rate key; FX from Config.",
               "3. LCR_Data column A (row number) links to the FR 2052a record (column B) on the FR2052a tab. Section 7 of the LCR tab totals every rule line.",
-              "4. Below the record: Record_Checks (same row as FR2052a) rebuilds the record's amounts from Source_Rows with SUMIFS and tests its fields "
-              "against the Appendix I to IV lists on Appendix_Lists.",
+              "4. Below the record: every FR2052a cell is a formula over Source_Rows (amounts by SUMIFS, fields from the record's first source row). "
+              "On Source_Rows the FR 2052a fields are mapped from front-office codes on Source_Mappings, and buckets come from the dates. "
+              "Record_Checks (same row as FR2052a) tests the fields against Appendix_Lists and against the stored file.",
               "5. Reconciliation shows each Excel line beside the engine value at $0.01. Use Formulas > Trace Precedents in Excel to walk the chain.",
               "What-if: change a yellow input (Config category, a Rules rate) and watch LCR / NSFR move; the engine is not changed. See docs/workbook_guide.md."]:
         w.put(r, 1, t, wrap=True)
