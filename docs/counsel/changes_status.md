@@ -13,6 +13,7 @@ ratios" is for the as-of date 2026-12-10 unless stated. Decisions are in
 | Q-062 | done | D-143 | ews/status.py, config/thresholds.yaml, docs | test_ews.py: test_breach_types_split_actual_and_projected, test_three_consecutive_actual_lcr_breaches_flag_the_plan_rule | none (status and notify text only); 2026-12-08 LCR 100.08%, so no three-day run |
 | Q-014 | done | D-144 | config.py, config/firm.yaml, lcr.py, ilst/inputs.py, docs | test_lcr.py: test_reserve_requirement_not_deducted_twice_from_net_ia3 (existing test_reserve_balance_requirement_deducted now sets the gross flag) | none (requirement is zero) |
 | Q-020 | done (mostly already in the engine; see D-145) | D-145 | lcr.py, controls/reconciliation.py, docs | test_lcr.py: test_routed_excess_add_on_scope_follows_its_paragraph, test_insured_brokered_excess_is_not_at_20_percent; reconciliation adds an add-on scope check | none (no routed excess in the generated data) |
+| Q-022 | done | D-146 | reference/supplementary_rules.csv (SUPP-LCR-031 to -035), lcr.py (COVERAGE_GAP_FALLBACK finding), docs/decisions.md (D-146, D-50 counts) | test_lcr.py: test_retail_free_credits_beyond_30_days_are_40_percent, test_coverage_gap_fallback_weights_and_flags_fdic_l2a_rehypothecated, test_coverage_gap_fallback_sovereign_deposit_uses_conservative_rate | none on 2026-12-10 (no gap records; counsel's financial O.S.5/O.S.6 gap not added: schema allows only GSE / central bank counterparties) |
 
 Not implemented (owner input needed): Q-001, Q-058, Q-064, Q-067, see
 `docs/counsel/owner_decisions_needed.md`.

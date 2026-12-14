@@ -646,6 +646,16 @@ def compute_lcr(
     m["cfr_cite"] = m["rule_id"].map(lambda x: rule_index[x].cite)
     m["description"] = m["rule_id"].map(lambda x: rule_index[x].description)
     m["line_id"] = m["rule_id"]
+    # Step 4b: coverage-gap fallbacks (register Q-022, Decision D-146). A few
+    # record types reach no Appendix VI row; supplementary rows tagged
+    # "FALLBACK=" in their notes weight them at the rate counsel read from the
+    # rule text. They are weighted, never silently dropped, and flagged so a
+    # reviewer sees that a fallback, not a Fed row, carried them.
+    fallback_ids = {r.rule_id for r in evaluation.rules["LCR"] if "FALLBACK=" in (r.notes or "")}
+    fb = m["rule_id"].isin(fallback_ids)
+    if fb.any():
+        findings.append(Finding("warning", "COVERAGE_GAP_FALLBACK", f"{int(fb.sum())} records reach no App VI row and are weighted by a coverage-gap fallback "
+                                f"(D-146): {sorted(set(m.loc[fb, 'rule_id']))}", float(m.loc[fb, "amount_usd"].sum()), "App VI; supplementary_rules.csv"))
 
     # Step 5: unsecured excess of under-collateralised secured transactions
     # (spec 02 §15.4, Decision D-44). Secured rules weight MIN(Maturity Amount,

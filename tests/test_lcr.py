@@ -438,3 +438,37 @@ def test_insured_brokered_excess_is_not_at_20_percent() -> None:
     assert lcr.route_unsecured_excess("OUTFLOW", "O.D", "O.D.6", "Non-Financial Corporate", "FDIC").rate * 10 == pytest.approx(2.0)
     rt = lcr.route_unsecured_excess("OUTFLOW", "O.D", "O.D.8", "Non-Financial Corporate", "FDIC")
     assert rt.cite == "§249.32(h)(1)(ii)(B)" and rt.rate * 10 == pytest.approx(4.0)
+
+
+def test_retail_free_credits_beyond_30_days_are_40_percent(firm) -> None:
+    """Proves that retail free credits beyond 30 days take the §249.32(a)(5) 40% rate, not 0% (D-146)."""
+    # 100 at day 45 -> 0.40 x 100 = 40 outflow; retail funding is outside the add-on.
+    s = snap(I_A=[reserves(1000)], O_W=[{"product": "O.W.18", "counterparty": "Retail", "maturity_amount": 100.0, "maturity_bucket": "Day 45",
+                                          "internal": "N"}])
+    r = run(firm, s)
+    assert r.outflows == pytest.approx(40.0)
+    assert r.addon == 0
+
+
+def test_coverage_gap_fallback_weights_and_flags_fdic_l2a_rehypothecated(firm) -> None:
+    """Proves that an FDIC-insured O.D.4 against rehypothecated L2A is weighted 15% on the covered part plus routed excess, and flagged (D-146)."""
+    # Balance 100, collateral 90: 0.15 x 90 = 13.5, excess 10 at (h)(3) 5% (fully insured operational) = 0.5. Total 14.0.
+    s = snap(I_A=[reserves(1000)], O_D=[
+        dep("O.D.4", "Non-Financial Corporate", 100.0, "Open", insured="FDIC", collateral_class=L2A_CC, collateral_value=90.0, rehypothecated="Y")])
+    r = run(firm, s)
+    assert r.outflows == pytest.approx(13.5 + 0.5)
+    assert any(f.code == "COVERAGE_GAP_FALLBACK" for f in r.findings)
+    assert "UNEXPLAINED_RECORDS" not in {f.code for f in r.findings}
+
+
+def test_coverage_gap_fallback_sovereign_deposit_uses_conservative_rate(firm) -> None:
+    """Proves that FDIC-insured sovereign O.D.6 takes (j)(1)(iv) 50% on L2B and (j)(1)(vi) 100% on non-HQLA when rehypothecated, else (j)(2) 20% (D-146)."""
+    # Rehypothecated: L2B 0.50 x 100 = 50; non-HQLA (class A-2) 1.00 x 100 = 100.
+    # Not rehypothecated, L2B: (j)(2) lower unsecured rate (h)(1)(i) 0.20 x 100 = 20. Total 170.
+    s = snap(I_A=[reserves(1000)], O_D=[
+        dep("O.D.6", "Sovereign", 100.0, "Day 5", insured="FDIC", collateral_class=L2B_CC, collateral_value=100.0, rehypothecated="Y"),
+        dep("O.D.6", "Sovereign", 100.0, "Day 5", insured="FDIC", collateral_class="A-2", collateral_value=100.0, rehypothecated="Y"),
+        dep("O.D.6", "Sovereign", 100.0, "Day 5", insured="FDIC", collateral_class=L2B_CC, collateral_value=100.0, rehypothecated="N")])
+    r = run(firm, s)
+    assert r.outflows == pytest.approx(170.0)
+    assert any(f.code == "COVERAGE_GAP_FALLBACK" for f in r.findings)
