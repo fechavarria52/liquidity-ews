@@ -22,7 +22,10 @@ Regulatory basis:
     already held in the CSV ``factor`` column (spec 03 §13). Item 1.d
     (STWF-09, firm short positions) has no column split in App VII: the
     record's own maturity column gets the Category 1 weight (spec 03 §13
-    [JUDGMENT], Decision D-58). Intragroup funding between consolidated
+    [JUDGMENT], Decisions D-58, D-153). The FR 2052a "180 - 270 Days" bucket
+    straddles columns C and D and is assigned to column C (conservative,
+    register Q-011, Decision D-153); the column D figure is reported in a
+    finding as the other end of the range. Intragroup funding between consolidated
     entities is excluded (Y-15 is consolidated).
 
     The daily figure is an early-warning estimate. The binding average wSTWF
@@ -140,6 +143,18 @@ def compute_stwf(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, evaluat
     # Step 4: convert to USD (fixed synthetic FX rates, Decision D-41) and keep the record columns.
     m = add_usd(m, ("amount", "weighted_amount"))
     recs = m[["rule_id", "table", "record_id", "product", "counterparty", "collateral_class", "maturity_bucket", "currency", "stwf_item", "stwf_column", "amount_usd", "factor", "weighted_amount_usd"]].rename(columns={"weighted_amount_usd": "weighted_usd", "factor": "weight"}).reset_index(drop=True)
+    # Step 4b: the "180 - 270 Days" bucket is in column C (D-153). Report what
+    # wSTWF would be with it in column D, so the C-versus-D range is visible.
+    # Example: 1,000 of category 3 funding at 180 - 270 days weighs 0.25 x 1,000 = 250
+    # in column C and 0.10 x 1,000 = 100 in column D: the range is 150.
+    st = recs[recs["maturity_bucket"] == buckets.STRADDLE_BUCKET_C_D]
+    if not st.empty:
+        cat = st["stwf_item"].map(CATEGORY_OF_ITEM)
+        w_c = cat.map(lambda k: WEIGHTS[k][2])
+        w_d = cat.map(lambda k: WEIGHTS[k][3])
+        delta = float((st["amount_usd"] * (w_c - w_d)).sum())
+        findings.append(Finding("info", "STWF_180_270_IN_COLUMN_C", f"{len(st)} records in the 180 - 270 Days bucket weighted in column C (91 to 180 days); "
+                                f"in column D wSTWF would be {delta:,.1f} lower (D-153)", delta, "§217.406 Table 1"))
     # Step 5: the full Schedule G grid (every item x column, even if empty), then
     # the record amounts summed into it. ``merge(..., how="left")`` is a lookup that
     # keeps every grid cell, like a VLOOKUP that leaves blanks where nothing matches.

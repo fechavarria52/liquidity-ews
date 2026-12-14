@@ -103,12 +103,17 @@ NSFR_TOKENS: dict[str, frozenset[str]] = {
     "GE_6M": frozenset(HALF_YEAR_BUCKETS + YEAR_BUCKETS + (PERPETUAL,)),
     "GE_1Y": frozenset(YEAR_BUCKETS + (PERPETUAL,)),
 }
-#: FR Y-15 STWF maturity columns (spec 03 §13): Open -> A; "180 - 270 Days" -> D [JUDGMENT].
+#: FR Y-15 STWF maturity columns (spec 03 §13): Open -> A. "180 - 270 Days" straddles
+#: column C (91 to 180 days) and column D (181 to 365 days); FR 2052a has no exact
+#: date to split it, so the whole bucket goes to column C, the conservative choice
+#: counsel recommends for the EWS estimate (register Q-011 (ii), Decision D-153;
+#: formerly column D, spec 03 §13 [JUDGMENT]). stwf.py reports the column D figure beside it.
+STRADDLE_BUCKET_C_D = HALF_YEAR_BUCKETS[0]
 STWF_TOKENS: dict[str, frozenset[str]] = {
     "LE_30D": LE30,
     "D31_90": frozenset(DAY_BUCKETS[30:] + WEEKLY_BUCKETS),
-    "D91_180": frozenset(MONTHLY_BUCKETS),
-    "D181_365": frozenset(HALF_YEAR_BUCKETS),
+    "D91_180": frozenset(MONTHLY_BUCKETS + (STRADDLE_BUCKET_C_D,)),
+    "D181_365": frozenset(HALF_YEAR_BUCKETS[1:]),
 }
 
 

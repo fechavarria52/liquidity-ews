@@ -27,7 +27,7 @@ def test_weights_are_217_406_table_1() -> None:
 
 
 @pytest.mark.parametrize("bucket,col", [("Open", "A"), ("Day 30", "A"), ("Day 31", "B"), ("83 - 90 Days", "B"), ("91 - 120 Days", "C"),
-                                        ("151 - 179 Days", "C"), ("180 - 270 Days", "D"), ("271 - 364 Days", "D"), (">= 1 Yr <= 2 Yr", None)])
+                                        ("151 - 179 Days", "C"), ("180 - 270 Days", "C"), ("271 - 364 Days", "D"), (">= 1 Yr <= 2 Yr", None)])
 def test_column_of_bucket(bucket, col) -> None:
     """Proves that each maturity bucket maps to the right FR Y-15 remaining-maturity column."""
     assert stwf.column_of_bucket(bucket) == col
@@ -51,6 +51,29 @@ def test_wstwf_hand_built(firm) -> None:
     assert t.loc[("2.a", "B"), "weighted_usd"] == pytest.approx(0.25 * 200)   # L2A-secured, 31-90 days
     assert t.loc[("3.c", "C"), "weighted_usd"] == pytest.approx(0.25 * 400)   # unsecured financial, 91-180 days
     assert r.total == pytest.approx(25 + 50 + 100)  # retail deposits and >= 1 year funding are not STWF
+
+
+def test_180_to_270_day_bucket_goes_to_column_c_with_range(firm) -> None:
+    """Proves that funding in the 180 - 270 Days bucket takes the column C weight and the column D figure is reported (D-153)."""
+    # O.W.9 from a bank (item 3.c, category 3) 1,000 at 180 - 270 days: column C 0.25 x 1,000 = 250; column D would give 100, range 150.
+    s = {"O.W": frame("O.W", [{"product": "O.W.9", "counterparty": "Bank", "maturity_amount": 1000.0, "maturity_bucket": "180 - 270 Days",
+                               "internal": "N", "currency": "USD"}])}
+    r = stwf.compute_stwf(s, firm)
+    assert r.table.set_index(["item", "column"]).loc[("3.c", "C"), "weighted_usd"] == pytest.approx(250.0)
+    assert r.total == pytest.approx(250.0)
+    rng = [f for f in r.findings if f.code == "STWF_180_270_IN_COLUMN_C"]
+    assert rng and rng[0].amount == pytest.approx(150.0)
+
+
+def test_item_1d_short_positions_weighted_by_own_column(firm) -> None:
+    """Proves that item 1.d short positions take the Category 1 weight of their own column: Open 25%, 45 days 10%, 100 days 0% (D-58, D-153)."""
+    # Shorts of 100 each (non-HQLA collateral): 0.25 x 100 + 0.10 x 100 + 0 x 100 = 35.
+    def short(b: str) -> dict:
+        return {"product": "O.S.8", "sub_product": "External Cash Transactions", "maturity_amount": 100.0, "maturity_bucket": b, "collateral_class": "IG-3",
+                "collateral_value": 100.0, "treasury_control": "Y", "internal": "N", "settlement": "Bilateral", "rehypothecated": "N",
+                "counterparty": "Bank", "currency": "USD"}
+    r = stwf.compute_stwf({"O.S": frame("O.S", [short("Open"), short("Day 45"), short("91 - 120 Days")])}, firm)
+    assert r.table.loc[r.table["item"] == "1.d", "weighted_usd"].sum() == pytest.approx(35.0)
 
 
 def test_rolling_average_proxy() -> None:

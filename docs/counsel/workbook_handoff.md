@@ -62,3 +62,7 @@ No formula change is needed while no transition is configured (the shipped `conf
 ## Q-007 (D-148): S.B.6 amount field and unroutable adjustments
 
 `workbook/calc_sheets.py` describes S.B.5 / S.B.6 as routed via their reference fields; no formula reads the S.B.6 field choice directly that I could find, and on the generated data the only S.B.6 reports Maturity Amount alone, so the tie is unaffected. If the workbook re-derives adjustment amounts, it should take S.B.6 from the referenced line's amount field (not Market Value by default) and include the new `ADJ-FB-*` fallback lines (RSF 100% for an asset increase, ASF 0% for a liability increase, ASF 100% on the negative amount for a liability decrease). The note text at calc_sheets.py line 439 could add: "unroutable adjustments take the conservative fallback of D-148".
+
+## Q-011 (D-153): 180 - 270 Days bucket in FR Y-15 column C
+
+The engine now assigns FR 2052a "180 - 270 Days" records to column C (91 to 180 days) instead of column D. The workbook's STWF_Data tab takes the column per record from the engine (purple, engine-assigned) and the weight from the Rules grid by rule, and the records now match the column C rules, so the wSTWF tab should still tie; this was not verified because the workbook tests were not changed. If any workbook formula or label maps buckets to columns itself, change "180 - 270 Days" from column D to column C. On 2026-12-10 the wSTWF moves from 61,389.4 to 62,633.3; any hardcoded expected value in workbook tests moves with it.
