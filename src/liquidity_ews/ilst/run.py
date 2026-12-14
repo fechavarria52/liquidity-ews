@@ -178,10 +178,16 @@ def run_ilst(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, cfg: IlstCo
         if r.wall_day is not None and r.wall_day < target:
             breaches.append({"indicator_id": f"ILST.{s}.{lay}.survival_horizon", "value": r.wall_day, "threshold": target,
                              "rule": f"survival horizon {r.wall_day} days < target {target} days ({lay}-action)"})
+    # A buffer shortfall is a regulatory-minimum BREACH and CFP trigger on approved parameters;
+    # on illustrative (DRAFT) parameters it is recorded as RED for assessment (Decision D-142).
+    approved = cfg.parameters_approved()
     for row in buf["by_scenario"].itertuples(index=False):
         if row.surplus < 0:
             breaches.append({"indicator_id": f"ILST.{row.scenario}.buffer_surplus", "value": row.surplus, "threshold": 0.0,
-                             "rule": f"Reg YY buffer shortfall {row.surplus:,.1f} (need {row.need:,.1f} > buffer {row.buffer:,.1f})"})
+                             "severity": "BREACH" if approved else "RED",
+                             "rule": f"Reg YY buffer shortfall {row.surplus:,.1f} (need {row.need:,.1f} > buffer {row.buffer:,.1f}); "
+                                     + ("regulatory minimum, CFP trigger (252.35(b)(1); 252.34(f)(2)(i)(C))" if approved
+                                        else "ILST parameters illustrative: assess as a CFP trigger (252.34(f)(2)(i)(C); D-142)")})
     return IlstRunResult(str(uuid.uuid4()), as_of, buf["regime"], cfg, inp, runs, buf, rev, findings, breaches)
 
 
@@ -200,5 +206,5 @@ def log_run(res: IlstRunResult, audit: AuditLog, actor: str | None = None, reaso
         actor=actor, details={"regime": res.regime, "headline": hl.to_dict("records"), "binding_scenario": res.buffer["binding_scenario"],
                               "buffer_surplus": res.buffer["surplus"], "reverse_stress": res.reverse is not None, "n_breaches": len(res.breaches)}))
     for b in res.breaches:
-        out.append(audit.record_breach(b["indicator_id"], b["value"], b["threshold"], b["rule"], res.as_of, res.run_id))
+        out.append(audit.record_breach(b["indicator_id"], b["value"], b["threshold"], b["rule"], res.as_of, res.run_id, b.get("severity", "BREACH")))
     return out

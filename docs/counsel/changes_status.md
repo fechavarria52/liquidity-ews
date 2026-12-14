@@ -9,6 +9,7 @@ ratios" is for the as-of date 2026-12-10 unless stated. Decisions are in
 |---|---|---|---|---|---|
 | Q-055 | done | D-140 | config/ilst/settings.yaml, ilst/buffer.py, ews/metrics.py, docs/decisions.md | test_ilst.py: test_peak_need_measure_sizes_buffer_to_worst_day, test_shipped_settings_use_peak_need_measure | none on 2026-12-10 (peak need = day-30 need in every scenario) |
 | Q-057 | done | D-141 | config/ilst/settings.yaml, ilst/schema.py, ilst/inputs.py, ilst/buffer.py, ilst/reverse.py, ilst/run.py, ews/metrics.py, validation/checks.py, validation/sensitivity.py, validation/report.py, controls/lineage.py, tests/ilst_helpers.py, docs | test_ilst.py: test_governing_buffer_is_lower_of_discounted_and_monetisable, test_payment_services_collateral_can_be_excluded | ILST COMBINED (binding) buffer 49,418.8 to 48,943.5, surplus 4,470.3 to 3,995.0; MARKET_WIDE surplus 30,979.7 to 30,504.4; ratios unchanged |
+| Q-061 | done | D-142 | config/thresholds.yaml, ews/metrics.py, ews/status.py, ilst/schema.py, ilst/run.py, review/workflow.py, report_tables.py, docs | test_ews.py: test_buffer_shortfall_is_breach_only_on_approved_parameters; test_review.py: test_override_cannot_downgrade_a_regulatory_minimum_breach; test_ilst.py: test_buffer_shortfall_on_illustrative_parameters_is_logged_red | none (no buffer shortfall; parameters illustrative, so a shortfall would show RED) |
 
 Not implemented (owner input needed): Q-001, Q-058, Q-064, Q-067, see
 `docs/counsel/owner_decisions_needed.md`.

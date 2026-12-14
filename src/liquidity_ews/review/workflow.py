@@ -228,7 +228,8 @@ def queue_state(queue: pd.DataFrame, audit: AuditLog, now: dt.datetime | str | N
         out.append({**q, "review_state": state, "last_decision": last.get("decision") if last else None, "last_reviewer": last.get("reviewer_id") if last else None,
                     "approval": appr[-1].get("decision") if appr else None, "approver_id": appr[-1].get("approver_id") if appr else None,
                     "explanation_version": 1 + len(edits), "final_explanation_text": edits[-1]["final_explanation_text"] if edits else q.get("explanation_text"),
-                    "governed_status": gov["governed_status"] if gov else None, "override_expiry": gov["override_expiry"] if gov else None,
+                    "governed_status": governed_value(q["computed_status"], gov["governed_status"])[0] if gov else None,
+                    "override_expiry": gov["override_expiry"] if gov else None,
                     "sla_met": sla_met, "n_decisions": len(decs)})
     return pd.DataFrame(out)
 
@@ -451,23 +452,47 @@ def governed_status(audit: AuditLog, indicator_id: str, date: str, events: list[
     return best
 
 
+def governed_value(computed_status: str, override_status: str | None) -> tuple[str, str | None]:
+    """The governed status an override may publish, and any annotation it leaves instead.
+
+    Why: a regulatory-minimum BREACH (LCR or NSFR below 100%, or a Reg YY buffer
+    shortfall on approved parameters) is a fact, not a judgment, and the CFP
+    trigger of 12 CFR 252.34(f)(2)(i)(C) is keyed to the computed status. An
+    override may annotate a BREACH but not downgrade it (register Q-061,
+    Decision D-142). Other statuses can be overridden as before (D-107).
+    Example: computed BREACH, override RED -> ("BREACH", "override to RED not
+    applied: ..."); computed RED, override AMBER -> ("AMBER", None).
+    """
+    if override_status is None:
+        return computed_status, None
+    if computed_status == "BREACH" and override_status != "BREACH":
+        return "BREACH", f"override to {override_status} not applied: a regulatory-minimum BREACH may be annotated, not downgraded (D-142)"
+    return override_status, None
+
+
 def governed_status_table(status: pd.DataFrame, audit: AuditLog) -> pd.DataFrame:
     """Computed status (unchanged) with the governed status beside it.
 
     Without an override in force, the governed status equals the computed status.
+    A BREACH is never governed below BREACH (:func:`governed_value`, D-142), and
+    ``cfp_trigger`` marks a computed BREACH, the state the CFP trigger is keyed to.
     """
     ev = _events(audit)
     out = status[["date", "indicator_id", "status"]].rename(columns={"status": "computed_status"}).copy()
-    gov, exp, reason = [], [], []
+    gov, exp, reason, note = [], [], [], []
     for r in out.itertuples(index=False):
         g = governed_status(audit, r.indicator_id, r.date, ev) if any(e.get("override_target") == f"EWS:{r.indicator_id}" for e in ev) else None
-        gov.append(g["governed_status"] if g else r.computed_status)
+        value, ann = governed_value(r.computed_status, g["governed_status"] if g else None)
+        gov.append(value)
+        note.append(ann)
         exp.append(g["override_expiry"] if g else None)
         reason.append(g["reason_code"] if g else None)
     out["governed_status"] = gov
     out["override_active"] = [e is not None for e in exp]
     out["override_expiry"] = exp
     out["override_reason_code"] = reason
+    out["override_note"] = note
+    out["cfp_trigger"] = out["computed_status"] == "BREACH"
     return out
 
 

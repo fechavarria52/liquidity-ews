@@ -28,3 +28,12 @@ D-109). Each entry names the sheet, the cells or formula and the exact change.
 - `ilst_buffer.csv` has three new columns: `buffer_discounted_value`,
   `surplus_discounted_value`, `buffer_basis`. Any sheet that reads the CSV by position
   rather than by name needs checking.
+
+## Q-061 (D-142): BREACH for a buffer shortfall; overrides cannot downgrade a BREACH
+
+- `governed_status_history` (and any sheet built from `review.workflow.governed_status_table`)
+  has two new columns: `override_note` and `cfp_trigger`. If the EWS / review sheet shows
+  governed status, add `cfp_trigger` beside it and show `override_note` when not empty.
+- EWI-07 has a new rule `EWI-07.B1` in `config/thresholds.yaml`; a sheet that lists the
+  rules of each indicator from the threshold file picks it up by itself.
+

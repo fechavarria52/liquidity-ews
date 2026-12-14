@@ -83,7 +83,8 @@ def hand(firm):
                         {"scenario": "COMBINED", "need": 80.0, "buffer": 90.0, "surplus": 10.0, "need_measure": "day30"}])
     assets = pd.DataFrame([{"scenario": s, "asset_class": a, "buffer_value": v} for s in ("IDIOSYNCRATIC", "COMBINED") for a, v in (("CASH", 40.0), ("L1_UST", 50.0))])
     ilst = SimpleNamespace(buffer={"by_scenario": bys, "binding_scenario": "COMBINED", "assets": assets, "surplus": 10.0},
-                           runs={("IDIOSYNCRATIC", "PRE"): _run(-30.0, -20.0, 98), ("COMBINED", "PRE"): _run(-30.0, -50.0, 42)})
+                           runs={("IDIOSYNCRATIC", "PRE"): _run(-30.0, -20.0, 98), ("COMBINED", "PRE"): _run(-30.0, -50.0, 42)},
+                           cfg=SimpleNamespace(parameters_approved=lambda: False))
     lad = pd.DataFrame([{"component": LAD.CONTRACTUAL, "table": t, "bucket": b, "day": d, "signed_usd": v, "direction": "out" if v < 0 else "in"}
                         for t, b, d, v in (("O.D", "Open", 1, -200.0), ("O.W", "Day 5", 5, -60.0), ("I.S", "Day 3", 3, 25.0), ("O.S", "Day 20", 20, -20.0),
                                            ("I.U", "Day 60", 60, 10.0))])
@@ -305,3 +306,14 @@ def test_breaches_write_audit_events(ews_history, tmp_path):
     assert sum(r["event_type"] == "THRESHOLD_BREACH" for r in recs) == n_red
     assert any(r["event_type"] == "ASSUMPTION_REGISTERED" and r["details"]["kind"] == "ews_thresholds" for r in recs)
     assert a.verify_chain().ok
+
+
+def test_buffer_shortfall_is_breach_only_on_approved_parameters(ts):
+    """Proves that a Reg YY buffer shortfall is a BREACH on approved ILST parameters and RED for assessment on DRAFT ones (D-142, register Q-061)."""
+    # Buffer 90 against a need of 100: coverage 0.90 < 1.00.
+    draft = ST.evaluate_indicator(ts, "EWI-07", {col("EWI-07", "ula_coverage"): 0.90, col("EWI-07", "ilst_parameters_approved"): 0.0})
+    assert draft["status"] == "RED" and "D-142" in draft["notes"]
+    approved = ST.evaluate_indicator(ts, "EWI-07", {col("EWI-07", "ula_coverage"): 0.90, col("EWI-07", "ilst_parameters_approved"): 1.0})
+    assert approved["status"] == "BREACH" and "EWI-07.B1" in approved["rules_fired"]
+    # Coverage 1.05 (buffer 105, need 100) is only AMBER either way.
+    assert ST.evaluate_indicator(ts, "EWI-07", {col("EWI-07", "ula_coverage"): 1.05, col("EWI-07", "ilst_parameters_approved"): 1.0})["status"] == "AMBER"

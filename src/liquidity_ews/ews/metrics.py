@@ -492,6 +492,9 @@ def compute_date_metrics(inp: DateInputs, cfg: Mapping[str, Any] | None = None) 
         cn = _cat([_buffer_components(inp, bind, "N"), _ilst_need_components(run_b, "D", 1.0, need_day)])
         C["EWI-07"] = cn
         M[("EWI-07", "ula_coverage")] = _ratio(buf, need) if need > 0 else 99.0
+        # 1 when the ILST parameters are approved (no file marked illustrative): only then is a
+        # buffer shortfall a regulatory-minimum BREACH rather than RED for assessment (Decision D-142).
+        M[("EWI-07", "ilst_parameters_approved")] = float(il.cfg.parameters_approved())
         M[("EWI-07", "buffer_usd")] = buf
         M[("EWI-07", "need_usd")] = need
         M[("EWI-07", "buffer_surplus_usd")] = buf - need

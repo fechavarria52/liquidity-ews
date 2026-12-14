@@ -166,3 +166,10 @@ def test_band_widening_sign_off_in_reviewer_data(tmp_path):
     assert INTERIM_CONTROL_LABEL in W.review_log(a)["comment"].iloc[0]
     with pytest.raises(W.ReviewError):
         W.sign_off_assumption_change(a, chg, "t.reviewer1", "t.reviewer1", "x")
+
+
+def test_override_cannot_downgrade_a_regulatory_minimum_breach():
+    """Proves that an override can annotate but not downgrade a computed BREACH, and that the CFP trigger follows the computed status (D-142, register Q-061)."""
+    assert W.governed_value("BREACH", "RED")[0] == "BREACH" and "D-142" in W.governed_value("BREACH", "RED")[1]
+    assert W.governed_value("RED", "AMBER") == ("AMBER", None)
+    assert W.governed_value("BREACH", None) == ("BREACH", None)

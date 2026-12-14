@@ -44,7 +44,7 @@ TABLES: dict[str, tuple[str, str]] = {
     "ews_attribution_asof": ("indicator x lag x dimension x group", "Driver attribution for the as-of date vs t-1 and t-5 (top 5 per dimension, other groups, explicit residual)"),
     "ews_attribution_history": ("date x indicator x lag x dimension x group", "Driver attribution for every flagged / changed indicator-date"),
     "thresholds": ("rule", "Threshold set (illustrative, uncalibrated): rule id, status, kind, metric, operator, value, text"),
-    "governed_status_history": ("date x indicator", "Computed status (never changed) and governed status beside it; active override, expiry, reason code"),
+    "governed_status_history": ("date x indicator", "Computed status (never changed) and governed status beside it; active override, expiry, reason code; override note and CFP trigger flag (D-142)"),
     "explanations_asof": ("indicator", "Explanation drafts for the as-of date: text, label, state, drafter / model id, prompt template version, payload / output hashes, C3 results"),
     "explanations_history": ("date x indicator", "Explanation drafts for every flagged indicator-date"),
     "explanation_checks_summary": ("check", "C3 check failures by check over the explanation history"),

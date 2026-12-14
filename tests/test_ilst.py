@@ -397,3 +397,14 @@ def test_payment_services_collateral_can_be_excluded(firm):
     kept = build_inputs(snap, firm, ac).inventory["mv_usd"].sum()
     dropped = build_inputs(snap, firm, ac, payment_services_sub_products=payment_services_exclusions(on)).inventory["mv_usd"].sum()
     assert kept == pytest.approx(250.0) and dropped == pytest.approx(200.0)
+
+
+def test_buffer_shortfall_on_illustrative_parameters_is_logged_red(tmp_path, firm):
+    """Proves that a buffer shortfall on illustrative ILST parameters is recorded as RED for assessment, not BREACH (D-142, register Q-061)."""
+    # Need 600 (deposit run-off 500 + CP 100) against a buffer of 300, as in the first test: shortfall 300.
+    snap = snapshot(deposits=[{"maturity_amount": 1000.0, "maturity_bucket": "Open"}], wholesale=[{"maturity_amount": 100.0, "maturity_bucket": "Day 3"}])
+    cfg = schema.load_config(write_config(tmp_path, [scenario(deposit_curve={10: 0.5}, wholesale_curve={1: 1.0})]))
+    assert cfg.parameters_approved() is False
+    res = run_ilst(snap, firm, cfg, layers=(PRE,), detail=False)
+    b = [x for x in res.breaches if x["indicator_id"].endswith("buffer_surplus")][0]
+    assert b["value"] == pytest.approx(-300.0) and b["severity"] == "RED" and "D-142" in b["rule"]

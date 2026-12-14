@@ -93,6 +93,10 @@ indicators:
     rules:
       - {id: EWI-07.R1, status: RED, kind: level, metric: ula_coverage, op: "<", value: 1.00, text: "Reg YY buffer below the 30-day net stressed need"}
       - {id: EWI-07.A1, status: AMBER, kind: level, metric: ula_coverage, op: "<", value: 1.10, text: "Reg YY buffer below 110% of the 30-day net stressed need"}
+    breach:
+      # Regulatory-minimum BREACH and CFP trigger (12 CFR 252.35(b)(1); 252.34(f)(2)(i)(C)), only on approved ILST parameters;
+      # on DRAFT parameters it is RED for assessment (counsel register Q-061; Decision D-142).
+      - {id: EWI-07.B1, kind: level, metric: ula_coverage, op: "<", value: 1.00, requires: ilst_parameters_approved, text: "Reg YY buffer shortfall: a minimum liquidity requirement imposed by the Board (12 CFR 252.35(b)(1)); CFP trigger (252.34(f)(2)(i)(C))"}
   EWI-08:
     primary_metric: enc_ratio
     display: pct

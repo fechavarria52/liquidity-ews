@@ -29,7 +29,7 @@ Shapes below are for as-of 2026-12-10 on the shipped synthetic data (250 dates).
 | `ews_attribution_asof` | indicator x lag x dimension x group | 620 x 15 | Driver attribution for the as-of date vs t-1 and t-5 (top 5 per dimension, other groups, explicit residual) | results/ews/ews_attribution.csv |
 | `ews_attribution_history` | date x indicator x lag x dimension x group | 20139 x 15 | Driver attribution for every flagged / changed indicator-date | results/ews/ews_attribution.csv |
 | `thresholds` | rule | 107 x 12 | Threshold set (illustrative, uncalibrated): rule id, status, kind, metric, operator, value, text | results/ews/ews_thresholds.csv |
-| `governed_status_history` | date x indicator | 7250 x 7 | Computed status (never changed) and governed status beside it; active override, expiry, reason code | results/ews/ews_status.csv + audit OVERRIDE records |
+| `governed_status_history` | date x indicator | 7250 x 7 | Computed status (never changed) and governed status beside it; active override, expiry, reason code; override_note and cfp_trigger (a BREACH is never governed lower, D-142) | results/ews/ews_status.csv + audit OVERRIDE records |
 | `explanations_asof` | indicator | 10 x 19 | Explanation drafts for the as-of date: text, label, state, drafter / model id, prompt template version, payload / output hashes, C3 results | results/ews/explanations.csv |
 | `explanations_history` | date x indicator | 269 x 19 | Explanation drafts for every flagged indicator-date | results/ews/explanations.csv |
 | `explanation_checks_summary` | check | 7 x 3 | C3 check failures by check over the explanation history | results/ews/explanations.csv |

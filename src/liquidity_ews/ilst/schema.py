@@ -386,6 +386,16 @@ class IlstConfig:
         """All scenario ids, in the order the settings list them."""
         return [s.data["scenario_id"] for s in self.scenarios]
 
+    def parameters_approved(self) -> bool:
+        """True only when no settings, scenario or actions file is marked ``illustrative``.
+
+        Why: counsel's reading (register Q-061, Decision D-142) is that a Reg YY
+        buffer shortfall is a regulatory-minimum BREACH and CFP trigger on the
+        *approved* stress test; on DRAFT, illustrative parameters it is flagged
+        for assessment instead.
+        """
+        return not any(bool(f.data.get("illustrative", True)) for f in (self.settings, *self.scenarios, self.actions))
+
     def refs(self) -> list[dict[str, str]]:
         """References of every file (settings, scenarios, actions)."""
         return [self.settings.ref(), *[s.ref() for s in self.scenarios], self.actions.ref()]

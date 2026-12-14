@@ -29,7 +29,9 @@ Details:
   supplied (never GREEN).
 * **BREACH** is separate from RED: LCR or NSFR below 100%, actual or projected, where the firm is
   subject to the rule (``requires`` metric = 1). For a firm that is not subject, the same test
-  gives RED, labelled as the internal LCR / NSFR-equivalent.
+  gives RED, labelled as the internal LCR / NSFR-equivalent. A Reg YY buffer shortfall (EWI-07)
+  is also a regulatory-minimum BREACH, but only on approved ILST parameters; on illustrative
+  parameters it is RED for assessment (Decision D-142).
 * Overall state (B.3.6): BREACH if any indicator is in BREACH; RED if any is RED or 3 or more are
   AMBER in one category; AMBER if any is AMBER; GREEN if all computed indicators are GREEN.
   Indicators that are N/A or NOT_PROVIDED are counted and listed, never treated as GREEN.
@@ -112,7 +114,11 @@ def evaluate_indicator(ts: ThresholdSet, ind: str, row: Mapping[str, float]) -> 
             subj = row.get(col(ind, r.requires), 1.0)
             if not (subj == subj and float(subj) >= 1.0):
                 status = "RED"
-                notes.append(f"{r.rule_id}: firm not subject - internal {'LCR' if 'lcr' in r.metric else 'NSFR'}-equivalent, RED not BREACH")
+                if r.requires == "ilst_parameters_approved":
+                    # Decision D-142: a buffer shortfall on DRAFT (illustrative) ILST parameters is assessed, not declared.
+                    notes.append(f"{r.rule_id}: ILST parameters not approved (illustrative) - Reg YY buffer shortfall RED for assessment as a CFP trigger, not BREACH (D-142)")
+                else:
+                    notes.append(f"{r.rule_id}: firm not subject - internal {'LCR' if 'lcr' in r.metric else 'NSFR'}-equivalent, RED not BREACH")
         fired.append((status, r))
     # Step 3: pick the worst status among fired rules, else GREEN, else N/A /
     # NOT_PROVIDED. Reading tip: ``next(... for ...)`` returns the first item a
