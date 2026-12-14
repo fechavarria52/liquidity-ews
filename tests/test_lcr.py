@@ -139,8 +139,8 @@ def test_both_caps_binding(firm) -> None:
 
 
 def test_reserve_balance_requirement_deducted(firm) -> None:
-    """Proves that the reserve balance requirement is deducted from Level 1 reserves (§249.21(b)(1)): 100 - 40 = 60."""
-    f = firm_variant(firm, reserve_balance_requirement_mn=40.0)
+    """Proves that the reserve balance requirement is deducted from Level 1 reserves when I.A.3 is supplied gross (§249.21(b)(1); D-144): 100 - 40 = 60."""
+    f = firm_variant(firm, reserve_balance_requirement_mn=40.0, ia3_reported_gross_of_reserve_requirement=True)
     s = snap(I_A=[reserves(100), sec(200, L2A_CC)], O_D=[RETAIL_STABLE])
     r = run(f, s)
     l1 = 100.0 - 40.0  # §249.21(b)(1)
@@ -408,3 +408,13 @@ def test_undercollateralised_operational_deposit_excess_at_operational_rate(firm
     r = run(firm, s)
     assert r.outflows == pytest.approx(0.0 * 60 * 2 + 0.05 * 40 + 0.25 * 40)
     assert r.addon == 0  # operational deposits are outside the add-on
+
+
+def test_reserve_requirement_not_deducted_twice_from_net_ia3(firm) -> None:
+    """Proves that with FR 2052a I.A.3 (net of the requirement) the 40 requirement is not deducted again: Level 1 stays 100 (D-144, register Q-014)."""
+    f = firm_variant(firm, reserve_balance_requirement_mn=40.0)
+    s = snap(I_A=[reserves(100), sec(200, L2A_CC)], O_D=[RETAIL_STABLE])
+    r = run(f, s)
+    assert r.hqla["reserve_balance_requirement"] == 0.0 and r.hqla["L1"] == pytest.approx(100.0)
+    assert any(x.code == "RESERVE_REQUIREMENT_IN_IA3" for x in r.findings)
+

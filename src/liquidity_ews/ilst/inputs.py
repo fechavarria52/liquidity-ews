@@ -229,7 +229,8 @@ def build_inputs(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, asset_c
     ia = snapshot.get("I.A")
     ia = add_usd(ia.assign(amount=pd.to_numeric(ia["market_value"], errors="coerce").fillna(0.0), lend=pd.to_numeric(ia["lendable_value"], errors="coerce").fillna(0.0)), ("amount", "lend"))
     cash = ia[ia["product"] == "I.A.3"][["record_id", "product", "sub_product", "currency", "amount_usd"]].copy()
-    rbr = float(firm.reserve_balance_requirement_mn)
+    # Deducted only when I.A.3 is supplied gross; FR 2052a I.A.3 is net of it (Decision D-144).
+    rbr = float(firm.reserve_balance_deduction_mn)
     cash0 = float(cash["amount_usd"].sum()) - rbr
     cls_of: dict[str, tuple[str, str, bool]] = {}
     for name, spec in asset_classes.items():

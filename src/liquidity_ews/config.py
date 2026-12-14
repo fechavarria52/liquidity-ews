@@ -123,6 +123,10 @@ class FirmConfig:
     is_consolidated_sub_of_cat3_ge75: bool = False
     aggregate_long_buckets: bool = False
     legal_entities: tuple[LegalEntity, ...] = field(default_factory=tuple)
+    #: True only if the I.A.3 input is supplied gross of the Regulation D reserve balance
+    #: requirement. FR 2052a defines I.A.3 net of it, so the default is False and the
+    #: engine then deducts nothing (register Q-014, Decision D-144).
+    ia3_reported_gross_of_reserve_requirement: bool = False
 
     def __post_init__(self) -> None:
         """Check the configuration as soon as it is created; any inconsistency raises ``ConfigError``."""
@@ -147,6 +151,19 @@ class FirmConfig:
             raise ConfigError("legal entity names must be unique")
 
     # ------------------------------------------------------------ applicability
+    @property
+    def reserve_balance_deduction_mn(self) -> float:
+        """Regulation D reserve balance requirement the engines deduct from Level 1 (USD mn).
+
+        Why: §249.21(b)(1) and (f)(1) deduct the requirement from the level 1 and
+        adjusted level 1 amounts, but FR 2052a I.A.3 is reported "less the reserve
+        balance requirement", so deducting again would count it twice (register
+        Q-014, Decision D-144). The deduction applies only when I.A.3 is supplied gross.
+        Example: requirement 500 with I.A.3 net (FR 2052a input) -> 0; with I.A.3
+        gross -> 500.
+        """
+        return self.reserve_balance_requirement_mn if self.ia3_reported_gross_of_reserve_requirement else 0.0
+
     @property
     def lcr_applicable(self) -> bool:
         """12 CFR 249.1(b)(1)(i): Cat I-III always; Cat IV only with avg wSTWF >= $50bn."""
@@ -262,6 +279,7 @@ class FirmConfig:
             "entity_type": self.entity_type,
             "avg_wstwf_bn": self.avg_wstwf_bn,
             "reserve_balance_requirement_mn": self.reserve_balance_requirement_mn,
+            "ia3_reported_gross_of_reserve_requirement": self.ia3_reported_gross_of_reserve_requirement,
             "as_of_date": self.as_of_date.isoformat(),
             "reporting_currency": self.reporting_currency,
             "reporting_entity": self.reporting_entity,
@@ -288,7 +306,7 @@ def _parse_date(v: Any) -> dt.date:
 _FIRM_KEYS = {
     "name", "category", "entity_type", "avg_wstwf_bn", "reserve_balance_requirement_mn", "as_of_date",
     "reporting_currency", "reporting_entity", "reporting_entity_type", "is_consolidated_sub_of_cat3_ge75",
-    "aggregate_long_buckets", "legal_entities",
+    "aggregate_long_buckets", "legal_entities", "ia3_reported_gross_of_reserve_requirement",
 }
 
 
@@ -321,6 +339,7 @@ def firm_from_dict(d: dict[str, Any]) -> FirmConfig:
         is_consolidated_sub_of_cat3_ge75=bool(d.get("is_consolidated_sub_of_cat3_ge75", False)),
         aggregate_long_buckets=bool(d.get("aggregate_long_buckets", False)),
         legal_entities=tuple(entities),
+        ia3_reported_gross_of_reserve_requirement=bool(d.get("ia3_reported_gross_of_reserve_requirement", False)),
     )
 
 

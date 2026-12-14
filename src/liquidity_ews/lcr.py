@@ -24,7 +24,8 @@ Regulatory basis:
     1. **HQLA** (§249.21). Level amounts from the ``HQLA_L1/L2A/L2B`` rows
        (haircuts embedded in the rates: 100% / 85% / 50%, §249.21(b)); the
        Regulation D reserve balance requirement is deducted from level 1 and
-       adjusted level 1 (§249.21(b)(1), (f)(1)). Adjusted amounts add the
+       adjusted level 1 (§249.21(b)(1), (f)(1)) only when I.A.3 is supplied
+       gross; FR 2052a I.A.3 is already net of it (Decision D-144). Adjusted amounts add the
        App VI unwind rows ``HQLA_ADJ_*`` (§249.21(f), spec 02 §3.4). Level 2
        cap excess and level 2B cap excess for the unadjusted and adjusted
        amounts (§249.21(c)-(e), (g)-(i)), with the rule's own constants 0.6667
@@ -698,8 +699,9 @@ def compute_lcr(
 
     # Step 8a: Level 1 amount, net of the Regulation D reserve balance
     # requirement, §249.21(b)(1). The requirement comes from
-    # ``config/firm.yaml`` (reserve_balance_requirement_mn).
-    rbr = float(firm.reserve_balance_requirement_mn)
+    # ``config/firm.yaml`` (reserve_balance_requirement_mn) and is deducted only
+    # when I.A.3 is supplied gross: FR 2052a I.A.3 is already net of it (D-144).
+    rbr = float(firm.reserve_balance_deduction_mn)
     l1 = comp_sum("HQLA_L1") - rbr
     # Step 8b: Level 2A and 2B amounts after the 15% / 50% haircuts carried by
     # the App VI rates, §249.21(b)(2)-(3).
@@ -713,6 +715,9 @@ def compute_lcr(
     hqla = {"L1_fair_value": fair("HQLA_L1"), "reserve_balance_requirement": rbr, "L1": l1, "L2A_fair_value": fair("HQLA_L2A"), "L2A": l2a,
             "L2B_fair_value": fair("HQLA_L2B"), "L2B": l2b, "unwind_L1": u1, "unwind_L2A": u2a, "unwind_L2B": u2b,
             "adj_L1": l1 + u1, "adj_L2A": l2a + u2a, "adj_L2B": l2b + u2b, **caps}
+    if firm.reserve_balance_requirement_mn > 0 and rbr == 0:
+        findings.append(Finding("info", "RESERVE_REQUIREMENT_IN_IA3", f"reserve balance requirement {firm.reserve_balance_requirement_mn:,.1f} not deducted again: "
+                                "FR 2052a I.A.3 is reported net of it (D-144)", firm.reserve_balance_requirement_mn, "§249.21(b)(1), (f)(1); FR 2052a I.A.3"))
     if rbr > 0:
         findings.append(Finding("info", "RESERVE_REQUIREMENT_DEDUCTED", f"reserve balance requirement {rbr:,.1f} deducted from level 1 and adjusted level 1", rbr, "§249.21(b)(1), (f)(1)"))
     findings.append(Finding("assumption", "UNWIND_NO_DERIVATIVES", "§249.21(f) unwind covers secured funding/lending and asset exchanges via App VI tables 7-9; "

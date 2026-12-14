@@ -45,3 +45,12 @@ D-109). Each entry names the sheet, the cells or formula and the exact change.
   `breach_type` beside the state and take `notify` from the engine, not from a fixed
   "249.40 / 249.110" label.
 
+## Q-014 (D-144): reserve requirement deducted only from gross I.A.3
+
+- Config sheet, row `rbr` (calc_sheets.py, "Reserve balance requirement", from
+  `f.reserve_balance_requirement_mn`): the Level 1 formula should deduct
+  `f.reserve_balance_deduction_mn` (the requirement if
+  `ia3_reported_gross_of_reserve_requirement` is true, else 0), or add a Config row for
+  the new flag and use `=IF(flag, RBR, 0)` in `lcr.rbr`. With the shipped zero
+  requirement the two agree, so nothing breaks today.
+
