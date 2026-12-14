@@ -33,7 +33,7 @@ Regulatory basis:
     III (p. 98, asset categories), IV-a and IV-b (pp. 101 to 102, maturity
     buckets and tailoring), VI to VIII (p. 106, the Fed staff mapping documents
     for the LCR, wSTWF and NSFR; supplementary rules per Decision D-50). Lists come from the reference CSVs
-    (``src/liquidity_ews/reference/``). Design: Decisions D-116 to D-119.
+    (``src/liquidity_ews/reference/``). Design: Decisions D-116 to D-120.
 
 How it fits:
     Called by build.py after the FR2052a tab is written (it needs that tab's
@@ -144,6 +144,37 @@ def sheet_appendix_lists(ctx: Ctx) -> None:
 
 
 # ============================================================================ Source_Rows
+def plan_source_ranges(ctx: Ctx) -> None:
+    """Fix the Source_Rows column ranges before any tab is written, so the FR2052a tab can sum them (Decision D-120).
+
+    Why: the FR2052a tab is written first, but its amount cells are formulas over
+    Source_Rows. The range of each column depends only on the number of source
+    rows, which is known in advance.
+    """
+    src = ctx.inp.sources
+    if src is None:
+        return
+    r0 = 6
+    r1 = r0 + max(len(src), 1) - 1
+    amt_cols = [c for c in src.columns if c not in SOURCE_META]
+    ctx.ranges["src_rid"] = rng(SOURCES, "C", r0, r1)
+    for j, c in enumerate(amt_cols):
+        ctx.ranges[f"src:{c}"] = rng(SOURCES, get_column_letter(7 + j), r0, r1)
+
+
+def source_amount_formula(ctx: Ctx, column: str, r: int) -> str | None:
+    """The FR2052a amount formula for one field of the record in row ``r``: the sum of its source rows, rounded to 0.01.
+
+    Why: the reported FR 2052a amount is derived from the source rows (Appendix I
+    aggregation, p. 80; Decision D-120). Returns None when there are no source rows.
+    Example: sources 10.004 and 5.003 give ``=ROUND(SUMIFS(...),2)`` = 15.01.
+    """
+    key = f"src:{column}"
+    if key not in ctx.ranges:
+        return None
+    return f"=ROUND(SUMIFS({ctx.ranges[key]},{ctx.ranges['src_rid']},$B{r}),2)"
+
+
 def sheet_source_rows(ctx: Ctx, rows: dict[str, int]) -> None:
     """Write the Source_Rows tab: every row the generator added into a record, with its unrounded amounts.
 
@@ -175,9 +206,6 @@ def sheet_source_rows(ctx: Ctx, rows: dict[str, int]) -> None:
             v = d[c]
             w.put(r, 7 + j, None if pd.isna(v) else float(v), "engine", F_USD)
     r1 = r0 + max(len(src), 1) - 1
-    ctx.ranges["src_rid"] = rng(SOURCES, "C", r0, r1)
-    for j, c in enumerate(amt_cols):
-        ctx.ranges[f"src:{c}"] = rng(SOURCES, get_column_letter(7 + j), r0, r1)
     ws.auto_filter.ref = f"A{hr}:{get_column_letter(6 + len(amt_cols))}{r1}"
     w.widths([7, 7, 14, 22, 34, 16] + [13] * len(amt_cols))
     ws.freeze_panes = f"D{r0}"
@@ -271,7 +299,8 @@ def sheet_record_checks(ctx: Ctx, rows: dict[str, int]) -> None:
     Columns: A to C the record (links); D to J the Appendix checks (OK / FAIL /
     n/a); K the Appendix result; L the number of source rows; M the largest gap
     between a reported amount and the sum of its source rows; N the tie-out;
-    O the overall result.
+    O the overall result; P to R the record's amount total in the stored FR
+    2052a file against the source-built amounts on the FR2052a tab (D-120).
     Example: a record of 15.01 built from 10.004 + 5.003 = 15.007 has a gap of
     0.003, within the 0.005 tolerance, so N shows PASS.
     """
@@ -289,11 +318,13 @@ def sheet_record_checks(ctx: Ctx, rows: dict[str, int]) -> None:
     ctx.names["TOL_SOURCE"] = A(CHECKS, "E", 4)
     hr = 5
     hdr = ["Table", "Record id", "Product"] + [h for _, h, _ in CHECK_COLS] + ["Appendix result", "# source rows", "Largest source gap",
-                                                                           "Source tie-out", "Overall"]
+                                                                           "Source tie-out", "Overall", "Stored file: sum of amount fields (engine)",
+                                                                           "FR2052a tab: sum of amount fields (from sources)", "Matches stored file"]
     w.header(hr, 1, hdr)
     recs = inp.records.sort_values(["table", "record_id"]).reset_index(drop=True)
     r0 = hr + 1
     amt_of = {t: [c for c in schema.numeric_columns(t) if c != "risk_weight"] for t in vocab.tables()}
+    stored = inp.records.set_index("record_id")
     for i, (t, rid) in enumerate(zip(recs["table"], recs["record_id"])):
         r = r0 + i
         w.put(r, 1, f"=FR2052a!A{r}", "link")
@@ -312,16 +343,23 @@ def sheet_record_checks(ctx: Ctx, rows: dict[str, int]) -> None:
                     for c in amt_of[t] if f"src:{c}" in ctx.ranges and f"rec_col:{c}" in ctx.refs]
             w.put(r, 13, f"=MAX({','.join(gaps)})" if gaps else 0, "formula", F_SCI)
             w.put(r, 14, f'=IF(AND(L{r}>0,M{r}<=TOL_SOURCE),"PASS","FAIL")', "check")
-            w.put(r, 15, f'=IF(AND(K{r}="PASS",N{r}="PASS"),"PASS","FAIL")', "check")
+            w.put(r, 15, f'=IF(AND(K{r}="PASS",N{r}="PASS",R{r}="PASS"),"PASS","FAIL")', "check")
+            # Step 7: the FR2052a amounts are built from the sources (D-120); compare their total with the
+            # stored FR 2052a file, so a changed source row shows here even though it ties out to itself.
+            cols = [c for c in amt_of[t] if f"rec_col:{c}" in ctx.refs]
+            tot = float(pd.to_numeric(stored.loc[rid, cols], errors="coerce").fillna(0.0).sum()) if cols else 0.0
+            w.put(r, 16, tot, "engine", F_USD)
+            w.put(r, 17, "=" + ("+".join(f"N(FR2052a!${ctx.refs['rec_col:' + c]}{r})" for c in cols) or "0"), "formula", F_USD)
+            w.put(r, 18, f'=IF(ABS(Q{r}-P{r})<=1E-8,"PASS","FAIL")', "check")
         else:
             w.put(r, 12, "n/a")
             w.put(r, 13, "n/a")
             w.put(r, 14, "n/a")
             w.put(r, 15, f'=K{r}', "check")
     r1 = r0 + max(len(recs), 1) - 1
-    pass_fail(ws, f"D{r0}:O{r1}")
-    ws.auto_filter.ref = f"A{hr}:O{r1}"
-    w.widths([7, 14, 9, 11, 11, 11, 11, 11, 11, 11, 10, 9, 11, 10, 9])
+    pass_fail(ws, f"D{r0}:R{r1}")
+    ws.auto_filter.ref = f"A{hr}:R{r1}"
+    w.widths([7, 14, 9, 11, 11, 11, 11, 11, 11, 11, 10, 9, 11, 10, 9, 14, 14, 10])
     ws.freeze_panes = f"D{r0}"
     print_setup(ws)
     protect(ws)
@@ -344,6 +382,21 @@ def _register(ctx: Ctx, r0: int, r1: int) -> None:
         ctx.rec("Traceability", "Records with no source row", "D-116", f'COUNTIF({rng(CHECKS, "L", r0, r1)},0)', int((tie["n_sources"] == 0).sum()), "count")
         ctx.rec("Traceability", "Records whose amounts tie out to their source rows", "FR 2052a App. I p. 80; D-118",
                 f'COUNTIF({rng(CHECKS, "N", r0, r1)},"PASS")', int(tie["ties"].sum()), "count")
+        ctx.rec("Traceability", "Records whose source-built amounts match the stored FR 2052a file", "D-120",
+                f'COUNTIF({rng(CHECKS, "R", r0, r1)},"PASS")', int(len(inp.records)), "count")
+        # The FR2052a amounts are now formulas over Source_Rows (D-120); prove they rebuild the stored
+        # FR 2052a file exactly, table by table and field by field.
+        f0, f1 = int(ctx.refs["rec_r0"]), int(ctx.refs["rec_r1"])
+        tab = rng("FR2052a", "A", f0, f1)
+        recs = inp.records
+        for t in vocab.tables():
+            sub = recs[recs["table"] == t]
+            for c in schema.numeric_columns(t):
+                if c == "risk_weight" or f"rec_col:{c}" not in ctx.refs or sub.empty:
+                    continue
+                total = float(pd.to_numeric(sub[c], errors="coerce").sum())
+                ctx.rec("Traceability", f"FR2052a {t} {c}: sum of the source-built amounts vs the stored FR 2052a file", "FR 2052a App. I p. 80; D-120",
+                        f'SUMIFS({rng("FR2052a", ctx.refs["rec_col:" + c], f0, f1)},{tab},"{t}")', total, "usd")
 
 
 # ============================================================================ Product_Map

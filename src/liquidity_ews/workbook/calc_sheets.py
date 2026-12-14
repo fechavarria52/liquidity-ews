@@ -311,7 +311,8 @@ def sheet_records(ctx: Ctx) -> None:
     w.title(f"FR2052a - every FR 2052a record of {inp.as_of} (synthetic; Comments table not shown)",
             "USD / native-currency millions. record_id and counterparty_id are synthetic extensions, not FR 2052a fields.",
             "Columns D-F count the engine match rows of each record on the data tabs (formulas); G is the engine's other treatment "
-            "(INFO rules, derivatives inputs, routed S.B adjustments, intragroup exclusions); H flags a record with no treatment at all.")
+            "(INFO rules, derivatives inputs, routed S.B adjustments, intragroup exclusions); H flags a record with no treatment at all. "
+            "Amount fields are formulas: the sum of the record's rows on Source_Rows, rounded to 0.01 (D-120).")
     hr = 5
     hdr = ["Table", "Record id", "Product", "# LCR rows", "# NSFR rows (incl. derivatives)", "# wSTWF rows", "Other treatment (engine)", "Unexplained (1 = no treatment)"] + raw_cols
     w.header(hr, 1, hdr)
@@ -324,6 +325,11 @@ def sheet_records(ctx: Ctx) -> None:
     for j, c in enumerate(raw_cols):
         ctx.refs[f"rec_col:{c}"] = get_column_letter(9 + j)
     lr, nr, dr, sr = (ctx.ranges[k] for k in ("lcr_id", "nsfr_id", "deriv_id", "stwf_id"))
+    # Imported here, not at the top: trace_sheets imports this module (a circular import otherwise).
+    from .. import schema, vocab
+    from .trace_sheets import source_amount_formula
+
+    amount_cols_of = {t: {c for c in schema.numeric_columns(t) if c != "risk_weight"} for t in vocab.tables()}
     for i, rec in enumerate(recs.itertuples(index=False)):
         r = r0 + i
         d = rec._asdict()
@@ -337,7 +343,16 @@ def sheet_records(ctx: Ctx) -> None:
         w.put(r, 8, f'=IF(AND(D{r}+E{r}+F{r}=0,G{r}=""),1,0)', "formula", F_INT)
         for j, c in enumerate(raw_cols):
             v = d[c]
-            w.put(r, 9 + j, v, "label", F_USD if isinstance(v, float) and c not in ("risk_weight",) else None)
+            # Amount fields are live formulas over Source_Rows (Decision D-120): the record is the
+            # sum of its source rows rounded to 0.01. Key fields (product, counterparty, ...) and
+            # Risk Weight are the aggregation key, the same on every source row, so they stay values.
+            f = None
+            if c in amount_cols_of.get(d["table"], ()) and v is not None and not (isinstance(v, float) and np.isnan(v)):
+                f = source_amount_formula(ctx, c, r)
+            if f is not None:
+                w.put(r, 9 + j, f, "formula", F_USD)
+            else:
+                w.put(r, 9 + j, v, "label", F_USD if isinstance(v, float) and c not in ("risk_weight",) else None)
     ctx.refs["rec_unexplained"] = f"SUM({rng('FR2052a', 'H', r0, r1)})"
     ctx.refs["rec_r1"] = str(r1)
     ws.auto_filter.ref = f"A{hr}:{get_column_letter(len(hdr))}{r1}"

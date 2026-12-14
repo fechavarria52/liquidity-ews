@@ -90,7 +90,7 @@ def test_appendix_failures_clean_and_broken(generated, firm):
 
 @pytest.mark.skipif(not HAVE_SOFFICE, reason="LibreOffice (soffice) not installed: recalculation tests skipped")
 def test_record_checks_tab_passes_and_flags_breaks(generated, tmp_path):
-    """Proves that Record_Checks passes every record on clean data and flags a changed amount and a removed counterparty."""
+    """Proves that Record_Checks passes every record on clean data and flags a changed source amount and a removed counterparty."""
     data, _ = generated
     d = storage.list_dates(data)[-1]
     inp = collect(d, data_dir=data)
@@ -107,12 +107,14 @@ def test_record_checks_tab_passes_and_flags_breaks(generated, tmp_path):
     i = int(recs.index[recs["product"].map(_needs_cp) & (recs["maturity_amount"].notna())][0])
     rid = recs.at[i, "record_id"]
     m = inp.records["record_id"] == rid
-    inp.records.loc[m, "maturity_amount"] = inp.records.loc[m, "maturity_amount"] + 1.0
     inp.records.loc[m, "counterparty"] = None
+    # The FR2052a amounts are built from Source_Rows (D-120), so the amount break goes into a source row.
+    j = inp.sources.index[inp.sources["record_id"] == rid][0]
+    inp.sources.loc[j, "maturity_amount"] += 1.0
     path2, _ = build.write(inp, tmp_path / "broken.xlsx", with_reports=False)
     rc2 = recalc.read_values(recalc.recalculate(path2, tmp_path / "rc2"))["Record_Checks"]
     r = 6 + i
     assert rc2[f"B{r}"] == rid
     assert rc2[f"G{r}"] == "FAIL"  # counterparty (II-b)
-    assert rc2[f"N{r}"] == "FAIL"  # source tie-out
+    assert rc2[f"R{r}"] == "FAIL"  # source-built amount no longer matches the stored file
     assert rc2[f"O{r}"] == "FAIL"

@@ -45,9 +45,11 @@ def build(inp: WorkbookInputs, with_reports: bool = True) -> tuple[Workbook, cs.
     cs.sheet_config(ctx)
     cs.sheet_rules(ctx)
     rows = cs._record_rows(inp)
-    cs.sheet_records(ctx)
-    # Traceability below the record (Decisions D-116 to D-118): appendix lists, source rows, per-record checks.
+    # Traceability below the record (Decisions D-116 to D-120): appendix lists, source rows, per-record checks.
     from . import trace_sheets as ts
+
+    ts.plan_source_ranges(ctx)
+    cs.sheet_records(ctx)
 
     ts.sheet_appendix_lists(ctx)
     if inp.sources is not None:
