@@ -113,6 +113,8 @@ RT_FACTORS = {"NSFR-043": "0.50", "NSFR-071": "0.15"}
 #: Failed trade date receivables treated as aged fails (register Q-038, D-149), by line suffix:
 #: financial sector entity 15% (§249.106(a)(3)(ii)), other 50% (§249.106(a)(4)(iv)).
 AGED_FAIL_FACTORS = {"AF-FSE": "0.15", "AF": "0.50"}
+#: Open non-reciprocal brokered retail deposits not evidenced as transactional (register Q-039, D-150): §249.104(e)(2) 0%.
+NTX_FACTOR = "0"
 ADJ_FALLBACK_FACTORS = {"ADJ-FB-ASSET-INCREASE": "1.00", "ADJ-FB-LIABILITY-INCREASE": "0", "ADJ-FB-LIABILITY-DECREASE": "1.00"}
 # Level 1 and Level 2A collateral classes (Appendix III), written out independently of asset_categories.csv;
 # used only for the committed-facility amount expression (§249.32(e)).
@@ -204,6 +206,8 @@ def independent_factor(rule_id: str) -> Decimal:
     base = rule_id.split("+")[0]
     if base.startswith("ADJ-FB-"):
         return Decimal(ADJ_FALLBACK_FACTORS[base])
+    if base.endswith("*NTX"):
+        return Decimal(NTX_FACTOR)
     if "*AF" in base:
         return Decimal(AGED_FAIL_FACTORS[base.split("*", 1)[1]])
     if base.endswith("*RT"):

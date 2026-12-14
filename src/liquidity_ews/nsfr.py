@@ -110,6 +110,11 @@ class NsfrOptions:
     #: Forward Start Bucket = Open) are treated as aged fails at 15% (FSE) / 50% (other) (register Q-038, D-149).
     #: False keeps App VIII T53 at 0% and raises a warning.
     aged_fail_receivables: bool = True
+    #: §249.104(e)(2) / (d)(7): App VIII T26 reads Maturity Bucket "Open" as "held in a transactional account" (50%).
+    #: "Open" shows only that there is no contractual maturity, so without a transactional-account flag an Open
+    #: non-reciprocal brokered retail deposit (O.D.8) is a day-1 (e)(2) item at 0% (register Q-039, D-150).
+    #: False restores the App VIII proxy.
+    open_brokered_retail_is_transactional: bool = False
 
 
 @dataclass
@@ -645,6 +650,21 @@ def compute_nsfr(
                 m.loc[sel, "rule_id"] = m.loc[sel, "rule_id"] + sfx
         findings.append(Finding("assumption", "AGED_FAIL_RECEIVABLES", f"{int(fail.sum())} failed trade date receivables (Forward Start Bucket = Open) treated as "
                                 "more than five business days past settlement: 15% FSE / 50% other (D-149)", float(m.loc[fail, "amount"].sum()), "§249.106(a)(1)(v)"))
+    # Step 6c: Open non-reciprocal brokered retail deposits (register Q-039 (iii),
+    # Decision D-150). App VIII T26 (NSFR-026) treats Maturity Bucket "Open" as
+    # "held in a transactional account" and gives 50% under §249.104(d)(7). FR 2052a
+    # has no transactional-account flag, and an open deposit with no such evidence
+    # matures on day 1 (§249.101(d)) and meets §249.104(e)(2): 0% ASF. The
+    # >= 6 months to < 1 year part of T26 is unchanged. Lines get "*NTX" appended.
+    otx = (base_id == "NSFR-026") & (m["maturity_bucket"] == "Open") & (m["component"] == "ASF")
+    if otx.any() and not options.open_brokered_retail_is_transactional:
+        f = reference_data.parameter("nsfr_open_brokered_retail_not_transactional_asf")
+        m.loc[otx, "factor"] = f
+        m.loc[otx, "weighted_amount"] = f * m.loc[otx, "amount"]
+        m.loc[otx, "cfr_cite"] = "12 CFR 249.104(e)(2) (Open is not evidence of a transactional account; D-150)"
+        m.loc[otx, "rule_id"] = m.loc[otx, "rule_id"] + "*NTX"
+        findings.append(Finding("assumption", "OPEN_BROKERED_RETAIL_NOT_TRANSACTIONAL", f"{int(otx.sum())} Open non-reciprocal brokered retail deposits weighted at "
+                                f"{f:.0%} (§249.104(e)(2)) instead of App VIII T26 50%: no transactional-account flag (D-150)", float(m.loc[otx, "amount"].sum()), "§249.104(e)(2)"))
     # Step 7: convert to USD with the fixed synthetic FX rates (Decision D-41).
     m = add_usd(m, ("amount", "weighted_amount"))
     m["weighted_usd"] = m["weighted_amount_usd"]
@@ -713,7 +733,7 @@ def compute_nsfr(
     # Step 14: report any App VIII switch in use, then the completeness check
     # (every record scored or explained, Decision D-35, D-50).
     if (not options.excess_vm_provided or options.dfc_topup == "appendix" or not options.segregated_is_unencumbered or not options.interest_follows_rule_text
-            or not options.aged_fail_receivables):
+            or not options.aged_fail_receivables or options.open_brokered_retail_is_transactional):
         findings.append(Finding("info", "APPENDIX_VIII_SWITCHES", f"non-default switches (App VIII behaviour): {dataclasses.asdict(options)}", None, "spec 03 §14.A"))
     cov = rules.coverage_report(evaluation, "NSFR")
     unexpl = cov[cov["reason"].isin(rules.UNEXPLAINED_REASONS)] if not cov.empty else cov

@@ -235,3 +235,15 @@ def test_aged_fail_receivables_reconcile_independently(firm):
     ck = _recon_hand_built(res, s)
     assert ck.failed == 0, ck.rows
     assert res.rsf_lines_total == pytest.approx(65.0)
+
+
+def test_open_brokered_retail_reconciles_independently(firm):
+    """Proves that the re-performance ties an Open brokered retail deposit at 0% ASF (100 -> 0) using its own factor copy (D-150)."""
+    from liquidity_ews import nsfr
+
+    tn = _nsfr_test_helpers()
+    s = tn.snap(S_B=[tn.CAPITAL], O_D=[tn.dep("O.D.8", "Retail", 100.0, "Open")])
+    res = nsfr.compute_nsfr(s, firm)
+    ck = _recon_hand_built(res, s)
+    assert ck.failed == 0, ck.rows
+    assert res.asf == pytest.approx(1000.0)

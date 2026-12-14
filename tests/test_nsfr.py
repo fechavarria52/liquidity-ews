@@ -310,3 +310,14 @@ def test_failed_trade_date_receivables_are_aged_fails(firm) -> None:
     off = run(firm, s, options=nsfr.NsfrOptions(aged_fail_receivables=False))
     assert off.records.loc[off.records["rule_id"].str.startswith("NSFR-053"), "weighted_usd"].sum() == pytest.approx(0.0)
     assert "FAILED_TRADES_AS_TRADE_DATE" in {f.code for f in off.findings}
+
+
+def test_open_brokered_retail_deposit_is_not_assumed_transactional(firm) -> None:
+    """Proves that an Open non-reciprocal brokered retail deposit gets 0% ASF (§249.104(e)(2)) and a 6-12 month one keeps 50% (D-150)."""
+    # O.D.8 retail Open 100 -> 0; O.D.8 retail 200 at 180-270 days -> 0.50 x 200 = 100. ASF = capital 1000 + 100 = 1100.
+    s = snap(S_B=[CAPITAL], O_D=[dep("O.D.8", "Retail", 100.0, "Open"), dep("O.D.8", "Retail", 200.0, "180 - 270 Days")])
+    r = run(firm, s)
+    assert r.asf == pytest.approx(1100.0)
+    assert "OPEN_BROKERED_RETAIL_NOT_TRANSACTIONAL" in {f.code for f in r.findings}
+    # App VIII proxy (Open = transactional): 1000 + 0.50 x 100 + 100 = 1150.
+    assert run(firm, s, options=nsfr.NsfrOptions(open_brokered_retail_is_transactional=True)).asf == pytest.approx(1150.0)
