@@ -242,7 +242,11 @@ def sheet_rules(ctx: Ctx) -> None:
         w.put(hr + i, Q, v, "input", "0.0000" if v >= 1e-4 else "0.0E+00")
         w.put(hr + i, R_, cite)
         ctx.names[nm] = A("Rules", "Q", hr + i)
-    g0 = hr + len(consts) + 3
+    # Two more constants for the linked LCR_Data amounts (Decision D-121), read from lcr_mapping.csv.
+    from .trace_sheets import add_link_constants
+
+    add_link_constants(ctx, ws, hr + len(consts) + 1, P)
+    g0 = hr + len(consts) + 2 + 3
     w.section(g0 - 1, "wSTWF weights (§217.406 Table 1 / FR Y-15 Schedule G)", 5, P)
     w.header(g0, P, ["Key (item|column)", "Weight", "Item", "Column", "Category"])
     grid = [(i, c, WEIGHTS[CATEGORY_OF_ITEM[i]][k]) for i in CATEGORY_OF_ITEM for k, c in enumerate(COLUMNS)] + [("1.d", "GT1Y", 0.0)]
@@ -399,6 +403,41 @@ def _rate_formula(ctx: Ctx, key_cell: str) -> str:
     return f"INDEX({ctx.ranges['rule_rate']},MATCH({key_cell},{ctx.ranges['rule_key']},0))"
 
 
+def _linked_amount(ctx: Ctx, w: Writer, r: int, c: int, d: dict, rows: dict[str, int], check_col: int) -> None:
+    """Write a data row's amount as a formula over the record's FR2052a cells, with the engine value beside it (Decision D-121).
+
+    Why: the chain from source rows to ratio must be live end to end so a
+    person can audit it. The engine's own amount is kept in ``check_col``
+    (purple) and the next column checks the two agree to 1E-08.
+    """
+    from .trace_sheets import record_amount_formula
+
+    f = record_amount_formula(ctx, str(d.get("amount_field") or ""), d["record_id"], rows)
+    eng = float(d["amount"])
+    if f is None:
+        w.put(r, c, eng, "engine", F_USD)
+    else:
+        w.put(r, c, f, "formula", F_USD)
+    w.put(r, check_col, eng, "engine", F_USD)
+    col = get_column_letter(c)
+    w.put(r, check_col + 1, f'=IF(ABS({col}{r}-{get_column_letter(check_col)}{r})<=1E-8,"PASS","FAIL")', "check")
+
+
+def _link_checks(ctx: Ctx, ws, sheet: str, check_col: int, r1: int, amount_col: str) -> None:
+    """Head the engine-value and check columns of a data tab, colour them, and register the check with the Reconciliation."""
+    from .styles import pass_fail
+
+    w = Writer(ws)
+    w.header(5, check_col, ["Engine amount (check)", "Linked = engine"])
+    res = get_column_letter(check_col + 1)
+    if r1 >= 6:
+        pass_fail(ws, f"{res}6:{res}{r1}")
+    n = max(r1 - 5, 0)
+    ctx.rec("Traceability", f"{sheet} amounts linked to FR2052a that agree with the engine (D-121)", "D-121",
+            f'COUNTIF({rng(sheet, res, 6, max(r1, 6))},"PASS")', n, "count")
+    ctx.ranges[f"{sheet}:link_amount"] = rng(sheet, amount_col, 6, max(r1, 6))
+
+
 def sheet_lcr_data(ctx: Ctx, rows: dict[str, int]) -> None:
     """Write LCR_Data: one row per engine match (record, rule, amount) with live formulas for USD amount, rate and weighted amount."""
     inp = ctx.inp
@@ -406,8 +445,9 @@ def sheet_lcr_data(ctx: Ctx, rows: dict[str, int]) -> None:
     w = Writer(ws)
     df = inp.lcr_rows.sort_values(["component", "line_id", "table", "record_id"]).reset_index(drop=True)
     w.title(f"LCR_Data - LCR match rows of {inp.as_of}: one row per record x LCR rule line",
-            "Column A links to the FR 2052a record. Purple = engine-assigned (matched rule line, rate key, component, paragraph, cite, amount field and the amount the rule weights, MMA day). "
-            "Black = formulas: FX from Config, rate from Rules, weighted = USD amount x rate.",
+            "Column A links to the FR 2052a record. Purple = engine-assigned (matched rule line, rate key, component, paragraph, cite, amount field, MMA day). "
+            "Black = formulas: the amount from the record's FR2052a cells by the rule's amount field (D-121), FX from Config, rate from Rules, weighted = USD amount x rate. "
+            "Columns Y-Z: the engine's amount and the check that the linked amount agrees.",
             "Amount = the rule's amount field in native millions (e.g. MIN(Maturity Amount, Collateral Value)); intragroup rows (§249.32(m)) are excluded by the engine. "
             "MMA day = maturity day used in the §249.30(b) add-on (blank = outside the add-on).")
     hdr = ["#", "Table", "Record id", "Product", "Sub-product", "Counterparty", "Collateral class", "Maturity bucket", "Effective maturity bucket", "Insured",
@@ -426,7 +466,7 @@ def sheet_lcr_data(ctx: Ctx, rows: dict[str, int]) -> None:
         w.put(r, 15, d["paragraph"] or None, "engine")
         w.put(r, 16, d["cfr_cite"], "engine")
         w.put(r, 17, d["amount_field"], "engine")
-        w.put(r, 18, float(d["amount"]), "engine", F_USD)
+        _linked_amount(ctx, w, r, 18, d, rows, 25)
         w.put(r, 19, f"={_fx_formula(ctx, f'K{r}')}", "formula", "0.0000")
         w.put(r, 20, f"=R{r}*S{r}", "formula", F_USD)
         w.put(r, 21, f"={_rate_formula(ctx, f'M{r}')}", "formula", F_RATE)
@@ -439,8 +479,9 @@ def sheet_lcr_data(ctx: Ctx, rows: dict[str, int]) -> None:
     r1 = 5 + n
     for k, col in (("line", "L"), ("comp", "N"), ("para", "O"), ("usd", "T"), ("rate", "U"), ("w", "V"), ("day", "X")):
         ctx.ranges[f"lcr_{k}"] = rng("LCR_Data", col, 6, r1)
-    ws.auto_filter.ref = f"A5:X{r1}"
-    w.widths([6, 7, 13, 9, 26, 22, 11, 14, 12, 10, 8, 16, 11, 13, 12, 26, 26, 14, 8, 14, 9, 14, 16, 8])
+    _link_checks(ctx, ws, "LCR_Data", 25, r1, "R")
+    ws.auto_filter.ref = f"A5:Z{r1}"
+    w.widths([6, 7, 13, 9, 26, 22, 11, 14, 12, 10, 8, 16, 11, 13, 12, 26, 26, 14, 8, 14, 9, 14, 16, 8, 14, 9])
     ws.freeze_panes = "D6"
     print_setup(ws)
     protect(ws)
@@ -453,7 +494,8 @@ def sheet_nsfr_data(ctx: Ctx, rows: dict[str, int]) -> None:
     w = Writer(ws)
     df = inp.nsfr_rows.sort_values(["component", "rule_id", "table", "record_id"]).reset_index(drop=True)
     w.title(f"NSFR_Data - NSFR ASF / RSF match rows of {inp.as_of}: one row per record x NSFR rule line",
-            "Purple = engine-assigned (rule line, rate key, component, encumbrance class, cite, amount). Black = formulas (FX, factor from Rules, weighted).",
+            "Purple = engine-assigned (rule line, rate key, component, encumbrance class, cite). Black = formulas: amount from the record's FR2052a cell (D-121), FX, factor from Rules, weighted. "
+            "Columns V-W: the engine's amount and the check.",
             "Segregation-only encumbrance treated as unencumbered (§249.106(c)(3), D-63); S.B.5 / S.B.6 adjustments routed via their reference fields (§249.102) "
             "carry the referenced line's factor; interest rows follow the rule text (D-64, key *RT). Derivatives inputs are on Deriv_Data.")
     hdr = ["#", "Table", "Record id", "Product", "Sub-product", "Counterparty", "Collateral class", "Maturity bucket", "Effective maturity bucket", "Currency",
@@ -472,7 +514,7 @@ def sheet_nsfr_data(ctx: Ctx, rows: dict[str, int]) -> None:
         w.put(r, 14, d["encumbrance_class"] or None, "engine")
         w.put(r, 15, d["cfr_cite"], "engine")
         w.put(r, 16, d["amount_field"], "engine")
-        w.put(r, 17, float(d["amount"]), "engine", F_USD)
+        _linked_amount(ctx, w, r, 17, d, rows, 22)
         w.put(r, 18, f"={_fx_formula(ctx, f'J{r}')}", "formula", "0.0000")
         w.put(r, 19, f"=Q{r}*R{r}", "formula", F_USD)
         w.put(r, 20, f"={_rate_formula(ctx, f'L{r}')}", "formula", F_RATE)
@@ -481,8 +523,9 @@ def sheet_nsfr_data(ctx: Ctx, rows: dict[str, int]) -> None:
     r1 = 5 + len(df)
     for k, col in (("line", "K"), ("comp", "M"), ("usd", "S"), ("f", "T"), ("w", "U")):
         ctx.ranges[f"nsfr_{k}"] = rng("NSFR_Data", col, 6, r1)
-    ws.auto_filter.ref = f"A5:U{r1}"
-    w.widths([6, 7, 13, 9, 22, 22, 11, 14, 12, 8, 18, 14, 11, 30, 30, 26, 14, 8, 14, 9, 14])
+    _link_checks(ctx, ws, "NSFR_Data", 22, r1, "Q")
+    ws.auto_filter.ref = f"A5:W{r1}"
+    w.widths([6, 7, 13, 9, 22, 22, 11, 14, 12, 8, 18, 14, 11, 30, 30, 26, 14, 8, 14, 9, 14, 14, 9])
     ws.freeze_panes = "D6"
     print_setup(ws)
     protect(ws)
@@ -509,7 +552,7 @@ def sheet_deriv_data(ctx: Ctx, rows: dict[str, int]) -> None:
         w.put(r, 7, d["rule_id"], "engine")
         w.put(r, 8, d["key"], "engine")
         w.put(r, 9, d["amount_field"], "engine")
-        w.put(r, 10, float(d["amount"]), "engine", F_USD)
+        _linked_amount(ctx, w, r, 10, d, rows, 15)
         w.put(r, 11, f"={_fx_formula(ctx, f'F{r}')}", "formula", "0.0000")
         w.put(r, 12, f"=J{r}*K{r}", "formula", F_USD)
         if d["key"] == "EXCESS-VM":
@@ -521,8 +564,9 @@ def sheet_deriv_data(ctx: Ctx, rows: dict[str, int]) -> None:
     r1 = 5 + max(len(df), 1)
     for k, col in (("key", "H"), ("usd", "L"), ("w", "N")):
         ctx.ranges[f"deriv_{k}"] = rng("Deriv_Data", col, 6, r1)
-    ws.auto_filter.ref = f"A5:N{r1}"
-    w.widths([6, 7, 13, 9, 12, 8, 12, 12, 20, 14, 8, 14, 12, 14])
+    _link_checks(ctx, ws, "Deriv_Data", 15, r1, "J")
+    ws.auto_filter.ref = f"A5:P{r1}"
+    w.widths([6, 7, 13, 9, 12, 8, 12, 12, 20, 14, 8, 14, 12, 14, 14, 9])
     ws.freeze_panes = "D6"
     print_setup(ws)
     protect(ws)
@@ -534,8 +578,14 @@ def sheet_stwf_data(ctx: Ctx, rows: dict[str, int]) -> None:
     ws = ctx.wb.create_sheet("STWF_Data")
     w = Writer(ws)
     df = inp.stwf_rows.sort_values(["stwf_item", "stwf_column", "rule_id", "record_id"]).reset_index(drop=True)
+    from .. import rules as rules_mod
+    from .trace_sheets import record_amount_formula
+
+    # Amount field of each wSTWF rule (App. VII and supplementary), for the linked amounts.
+    stwf_fields = {r.rule_id: r.amount.expr for r in (*rules_mod.load_rules("STWF"), *rules_mod.load_supplementary_rules("STWF"))}
     w.title(f"STWF_Data - weighted short-term wholesale funding match rows of {inp.as_of}",
-            "Purple = engine-assigned (rule, Y-15 item and column, USD amount: the wSTWF engine keeps USD only). Black = formulas (weight from the Rules grid).",
+            "Purple = engine-assigned (rule, Y-15 item and column). Black = formulas: USD amount = the record's FR2052a field x FX from Config (D-121), weight from the Rules grid. "
+            "Columns P-Q: the engine's USD amount and the check that the linked amount agrees.",
             "Item 1.d (firm short positions) takes the column of the record's own maturity (D-58); 'GT1Y' = beyond one year, no weight. Intragroup funding excluded.")
     hdr = ["#", "Table", "Record id", "Product", "Counterparty", "Collateral class", "Maturity bucket", "Currency", "Rule id (engine)", "Y-15 item (engine)",
            "Y-15 column (engine)", "Amount USD mn (engine)", "Weight key", "Weight (Rules)", "Weighted USD mn"]
@@ -549,7 +599,17 @@ def sheet_stwf_data(ctx: Ctx, rows: dict[str, int]) -> None:
         w.put(r, 9, d["rule_id"], "engine")
         w.put(r, 10, d["stwf_item"], "engine")
         w.put(r, 11, d["stwf_column"], "engine")
-        w.put(r, 12, float(d["amount_usd"]), "engine", F_USD)
+        # Linked amount (D-121): the record's FR2052a field named by the rule, times the FX rate from Config.
+        f = None
+        amt_field = stwf_fields.get(d["rule_id"])
+        if amt_field:
+            f = record_amount_formula(ctx, amt_field, d["record_id"], rows)
+        if f is None:
+            w.put(r, 12, float(d["amount_usd"]), "engine", F_USD)
+        else:
+            w.put(r, 12, f"=({f[1:]})*{_fx_formula(ctx, f'H{r}')}", "formula", F_USD)
+        w.put(r, 16, float(d["amount_usd"]), "engine", F_USD)
+        w.put(r, 17, f'=IF(ABS(L{r}-P{r})<=1E-8,"PASS","FAIL")', "check")
         w.put(r, 13, f'=J{r}&"|"&K{r}', "formula")
         w.put(r, 14, f"=INDEX({ctx.ranges['stwf_w']},MATCH(M{r},{ctx.ranges['stwf_key']},0))", "formula", F_RATE)
         w.put(r, 15, f"=L{r}*N{r}", "formula", F_USD)
@@ -557,8 +617,9 @@ def sheet_stwf_data(ctx: Ctx, rows: dict[str, int]) -> None:
     r1 = 5 + len(df)
     for k, col in (("item", "J"), ("col", "K"), ("usd", "L"), ("dw", "O")):
         ctx.ranges[f"stwf_{k}"] = rng("STWF_Data", col, 6, r1)
-    ws.auto_filter.ref = f"A5:O{r1}"
-    w.widths([6, 7, 13, 9, 22, 11, 14, 8, 12, 8, 8, 14, 9, 9, 14])
+    _link_checks(ctx, ws, "STWF_Data", 16, r1, "L")
+    ws.auto_filter.ref = f"A5:Q{r1}"
+    w.widths([6, 7, 13, 9, 22, 11, 14, 8, 12, 8, 8, 14, 9, 9, 14, 14, 9])
     ws.freeze_panes = "D6"
     print_setup(ws)
     protect(ws)

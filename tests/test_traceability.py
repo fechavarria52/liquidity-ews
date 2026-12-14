@@ -101,6 +101,15 @@ def test_record_checks_tab_passes_and_flags_breaks(generated, tmp_path):
     rc = vals["Record_Checks"]
     n = len(inp.records)
     assert all(rc[f"O{r}"] == "PASS" for r in range(6, 6 + n))
+    # Every data-tab amount is a formula over the FR2052a cells and agrees with the engine (D-121).
+    import openpyxl
+
+    wb = openpyxl.load_workbook(path, read_only=True)
+    for sheet, amount_col, check_col in (("LCR_Data", 18, "Z"), ("NSFR_Data", 17, "W"), ("Deriv_Data", 10, "P"), ("STWF_Data", 12, "Q")):
+        cells = [row[amount_col - 1] for row in wb[sheet].iter_rows(min_row=6, values_only=True) if row[2]]
+        assert cells and all(isinstance(c, str) and "FR2052a!" in c for c in cells), sheet
+        checks = [v for k, v in vals[sheet].items() if k.startswith(check_col) and k[len(check_col):].isdigit() and int(k[len(check_col):]) >= 6]
+        assert checks and all(v == "PASS" for v in checks), sheet
 
     # Break one record two ways on the FR2052a tab input: amount +1.00 and its required counterparty removed.
     recs = inp.records.sort_values(["table", "record_id"]).reset_index(drop=True)

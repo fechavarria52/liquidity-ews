@@ -33,7 +33,7 @@ Regulatory basis:
     III (p. 98, asset categories), IV-a and IV-b (pp. 101 to 102, maturity
     buckets and tailoring), VI to VIII (p. 106, the Fed staff mapping documents
     for the LCR, wSTWF and NSFR; supplementary rules per Decision D-50). Lists come from the reference CSVs
-    (``src/liquidity_ews/reference/``). Design: Decisions D-116 to D-120.
+    (``src/liquidity_ews/reference/``). Design: Decisions D-116 to D-121.
 
 How it fits:
     Called by build.py after the FR2052a tab is written (it needs that tab's
@@ -110,7 +110,13 @@ def sheet_appendix_lists(ctx: Ctx) -> None:
             mbl_rows += [[pid, b] for b in buckets.BUCKETS if b in allowed]
     ac = _ref_csv("asset_categories.csv")
     valid_cc = set(vocab.enum_values("collateral_class") or ())
-    ac_rows = [[c, d, lvl] for c, d, lvl in zip(ac["code"], ac["description"], ac["hqla_level"]) if c in valid_cc]
+    from ..rules import COLLATERAL_SETS
+
+    def grp(c: str) -> str:
+        """The App VI collateral group of a class (L1, L2A, L2B, OTHER or NON_HQLA), as the engine uses it."""
+        return next((g for g in ("L1", "L2A", "L2B", "OTHER") if c in COLLATERAL_SETS[g]), "NON_HQLA")
+
+    ac_rows = [[c, d, lvl, grp(c)] for c, d, lvl in zip(ac["code"], ac["description"], ac["hqla_level"]) if c in valid_cc]
     mb_rows = [[b, i] for i, b in enumerate(buckets.BUCKETS)]
     cpv_rows = [[v] for v in (vocab.enum_values("counterparty") or ())]
 
@@ -124,9 +130,9 @@ def sheet_appendix_lists(ctx: Ctx) -> None:
         (15, "Sub-Product 2 (II-a)", ["PID", "Sub-Product 2"], sp2_rows, {"sp2_pid": 0, "sp2_val": 1}),
         (18, "Applicable counterparties (II-b)", ["PID", "Counterparty"], cp_rows, {"cp_pid": 0, "cp_val": 1}),
         (21, "Counterparty values", ["Counterparty"], cpv_rows, {"cpv": 0}),
-        (23, "Asset categories (III)", ["Code", "Description", "HQLA level"], ac_rows, {"ac_code": 0}),
-        (27, "Maturity buckets (IV-a)", ["Bucket", "Order"], mb_rows, {"mb_val": 0}),
-        (30, "Restricted buckets (IV-b)", ["PID", "Allowed bucket"], mbl_rows, {"mbl_pid": 0, "mbl_val": 1}),
+        (23, "Asset categories (III)", ["Code", "Description", "HQLA level", "App. VI group"], ac_rows, {"ac_code": 0, "ac_grp": 3}),
+        (28, "Maturity buckets (IV-a)", ["Bucket", "Order"], mb_rows, {"mb_val": 0}),
+        (31, "Restricted buckets (IV-b)", ["PID", "Allowed bucket"], mbl_rows, {"mbl_pid": 0, "mbl_val": 1}),
     ]
     for c0, title, hdr, rows, keys in blocks:
         w.put(hr - 1, c0, title, "label_b")
@@ -137,13 +143,94 @@ def sheet_appendix_lists(ctx: Ctx) -> None:
         r1 = hr + max(len(rows), 1)
         for k, off in keys.items():
             ctx.ranges[k] = rng(LISTS, get_column_letter(c0 + off), hr + 1, r1)
-    w.widths([7, 8, 34, 10, 10, 10, 10, 13, 10, 10, 2, 8, 34, 2, 8, 30, 2, 8, 30, 2, 30, 2, 9, 50, 10, 2, 16, 6, 2, 8, 16])
+    w.widths([7, 8, 34, 10, 10, 10, 10, 13, 10, 10, 2, 8, 34, 2, 8, 30, 2, 8, 30, 2, 30, 2, 9, 50, 10, 10, 2, 16, 6, 2, 8, 16])
     ws.freeze_panes = f"A{hr + 1}"
     print_setup(ws)
     protect(ws)
 
 
-# ============================================================================ Source_Rows
+# ============================================================================ data-tab amounts linked to FR2052a
+def _commitment_weights() -> tuple[float, float]:
+    """The Level 1 and Level 2A weights of the App VI committed-facility amount expression, read from lcr_mapping.csv.
+
+    Why: rule 3 of the project (no supervisory number typed into code). The
+    expression "MAX(0,Maturity Amount - SECURING_HQLA) where SECURING_HQLA =
+    Collateral Value x (1.00 if Collateral Class in {L1}; 0.85 if in {L2A}; else 0)"
+    is the amount field of the §249.32(e) rules; the two weights are taken from that text.
+    Example: the current file gives (1.0, 0.85).
+    """
+    import re
+
+    df = _ref_csv("lcr_mapping.csv")
+    for e in df["amount_field"]:
+        m = re.search(r"\(([\d.]+) if Collateral Class in \{L1\}; ([\d.]+) if in \{L2A\}", e)
+        if m:
+            return float(m.group(1)), float(m.group(2))
+    raise ValueError("lcr_mapping.csv has no committed-facility amount expression")
+
+
+def add_link_constants(ctx: Ctx, ws, row: int, col: int) -> int:
+    """Write the two committed-facility weights as named input cells on Rules; return the next free row.
+
+    Why: the LCR_Data amount formula for §249.32(e) rows uses them (Decision D-121).
+    """
+    w = Writer(ws)
+    l1, l2a = _commitment_weights()
+    for i, (nm, label, v) in enumerate((("COMMIT_L1", "Committed facility: weight of Level 1 collateral (App. VI amount field)", l1),
+                                         ("COMMIT_L2A", "Committed facility: weight of Level 2A collateral (App. VI amount field)", l2a))):
+        w.put(row + i, col, label)
+        w.put(row + i, col + 1, v, "input", "0.0000")
+        w.put(row + i, col + 2, "§249.32(e); lcr_mapping.csv")
+        ctx.names[nm] = A("Rules", get_column_letter(col + 1), row + i)
+    return row + 2
+
+
+def record_amount_formula(ctx: Ctx, amount_field: str, rid: str, rows: dict[str, int]) -> str | None:
+    """Excel formula for a data-tab row's amount, built from the record's cells on the FR2052a tab.
+
+    Why: every number must be traceable by a person (Felix, 2026-12-14;
+    Decision D-121). The data tabs used to carry the engine's amount as a value;
+    now the amount is the record's FR 2052a field (itself the sum of its source
+    rows), or the rule's amount expression applied to those fields.
+    Inputs: the rule's amount field text (as in the mapping CSV), the record id
+    and the record -> FR2052a row map. Output: formula text, or None when the
+    expression is not one of the four known kinds (the engine value then stays).
+    Examples: "Maturity Amount" gives ``=FR2052a!$N12``; "MIN(Maturity Amount,
+    Collateral Value)" gives ``=MIN(FR2052a!$N12,FR2052a!$P12)``.
+    """
+    from .. import rules as rules_mod
+
+    rr = rows.get(rid)
+    if rr is None:
+        return None
+
+    def cell(c: str) -> str | None:
+        """Reference to field ``c`` of the record on the FR2052a tab."""
+        letter = ctx.refs.get(f"rec_col:{c}")
+        return f"FR2052a!${letter}{rr}" if letter else None
+
+    try:
+        spec = rules_mod._parse_amount("workbook", amount_field)  # noqa: SLF001 - the engine's own parser
+    except rules_mod.RuleParseError:
+        return None
+    refs = [cell(c) for c in spec.columns if c != "collateral_class"]
+    if any(x is None for x in refs):
+        return None
+    if spec.kind == "field":
+        return f"=N({refs[0]})"
+    if spec.kind == "min":
+        return f"=MIN({refs[0]},{refs[1]})"
+    if spec.kind == "first_nonnull":
+        return f'=IF({refs[0]}="",N({refs[1]}),{refs[0]})'
+    if spec.kind == "commitment_net":
+        cc = cell("collateral_class")
+        if cc is None:
+            return None
+        grp = f'IFERROR(INDEX({ctx.ranges["ac_grp"]},MATCH({cc},{ctx.ranges["ac_code"]},0)),"")'
+        return f'=MAX(0,N({refs[0]})-N({refs[1]})*IF({grp}="L1",COMMIT_L1,IF({grp}="L2A",COMMIT_L2A,0)))'
+    return None
+
+
 def plan_source_ranges(ctx: Ctx) -> None:
     """Fix the Source_Rows column ranges before any tab is written, so the FR2052a tab can sum them (Decision D-120).
 
