@@ -46,6 +46,7 @@ SHEET_GUIDE = [
     ("Dashboard", "Overall EWS state, LCR / NSFR / wSTWF / ILST headline (links to the formula tabs), 29 indicators, trend charts, reconciliation status."),
     ("Config", "Firm category, average wSTWF, reserve requirement, targets (inputs); OAP / RSF adjustment looked up from the §249.30(c) / §249.105(b) tables."),
     ("FR2052a", "Every FR 2052a record of the as-of date, with formula counts of its LCR / NSFR / wSTWF rows."),
+    ("Product_Map", "How each FR 2052a product maps to the LCR, NSFR and wSTWF: products with their rules, and every Appendix VI / VII / VIII rule with its filters and counts."),
     ("Record_Checks", "Traceability of every record: Appendix I to IV checks of its fields (live formulas) and tie-out of its amounts to its source rows."),
     ("Source_Rows", "The rows (synthetic positions and derived rows) added together into each FR 2052a record, unrounded, linked to the record."),
     ("Appendix_Lists", "FR 2052a Appendix I to IV lists (products, sub-products, counterparties, collateral class, forward start, asset categories, buckets)."),

@@ -25,7 +25,7 @@ from .inputs import WorkbookInputs
 from .recon_sheet import add_count_checks, sheet_reconciliation
 
 #: Final tab order (reviewer-friendly; README first, Metadata last).
-SHEET_ORDER = ["README", "Dashboard", "Config", "FR2052a", "Record_Checks", "Source_Rows", "Appendix_Lists", "LCR_Data", "NSFR_Data", "Deriv_Data", "STWF_Data", "Rules", "LCR", "NSFR", "wSTWF",
+SHEET_ORDER = ["README", "Dashboard", "Config", "FR2052a", "Product_Map", "Record_Checks", "Source_Rows", "Appendix_Lists", "LCR_Data", "NSFR_Data", "Deriv_Data", "STWF_Data", "Rules", "LCR", "NSFR", "wSTWF",
                "Forecast", "ILST", "ILST_Daily", "Indicators", "Indicator_History", "Ratio_History", "Review", "Model_Inventory", "Issues", "Validation",
                "Reconciliation", "Audit", "Metadata"]
 
@@ -57,6 +57,7 @@ def build(inp: WorkbookInputs, with_reports: bool = True) -> tuple[Workbook, cs.
     cs.sheet_nsfr_data(ctx, rows)
     cs.sheet_deriv_data(ctx, rows)
     cs.sheet_stwf_data(ctx, rows)
+    ts.sheet_product_map(ctx)  # needs the data tabs' rule columns (Decision D-119)
     cs.sheet_lcr(ctx)
     cs.sheet_nsfr(ctx)
     cs.sheet_stwf(ctx)

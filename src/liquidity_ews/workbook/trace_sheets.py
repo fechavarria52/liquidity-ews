@@ -1,4 +1,4 @@
-"""Traceability tabs: Source_Rows, Appendix_Lists and Record_Checks.
+"""Traceability tabs: Source_Rows, Appendix_Lists, Record_Checks and Product_Map.
 
 Plain-English summary:
     Makes every FR 2052a data element traceable inside the workbook, in two
@@ -14,6 +14,13 @@ Plain-English summary:
       buckets and the firm's bucket tailoring). On Record_Checks live formulas
       test each record's field values against those lists.
 
+    * Mapping: the Product_Map tab shows how each FR 2052a product maps to the
+      LCR, NSFR and wSTWF: every mapping rule (the Fed's Appendix VI, VII and
+      VIII rows plus the engine's supplementary rules) with its filters on
+      product, sub-product, counterparty, collateral class, maturity and other
+      fields, and per product the rules that can apply and how many records
+      and data-tab rows each produced on the as-of date.
+
     Upward tracing (record to rule to ratio) is on the FR2052a, data and
     calculation tabs, so with these tabs a number can be followed from the
     Dashboard down to the rows behind a record and the appendix rule that
@@ -24,8 +31,9 @@ Regulatory basis:
     aggregation), II-a (p. 86, sub-products), II-b (p. 88, counterparty),
     II-c (p. 91, collateral class), II-d (p. 95, forward start exclusions),
     III (p. 98, asset categories), IV-a and IV-b (pp. 101 to 102, maturity
-    buckets and tailoring). Lists come from the reference CSVs
-    (``src/liquidity_ews/reference/``). Design: Decisions D-116 to D-118.
+    buckets and tailoring), VI to VIII (p. 106, the Fed staff mapping documents
+    for the LCR, wSTWF and NSFR; supplementary rules per Decision D-50). Lists come from the reference CSVs
+    (``src/liquidity_ews/reference/``). Design: Decisions D-116 to D-119.
 
 How it fits:
     Called by build.py after the FR2052a tab is written (it needs that tab's
@@ -338,4 +346,144 @@ def _register(ctx: Ctx, r0: int, r1: int) -> None:
                 f'COUNTIF({rng(CHECKS, "N", r0, r1)},"PASS")', int(tie["ties"].sum()), "count")
 
 
-__all__ = ["sheet_appendix_lists", "sheet_source_rows", "sheet_record_checks", "CHECK_COLS", "TOL_SOURCE"]
+# ============================================================================ Product_Map
+#: Mapping files and how they are labelled: (file, framework column or fixed framework, source label).
+MAP_FILES = [
+    ("lcr_mapping.csv", "LCR", "FR 2052a App. VI (LCR mapping)"),
+    ("stwf_mapping.csv", "STWF", "FR 2052a App. VII (wSTWF mapping)"),
+    ("nsfr_mapping.csv", "NSFR", "FR 2052a App. VIII (NSFR mapping)"),
+    ("supplementary_rules.csv", None, "Supplementary rule (engine, D-50)"),
+]
+FILTER_COLS = ["pid_filter", "sub_product_filter", "counterparty_filter", "collateral_class_filter", "maturity_bucket_filter", "other_field_filters"]
+
+
+def _map_rows() -> pd.DataFrame:
+    """Every mapping rule of the three Fed mapping files and the supplementary file, in one table with a framework and source column."""
+    frames = []
+    for name, fw, label in MAP_FILES:
+        df = _ref_csv(name)
+        df = df.assign(framework=df["framework"] if fw is None else fw, source=label)
+        # The LCR file names the component lcr_component, the others nsfr_component or component.
+        comp = next(c for c in ("lcr_component", "nsfr_component", "component") if c in df.columns)
+        rate = next(c for c in ("rate_or_haircut", "factor") if c in df.columns)
+        df = df.rename(columns={comp: "component_", rate: "rate_"})
+        frames.append(df[["framework", "source", "rule_id", "appendix_table_no_or_title", "component_", "cfr_cite", "description", "rate_",
+                          "fr2052a_table", *FILTER_COLS, "amount_field"]])
+    return pd.concat(frames, ignore_index=True)
+
+
+def _data_rng(ctx: Ctx, sheet: str, key: str, col: str) -> str:
+    """Range of one column of a data tab (rows 6 to the tab's last row)."""
+    return rng(sheet, col, 6, int(ctx.refs[f"{key}_r1"]))
+
+
+def sheet_product_map(ctx: Ctx) -> None:
+    """Write the Product_Map tab: how each FR 2052a product maps to the LCR, NSFR and wSTWF, rule by rule and product by product.
+
+    Why: a reviewer must see the mapping itself (which product, counterparty,
+    collateral and maturity combinations fall under which rule and cite), not
+    only the engine's result per record (Decision D-119).
+    Section A: one row per FR 2052a product with the number of records on the
+    FR2052a tab and of rows on each data tab (COUNTIF formulas), and the rules
+    that can apply to it. Section B: one row per mapping rule with its filters
+    as written in the mapping file, the rate looked up on Rules, the records the
+    engine matched (engine output) and the rows it produced on the data tabs
+    (COUNTIF formulas).
+    Example: product O.D.1 lists LCR rules LCR053 (stable retail deposits,
+    §249.32(a)(1)) and LCR054 (other retail deposits, §249.32(a)(2)); the LCR
+    rows column counts its rows on LCR_Data.
+    """
+    inp = ctx.inp
+    ws = ctx.wb.create_sheet("Product_Map")
+    w = Writer(ws)
+    w.title(f"Product_Map - how each FR 2052a product maps to the LCR, NSFR and wSTWF, as of {inp.as_of}",
+            "Rules: FR 2052a Appendix VI (LCR), VII (wSTWF) and VIII (NSFR) mapping documents (instructions p. 106; Fed staff aids, "
+            "not part of the rule), plus the engine's supplementary rules for records no Fed row covers (Decision D-50).",
+            "Filters are shown as written in the mapping files ({L1} etc. are collateral groups, LE_30D = maturity within 30 days, "
+            "NOT_IN / IN = excluded / allowed values). Counts on the data tabs are live COUNTIF formulas; 'records matched' is the engine's result.")
+    maps = _map_rows()
+    m = inp.evaluation.matches
+    act = m[m["active"]]
+    matched = act.groupby(["framework", "rule_id"])["record_id"].nunique().to_dict()
+    # Rules per product, by framework (a rule lists its products in pid_filter, separated by |).
+    per_pid: dict[tuple[str, str], list[str]] = {}
+    for fw, rid, pf in zip(maps["framework"], maps["rule_id"], maps["pid_filter"]):
+        for pid in (x.strip() for x in str(pf).split("|") if x.strip()):
+            per_pid.setdefault((pid, fw), []).append(rid)
+    rec_prod = rng("FR2052a", "C", int(ctx.refs["rec_r0"]), int(ctx.refs["rec_r1"]))
+    prod_rng = {"LCR": _data_rng(ctx, "LCR_Data", "lcr", "D"), "NSFR": _data_rng(ctx, "NSFR_Data", "nsfr", "D"),
+                "DERIV": _data_rng(ctx, "Deriv_Data", "deriv", "D"), "STWF": _data_rng(ctx, "STWF_Data", "stwf", "D")}
+    rule_rng = {"LCR": [_data_rng(ctx, "LCR_Data", "lcr", "L")], "NSFR": [_data_rng(ctx, "NSFR_Data", "nsfr", "K"), _data_rng(ctx, "Deriv_Data", "deriv", "G")],
+                "STWF": [_data_rng(ctx, "STWF_Data", "stwf", "I")]}
+
+    # Section A: products.
+    r = 5
+    w.section(r, "A. Products: records and data-tab rows per FR 2052a product, and the mapping rules that can apply", 10)
+    r += 1
+    w.header(r, 1, ["Table", "PID", "Product", "# records (FR2052a)", "# LCR rows", "# NSFR rows (incl. derivatives)", "# wSTWF rows",
+                    "LCR rules (App. VI / supplementary)", "NSFR rules (App. VIII / supplementary)", "wSTWF rules (App. VII / supplementary)"])
+    tab_of = vocab.table_of_pid()
+    pinfo = vocab.products_by_pid()
+    a0 = r + 1
+    for pid, info in pinfo.items():
+        r += 1
+        w.put(r, 1, tab_of[pid])
+        w.put(r, 2, pid)
+        w.put(r, 3, info.get("product_name", ""))
+        w.put(r, 4, f"=COUNTIF({rec_prod},$B{r})", "formula", F_INT)
+        w.put(r, 5, f"=COUNTIF({prod_rng['LCR']},$B{r})", "formula", F_INT)
+        w.put(r, 6, f"=COUNTIF({prod_rng['NSFR']},$B{r})+COUNTIF({prod_rng['DERIV']},$B{r})", "formula", F_INT)
+        w.put(r, 7, f"=COUNTIF({prod_rng['STWF']},$B{r})", "formula", F_INT)
+        for j, fw in enumerate(("LCR", "NSFR", "STWF")):
+            w.put(r, 8 + j, ", ".join(per_pid.get((pid, fw), [])) or "(none)", wrap=False)
+    a1 = r
+    ctx.rec("Mapping", "FR 2052a records counted by product on Product_Map", "FR 2052a App. I", f"SUM({rng('Product_Map', 'D', a0, a1)})",
+            int(len(inp.records)), "count")
+
+    # Section B: rules.
+    r += 2
+    w.section(r, "B. Mapping rules: filters as written in the mapping files, rate from Rules, records matched and data-tab rows", 18)
+    r += 1
+    w.header(r, 1, ["Framework", "Source", "Rule id", "Appendix table", "Component", "CFR / Y-15 cite", "Description", "2052a table", "PIDs",
+                    "Sub-product filter", "Counterparty filter", "Collateral class filter", "Maturity filter", "Other field filters", "Amount field",
+                    "Rate / factor (Rules)", "Records matched (engine)", "Rows on data tabs"])
+    b0 = r + 1
+    for d in maps.to_dict("records"):
+        r += 1
+        fw = d["framework"]
+        vals = [fw, d["source"], d["rule_id"], d["appendix_table_no_or_title"], d["component_"], d["cfr_cite"], d["description"], d["fr2052a_table"],
+                *[d[c] for c in FILTER_COLS], d["amount_field"]]
+        for j, v in enumerate(vals):
+            w.put(r, 1 + j, v or None)
+        # Rate: looked up on Rules by rule id where the rule has its own rate key; wSTWF weights sit in the Y-15 grid
+        # on Rules, so the mapping file's weight is shown as text instead.
+        if fw == "STWF":
+            w.put(r, 16, f"{d['rate_']} (Y-15 grid on Rules)" if d["rate_"] else None)
+        else:
+            w.put(r, 16, f'=IFERROR({_rate_lookup(ctx, r)},"-")', "formula", "0.00%")
+        w.put(r, 17, int(matched.get((fw, d["rule_id"]), 0)), "engine", F_INT)
+        # Rows on data tabs: NSFR lines may carry a suffix (rule*RT for the interest rule text, rule+S.B.6 for a routed
+        # adjustment), so those are counted too. Reading tip: in COUNTIF, ~* means a literal asterisk and * any text.
+        parts = []
+        for rr in rule_rng.get(fw, []):
+            parts.append(f"COUNTIF({rr},$C{r})")
+            if fw == "NSFR":
+                parts += [f'COUNTIF({rr},$C{r}&"~**")', f'COUNTIF({rr},$C{r}&"+*")']
+        w.put(r, 18, f"={'+'.join(parts)}" if parts else 0, "formula", F_INT)
+    b1 = r
+    for fw, n in (("LCR", len(inp.lcr_rows)), ("NSFR", len(inp.nsfr_rows) + len(inp.deriv_rows)), ("STWF", len(inp.stwf_rows))):
+        ctx.rec("Mapping", f"{fw} data-tab rows attributed to a mapping rule on Product_Map", "FR 2052a App. VI to VIII; D-119",
+                f'SUMIFS({rng("Product_Map", "R", b0, b1)},{rng("Product_Map", "A", b0, b1)},"{fw}")', int(n), "count")
+    ws.auto_filter.ref = f"A{b0 - 1}:R{b1}"
+    w.widths([9, 24, 14, 30, 13, 22, 40, 10, 22, 22, 26, 22, 12, 30, 14, 12, 10, 10])
+    ws.freeze_panes = f"D{a0}"
+    print_setup(ws)
+    protect(ws)
+
+
+def _rate_lookup(ctx: Ctx, r: int) -> str:
+    """Excel text that looks up the rule's rate or factor on the Rules tab by its rule id (column C of this row)."""
+    return f"INDEX({ctx.ranges['rule_rate']},MATCH($C{r},{ctx.ranges['rule_key']},0))"
+
+
+__all__ = ["sheet_appendix_lists", "sheet_source_rows", "sheet_record_checks", "sheet_product_map", "CHECK_COLS", "TOL_SOURCE"]
