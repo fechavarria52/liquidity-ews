@@ -72,6 +72,9 @@ DISCLAIMERS = [
     "The system never declares a CFP stage; any stage shown was entered by an authorised human (synthetic examples are labelled).",
     "Explanations are drafts (AI-drafted or template) and are not reviewed until a reviewer acts; they never change numbers or statuses.",
     "Review decisions in the stress window are SYNTHETIC EXAMPLES (details.synthetic = true).",
+    # Counsel register Q-001, owner option 1 (Decision D-156; internal finding FND-02).
+    "Internal early-warning dataset, not an FR 2052a filing: consolidated entity only; subsidiary HQLA / ASF limits (249.22(b)(3), 249.109(a)) "
+    "assumed non-binding (internal finding FND-02).",
 ]
 
 

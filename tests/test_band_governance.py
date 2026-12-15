@@ -117,6 +117,21 @@ def test_issues_csv_has_open_internal_finding_and_interim_control():
     assert ic.loc["IC-01", "linked_issue"] == "ISS-04" and ic.loc["IC-01", "label"] == BC.INTERIM_CONTROL_LABEL
 
 
+def test_entity_scope_finding_is_open_and_shown_everywhere():
+    """Proves that the Q-001 policy position is a standing OPEN finding FND-02 in the issues log, the docs and the report-table disclaimers."""
+    from liquidity_ews.report_tables import DISCLAIMERS
+
+    iss = pd.read_csv(DOCS / "issues_log.csv").set_index("issue_id")
+    f2 = iss.loc["FND-02"]
+    assert f2["status"].startswith("OPEN") and f2["type"] == "Internal finding" and f2["severity"] == "HIGH"
+    for cite in ("249.22(b)(3)", "249.109(a)", "249.22(b)(4)", "F-A-09", "not a filing", "treated as nil unless transferability"):
+        assert cite in f2["description"], cite
+    assert "option 3" in f2["remediation_plan"]
+    assert REG.ENTITY_FINDING_TEXT in (DOCS / "issues_log.md").read_text()
+    assert any("FND-02" in d and "not an FR 2052a filing" in d for d in DISCLAIMERS)
+    assert "FND-02" in REG.inventory().set_index("inventory_id").loc["MI-01", "linked_issues"]
+
+
 def test_ai_caveat_finding_and_interim_control_text_present_in_docs():
     """Proves that the AI scope caveat, internal finding FND-01 and interim control text appear word for word in the governance documents."""
     for f in ("model_inventory.md", "control_matrix.md"):

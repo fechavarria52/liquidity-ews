@@ -20,7 +20,7 @@ Shapes below are for as-of 2026-12-10 on the shipped synthetic data (250 dates).
 | Table | Grain | Rows x cols (2026-12-10) | Description | Source |
 | --- | --- | --- | --- | --- |
 | `table_index` | table | 28 x 7 | This index: every table, its grain, description, source and shape | - |
-| `run_info` | key | 19 x 2 | Run identity for the as-of date: run ids, threshold-set version / hash / calibration status, band parameterisation, audit head, disclaimers | results/ews/ews_run.json, config, audit log |
+| `run_info` | key | 20 x 2 | Run identity for the as-of date: run ids, threshold-set version / hash / calibration status, band parameterisation, audit head, disclaimers | results/ews/ews_run.json, config, audit log |
 | `ews_dashboard` | indicator | 29 x 30 | As-of status per indicator: computed status, governed status (beside it), value, prior, rule fired, top driver, explanation and review state | results/ews + explanations + review |
 | `ews_overall_history` | date | 250 x 17 | Overall EWS state, escalation tier, notification / authority (B.3.6), counts by status, reasons; CFP stage is never declared by the system | results/ews/ews_overall.csv |
 | `ews_status_history` | date x indicator | 7250 x 22 | Tidy indicator status history (computed status, value, prior value, rule fired, top driver) | results/ews/ews_status.csv |
@@ -45,7 +45,7 @@ Shapes below are for as-of 2026-12-10 on the shipped synthetic data (250 dates).
 | `daily_run_gates` | gate | 9 x 5 | Gate results of the daily run for the as-of date (input, reconciliation, ratios, forecast, ILST, indicators, attribution, explanations, review queue) | results/daily/2026-12-10/daily_run_gates.json |
 | `audit_summary` | event type | 11 x 3 | Audit-log record counts by event type and the hash-chain verification result | audit log |
 | `model_inventory` | component | 16 x 12 | Model inventory (docs/model_inventory.csv): classification, SR 26-2 mapping, owner / validator placeholders, limitations, compensating controls | docs/model_inventory.csv |
-| `issues_log` | issue | 10 x 12 | Risk issue register (docs/issues_log.csv) incl. the open internal findings and interim compensating controls | docs/issues_log.csv |
+| `issues_log` | issue | 11 x 12 | Risk issue register (docs/issues_log.csv) incl. the open internal findings and interim compensating controls | docs/issues_log.csv |
 | `interim_controls` | control | 1 x 10 | Interim compensating controls (docs/interim_controls.csv): IC-01 deposit-baseline band widening | docs/interim_controls.csv |
 | `control_matrix` | control | 30 x 9 | Control matrix (docs/control_matrix.csv) | docs/control_matrix.csv |
 

@@ -99,5 +99,11 @@ def test_validation_report_and_cli(generated, firm, tmp_path):
         assert chk[cid]["result"] == "PASS", chk[cid]
     assert {"model", "deterministic calculation"} <= {r["classification"] for r in js["inventory"]}
     assert any(f["finding_id"] == "F-ILST-CAL" and f["severity"] == "HIGH" for f in js["findings"])
+    # Decision D-156 (Q-001 option 1): the reporting-entity scope is a standing HIGH finding tied to FND-02,
+    # and the internal findings table (D-155) lists FND-01 and FND-02.
+    ent = [f for f in js["findings"] if f["finding_id"] == "F-ENTITY-SCOPE"]
+    assert len(ent) == 1 and ent[0]["severity"] == "HIGH" and "FND-02" in ent[0]["reference"] and "249.109(a)" in ent[0]["detail"]
+    assert {r["issue_id"] for r in js["internal_findings"]} == {"FND-01", "FND-02"}
+    assert (out / "validation_internal_findings.csv").exists() and "## 5a. Internal findings" in md
     a = AuditLog(audit_dir)
     assert a.last("VALIDATION_RUN")["actor"] == "validator-2lod" and a.verify_chain().ok

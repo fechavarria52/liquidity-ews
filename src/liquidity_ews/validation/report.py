@@ -187,13 +187,17 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
     if len(nsf):
         add("MEDIUM", "F-SENS-NSFR-100", "NSFR falls below 100% under single sensitivities", ", ".join(f"{a} {b:.1%}" for a, b in zip(nsf["sensitivity"], nsf["nsfr"])), "§249.100")
     # Step 6: standing findings that always apply: uncalibrated ILST parameters
-    # (Decision D-80), the shared code base (V-LIM-01, raised as internal finding FND-01), synthetic
-    # data (Decisions D-20 to D-29) and a pointer to the limitations table.
+    # (Decision D-80), the shared code base (V-LIM-01, raised as internal finding FND-01), the
+    # reporting-entity scope (FND-02), synthetic data (Decisions D-20 to D-29) and a pointer to the limitations table.
     add("HIGH", "F-ILST-CAL", "ILST shock parameters, haircuts, daily caps and action capacities are illustrative and uncalibrated",
         "No empirical calibration or outcomes analysis exists for the behavioural modules; results are not fit for a buffer decision until the firm calibrates and approves them.", "D-80")
     add("MEDIUM", "F-INDEP", "Validation shares the code base and data pipeline with the first line",
         "Independent re-aggregation is a separate code path but written by the same developer; a code review by an independent validator is still required. "
         f"Raised as internal finding {REG.FINDING_ID} (OPEN): {REG.FINDING_TEXT}", "V-LIM-01; " + REG.FINDING_ID)
+    # Standing finding on the reporting-entity scope (counsel register Q-001, owner option 1,
+    # Decision D-156): the subsidiary limits of 249.22(b)(3) / 249.109(a) are assumed not to bind.
+    add("HIGH", "F-ENTITY-SCOPE", REG.ENTITY_FINDING_TITLE, f"Raised as internal finding {REG.ENTITY_FINDING_ID} (OPEN): {REG.ENTITY_FINDING_TEXT}",
+        "Q-001; D-156; " + REG.ENTITY_FINDING_ID)
     add("LOW", "F-SYNTH", "All evidence is on synthetic data", "Outcomes and stability results describe the generator, not a real balance sheet.", "D-20..D-29")
     if not lims.empty:
         add("INFO", "F-LIMITS", f"{len(lims)} documented limitations / open assumptions in decisions.md", "See the limitations table.", "decisions.md")

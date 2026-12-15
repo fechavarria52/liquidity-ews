@@ -53,6 +53,19 @@ FINDING_TEXT = ("The validation module (2nd line) and the first-line engines sha
 # that branch is merged and renamed (docs/counsel/config_tab_handoff.md lists the leftovers).
 MRI_ID, MRI_TITLE, MRI_TEXT = FINDING_ID, FINDING_TITLE, FINDING_TEXT
 
+# Internal finding FND-02: reporting-entity scope (counsel register Q-001, owner option 1,
+# Decision D-156). A standing finding: it stays OPEN until the reporting-entity dimension
+# (Q-001 option 3) is built.
+ENTITY_FINDING_ID = "FND-02"
+ENTITY_FINDING_TITLE = "Consolidated-only dataset: subsidiary HQLA / ASF limits assumed non-binding; not a filing"
+ENTITY_FINDING_TEXT = (
+    "Policy position (D-156): HQLA and ASF that a consolidated subsidiary holds above its own needs are treated as nil unless "
+    "transferability to the top-tier entity is evidenced. The engine cannot apply this yet, because the data has one consolidated "
+    "reporting entity and no subsidiary net cash outflows or RSF, so the consolidated LCR and NSFR assume that the HQLA limit of "
+    "12 CFR 249.22(b)(3) and the ASF limit of 249.109(a) do not bind; the foreign-subsidiary HQLA limit of 249.22(b)(4) is not applied "
+    "either (2LOD audit finding F-A-09, open). The FR 2052a dataset is an internal early-warning dataset, not a filing: no parent-only "
+    "or material-entity submission is produced.")
+
 INTERIM_CONTROL_ID = "IC-01"
 INTERIM_CONTROL_TEXT = (f"Deposit-baseline band widening (forecast.yaml baseline.band_inflation = 1.25, parameterisation BL-2026.12-v2-conservative): "
                         f"{INTERIM_CONTROL_LABEL}.")
@@ -74,10 +87,10 @@ INVENTORY: list[dict[str, str]] = [
     {"inventory_id": "MI-01", "component": "LCR calculation engine (12 CFR 249 Subparts C-D)", "module": "liquidity_ews.lcr", "classification": "deterministic calculation",
      "sr26_2_mapping": SR26_EXCL, "sr10_6_anchor": "para 12 (liquid asset coverage ratios, target unencumbered liquid asset reserves); para 41-42 (internal controls, independent review)",
      "status": "IN USE (prototype, synthetic data)", "limitations": "Reported S.L.6 comparison not possible (not generated); App VI/VIII judgments in decisions.md",
-     "compensating_controls": "Reconciliation control ($0.01, blocks publication); lineage trace; unit tests with hand-computed values", "linked_issues": "ISS-08"},
+     "compensating_controls": "Reconciliation control ($0.01, blocks publication); lineage trace; unit tests with hand-computed values", "linked_issues": "ISS-08; " + ENTITY_FINDING_ID},
     {"inventory_id": "MI-02", "component": "NSFR calculation engine (12 CFR 249 Subparts K-L)", "module": "liquidity_ews.nsfr", "classification": "deterministic calculation",
      "sr26_2_mapping": SR26_EXCL, "sr10_6_anchor": "para 12 (funding concentrations, unstable-liability measures); para 41-42", "status": "IN USE (prototype, synthetic data)",
-     "limitations": "Reported S.L.10 comparison not possible (not generated)", "compensating_controls": "Reconciliation control; lineage trace; unit tests", "linked_issues": "ISS-08"},
+     "limitations": "Reported S.L.10 comparison not possible (not generated)", "compensating_controls": "Reconciliation control; lineage trace; unit tests", "linked_issues": "ISS-08; " + ENTITY_FINDING_ID},
     {"inventory_id": "MI-03", "component": "wSTWF engine (FR Y-15) and category determination", "module": "liquidity_ews.stwf", "classification": "deterministic calculation",
      "sr26_2_mapping": SR26_EXCL, "sr10_6_anchor": "para 25-28 (funding diversification)", "status": "IN USE (prototype)", "limitations": "Daily proxy of a quarterly average",
      "compensating_controls": "EWI-14 monitors the proxy against the next category threshold", "linked_issues": ""},
@@ -145,6 +158,15 @@ ISSUES: list[dict[str, str]] = [
                           "3) independent code and design review of the first-line engines; 4) close only on 2nd-line evidence."),
      "target_date": "before production sign-off (placeholder: 2027-03-31)", "compensating_controls": "Validation uses a separate Decimal re-aggregation path and reads no first-line outputs (partial mitigation only)",
      "linked_inventory": "MI-15"},
+    {"issue_id": ENTITY_FINDING_ID, "type": FINDING_TYPE, "severity": "HIGH", "title": ENTITY_FINDING_TITLE, "description": ENTITY_FINDING_TEXT,
+     "source": "Counsel register Q-001 (CHANGE, materiality High; audit finding F-A-09 open); owner decision option 1 (D-156)", "status": "OPEN (standing)",
+     "remediation_plan": ("Planned later step (Q-001 option 3): add a reporting-entity dimension (consolidated, parent-only, each material entity), "
+                          "subsidiary net cash outflows and RSF for every consolidated subsidiary holding HQLA or ASF (incl. foreign subsidiaries "
+                          "for 249.22(b)(4) and 249.109(a)), and derive S.L.1 / S.L.2 / S.L.7 / S.L.8; the firm confirms the material-entity "
+                          "list, each bank subsidiary's charter and the transferability evidence."),
+     "target_date": "placeholder: after the reporting-entity dimension is built (Q-001 option 3)",
+     "compensating_controls": "Policy position recorded (D-156); the finding is shown in the issues log, the validation report and the report tables",
+     "linked_inventory": "MI-01; MI-02"},
     {"issue_id": "ISS-02", "type": "Validation finding", "severity": "HIGH", "title": "ILST parameters uncalibrated",
      "description": "ILST shock parameters, haircuts, daily caps and action capacities are illustrative and uncalibrated (F-ILST-CAL).", "source": "F-ILST-CAL",
      "status": "OPEN", "remediation_plan": "Calibrate to firm data and approved stress scenarios; CRO approval (252.35(a)(7)(ii)); re-validate.", "target_date": "placeholder: 2027-06-30",
