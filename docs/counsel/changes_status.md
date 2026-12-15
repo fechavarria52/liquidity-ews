@@ -48,3 +48,19 @@ Test added: `test_reference.py::test_regulatory_parameters_are_cited_and_used_by
 - `audit verify`: OK, 908 records.
 - Headline figures before and after: `docs/counsel/before_after.md`.
 
+
+## Owner decisions on Q-001, Q-058, Q-064, Q-067 and the MRI rename (branch `counsel-owner-items`)
+
+Updated after every commit. Decisions D-155 onward, section "Owner decisions on the counsel
+items" of `docs/decisions.md`. User-entered fields for the workbook Config sheet:
+`docs/counsel/config_tab_handoff.md`.
+
+| Item | Status | Decision | Files | Tests added | Effect on ratios |
+|---|---|---|---|---|---|
+| A. MRI-01 renamed to internal finding FND-01 | done | D-155 | controls/registers.py, validation/report.py, report_tables.py, docs (issues log, model inventory, control matrix, methodology, reading_the_code, report_tables, step4_status, decisions, owner_decisions_needed), counsel register note | test_band_governance.py: rename asserts (no MRI / MRA id, FND-01 OPEN, section 5a wording) | none |
+| B. Q-001 option 1 | pending | | | | |
+| C. Q-064 option 2 (limits layer) | pending | | | | |
+| D. Q-067 option 3 (use limit, recalibration) | pending | | | | |
+| E. Q-058 option 3 (buffer concentration) | pending | | | | |
+| F. EWI-14 re-tune proposal | pending | | | | |
+| G. Handoff file | pending | | | | |
