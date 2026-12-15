@@ -433,6 +433,11 @@ def sheet_source_mappings(ctx: Ctx) -> None:
         fm = sc.field_map(f)
         block(f, f"{system} to FR 2052a {f}", "FR 2052a " + cites.get(f, "field definition") + f"; file {files.get(f, 'reference/field_values.csv')}",
               ["Code", "Front-office description", f"FR 2052a {f}"], [list(x) for x in fm[["code", "source_description", "value"]].itertuples(index=False)])
+    # Which table has which field, so every formula in a column can decide for itself that a field
+    # does not apply and return "" (Felix, 2026-12-15; Decision D-126).
+    block("fields", "FR 2052a fields by table (a field not listed for a table returns blank)", "FR 2052a App. I p. 80; file reference/fields.csv",
+          ["Table", "Field"], [[t, c] for t in vocab.tables() for c in ("table", *schema.table_columns(t))])
+    ctx.ranges["fa_tab"], ctx.ranges["fa_field"] = ctx.ranges["map:fields:0"], ctx.ranges["map:fields:1"]
     term = [b for b in buckets.BUCKETS if b not in (buckets.OPEN, buckets.PERPETUAL)]
     block("bucket", "Days to maturity to FR 2052a maturity bucket (TERM items; OPEN gives Open, PERPETUAL gives Perpetual)",
           "FR 2052a App. IV-a p. 101; file reference/maturity_buckets.csv", ["Bucket", "From day", "To day"], [[b, *buckets.bucket_range(b)] for b in term])
@@ -440,6 +445,11 @@ def sheet_source_mappings(ctx: Ctx) -> None:
     ws.freeze_panes = "A6"
     print_setup(ws)
     protect(ws)
+
+
+def applies(ctx: Ctx, table_cell: str, field: str) -> str:
+    """Excel test: TRUE when the table in ``table_cell`` has ``field`` (the fields-by-table list on Source_Mappings, D-126)."""
+    return f'COUNTIFS({ctx.ranges["fa_tab"]},{table_cell},{ctx.ranges["fa_field"]},"{field}")>0'
 
 
 def _lookup(ctx: Ctx, key: str, code_cell: str, out_col: int) -> str:
@@ -519,7 +529,7 @@ def source_amount_formula(ctx: Ctx, column: str, r: int) -> str | None:
     if key not in ctx.ranges:
         return None
     col, rid = ctx.ranges[key], ctx.ranges["src_rid"]
-    return f'=IF(COUNTIFS({rid},$B{r},{col},"<>")=0,"",ROUND(SUMIFS({col},{rid},$B{r}),2))'
+    return f'=IF(NOT({applies(ctx, f"$A{r}", column)}),"",IF(COUNTIFS({rid},$B{r},{col},"<>")=0,"",ROUND(SUMIFS({col},{rid},$B{r}),2)))'
 
 
 def record_field_formula(ctx: Ctx, f: str, r: int, first_row_cell: str) -> str | None:
@@ -534,7 +544,9 @@ def record_field_formula(ctx: Ctx, f: str, r: int, first_row_cell: str) -> str |
     if col is None:
         return None
     v = f"INDEX({col},{first_row_cell})"
-    return f'=IF({v}="","",{v})'
+    if f in ("table", "product"):
+        return f'=IF({v}="","",{v})'
+    return f'=IF(NOT({applies(ctx, f"$A{r}", f)}),"",IF({v}="","",{v}))'
 
 
 def sheet_source_rows(ctx: Ctx, rows: dict[str, int]) -> None:
@@ -579,7 +591,11 @@ def sheet_source_rows(ctx: Ctx, rows: dict[str, int]) -> None:
                 _, _, sheet, col, idk = next(x for x in _LOOKUPS if x[0] == k)
                 w.put(r, c, _master_value(ctx, sheet, col, f"${ctx.refs['srcc_col:' + idk]}{r}"), "formula", F_DATE if k.endswith("_date") else None)
             elif kind == "derived":
-                w.put(r, c, _derived_formula(ctx, k, r) if k in cols else '=""', "formula")
+                # One formula for the whole column (D-126): it returns "" itself when the row's table lacks the field.
+                f = _derived_formula(ctx, k, r)
+                if k != "table":
+                    f = f'=IF(NOT({applies(ctx, "$" + ctx.refs["srcf_col:table"] + str(r), k)}),"",{f[1:]})'
+                w.put(r, c, f, "formula")
             elif k == "fields_key":
                 w.put(r, c, "=" + _joined([f"${ctx.refs[('srcf_col:' if f in _DERIVED else 'srcc_col:') + f]}{r}" for f in sc.DERIVED_ORDER]), "formula")
             elif k == "key_ok":
@@ -624,62 +640,56 @@ def _lk(ctx: Ctx, key: str, r: int) -> str:
 
 
 def _check_formulas(ctx: Ctx, table: str, r: int) -> dict[str, str]:
-    """The Appendix check formulas of one record row, written for the fields its table has.
+    """The Appendix check formulas of one record row: the same formula for every record in a column (Decision D-126).
 
     Why: each formula repeats one step of the engine's validation (schema.validate
-    steps 2 and 5 to 10) so the two can be reconciled (Decision D-117).
-    A check that does not apply to the table shows "n/a".
+    steps 2 and 5 to 10) so the two can be reconciled (Decision D-117). A
+    formula shows "n/a" itself when the record's table has no such field, using
+    the fields-by-table list on Source_Mappings, so no cell holds a typed "n/a".
+    ``table`` is kept for the caller's interface; the formulas do not depend on it.
     Example: an O.D record has no Sub-product field, so its column E shows "n/a".
     """
-    cols = set(schema.table_columns(table))
-
     def fld(c: str) -> str:
         """Reference to this record's value of field ``c`` on the FR2052a tab ("" if the tab has no such column)."""
         letter = ctx.refs.get(f"rec_col:{c}")
         return f"FR2052a!${letter}{r}" if letter else '""'
 
     R = ctx.ranges
+    has = lambda c: applies(ctx, f"$A{r}", c)  # noqa: E731 - Reading tip: lambda is a one-line function
     gate = f'$D{r}<>"OK","n/a"'
     out = {"product": f'=IF(COUNTIFS({R["ap_tab"]},$A{r},{R["ap_pid"]},$C{r})>0,"OK","FAIL")'}
     # Step 1 (II-a): sub-product required, allowed for the product, or absent.
-    if "sub_product" in cols:
-        sp = fld("sub_product")
-        out["sub_product"] = (f'=IF({gate},IF({_lk(ctx, "ap_spreq", r)}="Y",IF({sp}="","FAIL",IF(COUNTIFS({R["sp_pid"]},$C{r},{R["sp_val"]},{sp})>0,"OK","FAIL")),'
-                              f'IF({sp}="","OK","FAIL")))')
-    if "sub_product2" in cols:
-        s2 = fld("sub_product2")
-        out["sub_product2"] = (f'=IF({gate},IF({_lk(ctx, "ap_sp2req", r)}="Y",IF({s2}="","FAIL",IF(COUNTIFS({R["sp2_pid"]},$C{r},{R["sp2_val"]},{s2})>0,"OK","FAIL")),'
-                               f'IF({s2}="","OK","FAIL")))')
+    sp = fld("sub_product")
+    out["sub_product"] = (f'=IF(NOT({has("sub_product")}),"n/a",IF({gate},IF({_lk(ctx, "ap_spreq", r)}="Y",IF({sp}="","FAIL",'
+                          f'IF(COUNTIFS({R["sp_pid"]},$C{r},{R["sp_val"]},{sp})>0,"OK","FAIL")),IF({sp}="","OK","FAIL"))))')
+    s2 = fld("sub_product2")
+    out["sub_product2"] = (f'=IF(NOT({has("sub_product2")}),"n/a",IF({gate},IF({_lk(ctx, "ap_sp2req", r)}="Y",IF({s2}="","FAIL",'
+                           f'IF(COUNTIFS({R["sp2_pid"]},$C{r},{R["sp2_val"]},{s2})>0,"OK","FAIL")),IF({s2}="","OK","FAIL"))))')
     # Step 2 (II-b): counterparty required, a valid value, in the product's group; VRDN only for O.O.5.
-    if "counterparty" in cols:
-        cp = fld("counterparty")
-        out["counterparty"] = (f'=IF({gate},IF(AND({_lk(ctx, "ap_cpreq", r)}="Y",{cp}=""),"FAIL",IF({cp}="","OK",IF(COUNTIF({R["cpv"]},{cp})=0,"FAIL",'
-                               f'IF(AND({_lk(ctx, "ap_cplist", r)}="Y",COUNTIFS({R["cp_pid"]},$C{r},{R["cp_val"]},{cp})=0),"FAIL",'
-                               f'IF(AND({cp}="Municipalities for VRDN Structures",$C{r}<>"O.O.5"),"FAIL","OK"))))))')
+    cp = fld("counterparty")
+    out["counterparty"] = (f'=IF(NOT({has("counterparty")}),"n/a",IF({gate},IF(AND({_lk(ctx, "ap_cpreq", r)}="Y",{cp}=""),"FAIL",IF({cp}="","OK",'
+                           f'IF(COUNTIF({R["cpv"]},{cp})=0,"FAIL",IF(AND({_lk(ctx, "ap_cplist", r)}="Y",COUNTIFS({R["cp_pid"]},$C{r},{R["cp_val"]},{cp})=0),"FAIL",'
+                           f'IF(AND({cp}="Municipalities for VRDN Structures",$C{r}<>"O.O.5"),"FAIL","OK")))))))')
     # Step 3 (II-c and III): collateral class required / not applicable / dependent, and a valid asset category.
-    if "collateral_class" in cols:
-        cc = fld("collateral_class")
-        st = _lk(ctx, "ap_cc", r)
-        dep = "\"OK\""
-        if "collateral_value" in cols:
-            cv = fld("collateral_value")
-            dep = f'IF(AND({st}="Dependent",{cc}<>"",{cv}=""),"FAIL",IF(AND({st}="Dependent",{cc}="",{cv}<>""),"FAIL","OK"))'
-        out["collateral_class"] = (f'=IF({cc}<>"",IF(COUNTIF({R["ac_code"]},{cc})=0,"FAIL",IF({gate},IF({st}="Not Applicable","FAIL",{dep}))),'
-                                   f'IF({gate},IF({st}="Required","FAIL",{dep})))')
+    # The Dependent test uses Collateral Value only in tables that have that field.
+    cc, cv = fld("collateral_class"), fld("collateral_value")
+    st = _lk(ctx, "ap_cc", r)
+    dep = f'IF(NOT({has("collateral_value")}),"OK",IF(AND({st}="Dependent",{cc}<>"",{cv}=""),"FAIL",IF(AND({st}="Dependent",{cc}="",{cv}<>""),"FAIL","OK")))'
+    out["collateral_class"] = (f'=IF(NOT({has("collateral_class")}),"n/a",IF({cc}<>"",IF(COUNTIF({R["ac_code"]},{cc})=0,"FAIL",'
+                               f'IF({gate},IF({st}="Not Applicable","FAIL",{dep}))),IF({gate},IF({st}="Required","FAIL",{dep}))))')
     # Step 4 (II-d): forward start excluded, required, complete; bucket valid and not Perpetual.
-    if "forward_start_amount" in cols and "forward_start_bucket" in cols:
-        fa, fb = fld("forward_start_amount"), fld("forward_start_bucket")
-        fs = _lk(ctx, "ap_fs", r)
-        out["forward_start"] = (f'=IF(({fa}="")<>({fb}=""),"FAIL",IF({fb}="Perpetual","FAIL",IF(AND({fb}<>"",COUNTIF({R["mb_val"]},{fb})=0),"FAIL",'
-                                f'IF({gate},IF(AND({fs}="N",OR({fa}<>"",{fb}<>"")),"FAIL",IF(AND({fs}="Required",OR({fa}="",{fb}="")),"FAIL","OK"))))))')
-    elif table == "S.FX":
-        fb, a1, a2 = fld("forward_start_bucket"), fld("forward_start_amount_currency1"), fld("forward_start_amount_currency2")
-        out["forward_start"] = (f'=IF({fb}="","OK",IF(AND({a1}="",{a2}=""),"FAIL",IF(COUNTIF({R["mb_val"]},{fb})=0,"FAIL","OK")))')
+    # S.FX has its own forward start fields (one amount per currency leg).
+    fa, fb = fld("forward_start_amount"), fld("forward_start_bucket")
+    a1, a2 = fld("forward_start_amount_currency1"), fld("forward_start_amount_currency2")
+    fs = _lk(ctx, "ap_fs", r)
+    normal = (f'IF(({fa}="")<>({fb}=""),"FAIL",IF({fb}="Perpetual","FAIL",IF(AND({fb}<>"",COUNTIF({R["mb_val"]},{fb})=0),"FAIL",'
+              f'IF({gate},IF(AND({fs}="N",OR({fa}<>"",{fb}<>"")),"FAIL",IF(AND({fs}="Required",OR({fa}="",{fb}="")),"FAIL","OK"))))))')
+    fx = f'IF({fb}="","OK",IF(AND({a1}="",{a2}=""),"FAIL",IF(COUNTIF({R["mb_val"]},{fb})=0,"FAIL","OK")))'
+    out["forward_start"] = (f'=IF($A{r}="S.FX",{fx},IF(NOT(AND({has("forward_start_amount")},{has("forward_start_bucket")})),"n/a",{normal}))')
     # Step 5 (IV-a and IV-b): bucket is an Appendix IV-a value and allowed by the firm's tailoring.
-    if "maturity_bucket" in cols:
-        mb = fld("maturity_bucket")
-        out["maturity_bucket"] = (f'=IF({mb}="","OK",IF(COUNTIF({R["mb_val"]},{mb})=0,"FAIL",IF($D{r}<>"OK","OK",'
-                                  f'IF(AND({_lk(ctx, "ap_mb", r)}="LIST",COUNTIFS({R["mbl_pid"]},$C{r},{R["mbl_val"]},{mb})=0),"FAIL","OK"))))')
+    mb = fld("maturity_bucket")
+    out["maturity_bucket"] = (f'=IF(NOT({has("maturity_bucket")}),"n/a",IF({mb}="","OK",IF(COUNTIF({R["mb_val"]},{mb})=0,"FAIL",IF($D{r}<>"OK","OK",'
+                              f'IF(AND({_lk(ctx, "ap_mb", r)}="LIST",COUNTIFS({R["mbl_pid"]},$C{r},{R["mbl_val"]},{mb})=0),"FAIL","OK")))))')
     return out
 
 
@@ -729,6 +739,7 @@ def sheet_record_checks(ctx: Ctx, rows: dict[str, int]) -> None:
     recs = inp.records.sort_values(["table", "record_id"]).reset_index(drop=True)
     r0 = hr + 1
     amt_of = {t: [c for c in schema.numeric_columns(t) if c != "risk_weight"] for t in vocab.tables()}
+    all_amt = sorted(set().union(*amt_of.values()))
     stored = inp.records.set_index("record_id")
     for i, (t, rid) in enumerate(zip(recs["table"], recs["record_id"])):
         r = r0 + i
@@ -738,14 +749,15 @@ def sheet_record_checks(ctx: Ctx, rows: dict[str, int]) -> None:
         w.put(r, 3, f"=FR2052a!C{r}", "link")
         forms = _check_formulas(ctx, t, r)
         for j, (k, _, _) in enumerate(CHECK_COLS):
-            w.put(r, 4 + j, forms.get(k, "n/a"), "formula" if k in forms else "label")
+            w.put(r, 4 + j, forms[k], "formula")
         w.put(r, 11, f'=IF(COUNTIF(D{r}:J{r},"FAIL")=0,"PASS","FAIL")', "check")
         if has_src:
             w.put(r, 12, f"=COUNTIF({ctx.ranges['src_rid']},$B{r})", "formula", F_INT)
-            # Step 6: rebuild each amount field from the source rows (SUMIFS) and take the largest gap.
+            # Step 6: rebuild each amount field from the source rows (SUMIFS) and take the largest gap; every
+            # amount field is in the formula so the column has one formula (D-126).
             # N() turns a blank reported field into 0, the same as SUMIFS over blank source cells.
             gaps = [f"ABS(SUMIFS({ctx.ranges['src:' + c]},{ctx.ranges['src_rid']},$B{r})-N(FR2052a!${ctx.refs['rec_col:' + c]}{r}))"
-                    for c in amt_of[t] if f"src:{c}" in ctx.ranges and f"rec_col:{c}" in ctx.refs]
+                    for c in all_amt if f"src:{c}" in ctx.ranges and f"rec_col:{c}" in ctx.refs]
             w.put(r, 13, f"=MAX({','.join(gaps)})" if gaps else 0, "formula", F_SCI)
             w.put(r, 14, f'=IF(AND(L{r}>0,M{r}<=TOL_SOURCE),"PASS","FAIL")', "check")
             w.put(r, 15, f'=IF(AND(K{r}="PASS",N{r}="PASS",R{r}="PASS",T{r}="PASS"),"PASS","FAIL")', "check")
@@ -754,7 +766,8 @@ def sheet_record_checks(ctx: Ctx, rows: dict[str, int]) -> None:
             cols = [c for c in amt_of[t] if f"rec_col:{c}" in ctx.refs]
             tot = float(pd.to_numeric(stored.loc[rid, cols], errors="coerce").fillna(0.0).sum()) if cols else 0.0
             w.put(r, 16, tot, "engine", F_USD)
-            w.put(r, 17, "=" + ("+".join(f"N(FR2052a!${ctx.refs['rec_col:' + c]}{r})" for c in cols) or "0"), "formula", F_USD)
+            # One formula for the column (D-126): all amount fields; those the table lacks are blank, so N() gives 0.
+            w.put(r, 17, "=" + "+".join(f"N(FR2052a!${ctx.refs['rec_col:' + c]}{r})" for c in all_amt if f"rec_col:{c}" in ctx.refs), "formula", F_USD)
             w.put(r, 18, f'=IF(ABS(Q{r}-P{r})<=1E-8,"PASS","FAIL")', "check")
             # Step 8: the FR 2052a fields mapped from the front-office rows (D-122) against the stored file, joined.
             w.put(r, 19, stored_fields_key(stored.loc[rid], t), "engine")

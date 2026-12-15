@@ -332,6 +332,10 @@ def sheet_records(ctx: Ctx) -> None:
     ctx.ranges["rec_table"] = rng("FR2052a", "A", r0, r1)
     ctx.ranges["rec_id"] = rng("FR2052a", "B", r0, r1)
     ctx.refs["rec_r0"] = str(r0)
+    # The block of FR 2052a field columns and its header row, so a data tab can find a field by name (D-126).
+    last = get_column_letter(8 + len(raw_cols))
+    ctx.ranges["rec_block"] = f"FR2052a!$I${r0}:${last}${r1}"
+    ctx.ranges["rec_hdr"] = f"FR2052a!$I${hr}:${last}${hr}"
     # Column letter of every FR 2052a field on this tab, for the Record_Checks tab (Decision D-117).
     for j, c in enumerate(raw_cols):
         ctx.refs[f"rec_col:{c}"] = get_column_letter(9 + j)
@@ -349,7 +353,7 @@ def sheet_records(ctx: Ctx) -> None:
     if linked:
         w.header(hr, hc, ["First source row (MATCH on Source_Rows)", "FR 2052a fields (joined, for Source_Rows check)"])
     amount_cols_of = {t: {c for c in schema.numeric_columns(t) if c != "risk_weight"} for t in vocab.tables()}
-    cols_of = {t: set(schema.table_columns(t)) for t in vocab.tables()}
+    all_amount_cols = set().union(*amount_cols_of.values())
     for i, rec in enumerate(recs.itertuples(index=False)):
         r = r0 + i
         d = rec._asdict()
@@ -366,16 +370,15 @@ def sheet_records(ctx: Ctx) -> None:
         w.put(r, 4, f"=COUNTIF({lr},B{r})", "formula", F_INT)
         w.put(r, 5, f"=COUNTIF({nr},B{r})+COUNTIF({dr},B{r})", "formula", F_INT)
         w.put(r, 6, f"=COUNTIF({sr},B{r})", "formula", F_INT)
-        _eng(w, r, 7, d["other_treatment"])
+        _eng(w, r, 7, d["other_treatment"])  # engine column: a value, empty when the engine has none (D-126)
         w.put(r, 8, f'=IF(AND(D{r}+E{r}+F{r}=0,G{r}=""),1,0)', "formula", F_INT)
         for j, c in enumerate(raw_cols):
             v = d[c]
             if not linked:
                 w.put(r, 9 + j, v, "label", F_USD if isinstance(v, float) and c not in ("risk_weight",) else None)
-            elif c not in cols_of[t]:
-                # The record's table has no such field: blank by formula (Felix, 2026-12-14; D-123).
-                w.put(r, 9 + j, '=""', "formula")
-            elif c in amount_cols_of[t]:
+            elif c in all_amount_cols:
+                # One formula for the whole column (D-126): blank when the record's table lacks the field
+                # or no source row has a value, else the sum of the record's source rows (D-120).
                 # Amount: the sum of the record's source rows rounded to 0.01 (Appendix I aggregation; D-120).
                 w.put(r, 9 + j, source_amount_formula(ctx, c, r), "formula", F_USD)
             else:
@@ -439,21 +442,75 @@ def _rate_formula(ctx: Ctx, key_cell: str) -> str:
     return f"INDEX({ctx.ranges['rule_rate']},MATCH({key_cell},{ctx.ranges['rule_key']},0))"
 
 
-def _linked_amount(ctx: Ctx, w: Writer, r: int, c: int, d: dict, rows: dict[str, int], check_col: int) -> None:
-    """Write a data row's amount as a formula over the record's FR2052a cells, with the engine value beside it (Decision D-121).
+#: Helper columns at the end of each data tab (Decision D-126): the record's position on FR2052a
+#: and the rule's amount expression split into a kind and up to two field names.
+HELPER_HEADERS = ["FR2052a position (MATCH on record id)", "Amount kind (rule)", "Amount field 1 (rule)", "Amount field 2 (rule)"]
+
+
+def _amount_spec(amount_field: str) -> tuple[str, str | None, str | None] | None:
+    """The rule's amount expression as (kind, field 1, field 2), read with the engine's own parser; None if it cannot be read.
+
+    Example: "MIN(Maturity Amount, Collateral Value)" gives ("min", "maturity_amount", "collateral_value").
+    """
+    from .. import rules as rules_mod
+
+    try:
+        spec = rules_mod._parse_amount("workbook", amount_field)  # noqa: SLF001 - the engine's own parser
+    except rules_mod.RuleParseError:
+        return None
+    cols = [c for c in spec.columns if c != "collateral_class"]
+    return spec.kind, (cols[0] if cols else None), (cols[1] if len(cols) > 1 else None)
+
+
+def _uniform_amount(ctx: Ctx, r: int, h: int) -> str:
+    """One amount formula for every row of a data tab (D-121, D-126), driven by the helper columns from column ``h``.
+
+    It finds the record's row on FR2052a (helper ``h``), then each amount field
+    by its name in the FR2052a header row, and applies the rule's kind:
+    field = the field; min = the smaller of two fields; first_nonnull = the
+    first field if filled, else the second; commitment_net = the committed
+    amount less the HQLA securing it at the Level 1 / Level 2A weights.
+    """
+    pos, kind, f1, f2 = (f"${get_column_letter(h + i)}{r}" for i in range(4))
+    blk, hdr = ctx.ranges["rec_block"], ctx.ranges["rec_hdr"]
+    x1 = f"INDEX({blk},{pos},MATCH({f1},{hdr},0))"
+    x2 = f"INDEX({blk},{pos},MATCH({f2},{hdr},0))"
+    cc = f"INDEX({rng('FR2052a', ctx.refs['rec_col:collateral_class'], int(ctx.refs['rec_r0']), int(ctx.refs['rec_r1']))},{pos})"
+    grp = f'IFERROR(INDEX({ctx.ranges["ac_grp"]},MATCH({cc},{ctx.ranges["ac_code"]},0)),"")'
+    return (f'IF({kind}="field",N({x1}),IF({kind}="min",MIN({x1},{x2}),IF({kind}="first_nonnull",IF({x1}="",N({x2}),{x1}),'
+            f'IF({kind}="commitment_net",MAX(0,N({x1})-N({x2})*IF({grp}="L1",COMMIT_L1,IF({grp}="L2A",COMMIT_L2A,0))),NA()))))')
+
+
+def _helpers(ctx: Ctx, w: Writer, r: int, h: int, amount_field: str) -> bool:
+    """Write the helper columns of one data row; False if the amount expression cannot be read (the engine value then stays)."""
+    spec = _amount_spec(amount_field)
+    w.put(r, h, f"=MATCH($C{r},{ctx.ranges['rec_id']},0)", "formula", F_INT)
+    if spec is None:
+        for i in range(1, 4):
+            w.put(r, h + i, None, "engine")
+        return False
+    for i, v in enumerate(spec, start=1):
+        w.put(r, h + i, v, "engine")
+    return True
+
+
+def _linked_amount(ctx: Ctx, w: Writer, r: int, c: int, d: dict, rows: dict[str, int], check_col: int, h: int, fx_cell: str | None = None,
+                   engine_value: float | None = None, amount_field: str | None = None) -> None:
+    """Write a data row's amount as the column's one formula over the record's FR2052a cells, with the engine value beside it (D-121, D-126).
 
     Why: the chain from source rows to ratio must be live end to end so a
-    person can audit it. The engine's own amount is kept in ``check_col``
-    (purple) and the next column checks the two agree to 1E-08.
+    person can audit it, and every row of the column carries the same formula.
+    The engine's own amount is kept in ``check_col`` (purple) and the next
+    column checks the two agree to 1E-08. ``fx_cell`` multiplies by the FX rate
+    (wSTWF keeps USD amounts only).
     """
-    from .trace_sheets import record_amount_formula
-
-    f = record_amount_formula(ctx, str(d.get("amount_field") or ""), d["record_id"], rows)
-    eng = float(d["amount"])
-    if f is None:
-        w.put(r, c, eng, "engine", F_USD)
+    eng = float(d["amount"] if engine_value is None else engine_value)
+    ok = ctx.fo is not None and _helpers(ctx, w, r, h, str(amount_field if amount_field is not None else d.get("amount_field") or ""))
+    if ok:
+        f = _uniform_amount(ctx, r, h)
+        w.put(r, c, f"=({f})*{_fx_formula(ctx, fx_cell)}" if fx_cell else f"={f}", "formula", F_USD)
     else:
-        w.put(r, c, f, "formula", F_USD)
+        w.put(r, c, eng, "engine", F_USD)
     w.put(r, check_col, eng, "engine", F_USD)
     col = get_column_letter(c)
     w.put(r, check_col + 1, f'=IF(ABS({col}{r}-{get_column_letter(check_col)}{r})<=1E-8,"PASS","FAIL")', "check")
@@ -464,7 +521,7 @@ def _link_checks(ctx: Ctx, ws, sheet: str, check_col: int, r1: int, amount_col: 
     from .styles import pass_fail
 
     w = Writer(ws)
-    w.header(5, check_col, ["Engine amount (check)", "Linked = engine"])
+    w.header(5, check_col, ["Engine amount (check)", "Linked = engine"] + HELPER_HEADERS)
     res = get_column_letter(check_col + 1)
     if r1 >= 6:
         pass_fail(ws, f"{res}6:{res}{r1}")
@@ -475,51 +532,38 @@ def _link_checks(ctx: Ctx, ws, sheet: str, check_col: int, r1: int, amount_col: 
 
 
 def _eng(w: Writer, r: int, c: int, v: Any, fmt: str | None = None) -> None:
-    """Write an engine-assigned value (purple), or ``=""`` when the engine has none, so a blank is visibly a result (Felix, 2026-12-14; D-123)."""
-    if v is None or (isinstance(v, float) and np.isnan(v)) or v == "":
-        w.put(r, c, '=""', "formula")
-    else:
-        w.put(r, c, v, "engine", fmt)
+    """Write an engine-assigned value (purple); a blank value is an empty purple cell.
 
-
-def _desc_cells(ctx: Ctx, w: Writer, r: int, c0: int, d: dict, keys: list[str], rows: dict[str, int]) -> None:
-    """Write a data row's descriptive columns as links to the record's FR2052a cells, blank by formula when empty (Decisions D-122, D-123).
-
-    Why: every data element must be traceable (Felix, 2026-12-14). The engine's
-    value is kept only where it differs from the record's own field, which
-    happens for S.B adjustments routed to a referenced product (D-64) or a
-    derived row with no record; such a cell stays purple (engine-assigned).
-    ``currency`` falls back to USD when the record has none, like the engine.
-    Example: a deposit row's Counterparty cell is ``=IF(FR2052a!$U812="","",FR2052a!$U812)``.
+    Why: a column is either all values or all the same formula (Felix,
+    2026-12-15; Decision D-126), so an engine column never holds ``=""``.
     """
-    rr = rows.get(d.get("record_id"))
-    if ctx.rec_by_id is None:
-        ctx.rec_by_id = ctx.inp.records.set_index("record_id")
-    rec = ctx.rec_by_id
+    blank = v is None or (isinstance(v, float) and np.isnan(v)) or v == ""
+    w.put(r, c, None if blank else v, "engine", fmt)
 
-    def norm(v: Any) -> Any:
-        """Blank (None, NaN, "") as None, so engine and record values compare."""
-        return None if v is None or (isinstance(v, float) and np.isnan(v)) or v == "" else v
 
+def _desc_cells(ctx: Ctx, w: Writer, r: int, c0: int, d: dict, keys: list[str], rows: dict[str, int], h: int) -> None:
+    """Write a data row's descriptive columns: the same lookup formula in every row, reading the record's FR2052a cell (D-122, D-126).
+
+    Why: every data element must be traceable (Felix, 2026-12-14) and every
+    row of a column must carry the same formula (Felix, 2026-12-15). The
+    record's position on FR2052a is in helper column ``h``. ``currency`` falls
+    back to USD when the record has none, like the engine.
+    Example: Counterparty is ``=IF(INDEX(FR2052a!$U$6:$U$1857,$AA6)="","",INDEX(...))``.
+    """
+    pos = f"${get_column_letter(h)}{r}"
+    r0, r1 = int(ctx.refs["rec_r0"]), int(ctx.refs["rec_r1"])
     for j, k in enumerate(keys):
         c = c0 + j
-        eng = _fx_cur(d.get(k)) if k == "currency" else norm(d.get(k))
         letter = {"table": "A", "record_id": "B", "product": "C"}.get(k) or ctx.refs.get(f"rec_col:{k}")
-        if rr is None or letter is None or ctx.fo is None:
-            w.put(r, c, eng if eng is not None else '=""', "engine" if eng is not None else "formula")
+        if k == "record_id":
+            w.put(r, c, d[k])
             continue
-        recv = norm(rec.loc[d["record_id"], k]) if k in rec.columns else None
-        if k == "currency":
-            recv = _fx_cur(recv)
-        ref = f"FR2052a!${letter}{rr}"
-        if recv != eng:
-            w.put(r, c, eng if eng is not None else '=""', "engine" if eng is not None else "formula")
-        elif k == "record_id":
-            w.put(r, c, eng)
-        elif k == "currency":
-            w.put(r, c, f'=IF({ref}="","USD",{ref})', "link")
-        else:
-            w.put(r, c, f'=IF({ref}="","",{ref})', "link")
+        if letter is None or ctx.fo is None:
+            v = d.get(k)
+            w.put(r, c, _fx_cur(v) if k == "currency" else (None if v is None or (isinstance(v, float) and np.isnan(v)) else v), "engine")
+            continue
+        v = f"INDEX({rng('FR2052a', letter, r0, r1)},{pos})"
+        w.put(r, c, f'=IF({v}="",{chr(34) + "USD" + chr(34) if k == "currency" else chr(34) * 2},{v})', "link")
 
 
 def sheet_lcr_data(ctx: Ctx, rows: dict[str, int]) -> None:
@@ -542,14 +586,14 @@ def sheet_lcr_data(ctx: Ctx, rows: dict[str, int]) -> None:
         r = 6 + i
         w.put(r, 1, i + 1, "label", F_INT)
         _desc_cells(ctx, w, r, 2, d, ["table", "record_id", "product", "sub_product", "counterparty", "collateral_class", "maturity_bucket",
-                                      "effective_maturity_bucket", "insured", "currency"], rows)
+                                      "effective_maturity_bucket", "insured", "currency"], rows, 27)
         w.put(r, 12, d["line_id"], "engine")
         w.put(r, 13, d["rate_key"], "engine")
         w.put(r, 14, d["component"], "engine")
         _eng(w, r, 15, d["paragraph"])
         w.put(r, 16, d["cfr_cite"], "engine")
         w.put(r, 17, d["amount_field"], "engine")
-        _linked_amount(ctx, w, r, 18, d, rows, 25)
+        _linked_amount(ctx, w, r, 18, d, rows, 25, 27)
         w.put(r, 19, f"={_fx_formula(ctx, f'K{r}')}", "formula", "0.0000")
         w.put(r, 20, f"=R{r}*S{r}", "formula", F_USD)
         w.put(r, 21, f"={_rate_formula(ctx, f'M{r}')}", "formula", F_RATE)
@@ -563,7 +607,7 @@ def sheet_lcr_data(ctx: Ctx, rows: dict[str, int]) -> None:
     for k, col in (("line", "L"), ("comp", "N"), ("para", "O"), ("usd", "T"), ("rate", "U"), ("w", "V"), ("day", "X")):
         ctx.ranges[f"lcr_{k}"] = rng("LCR_Data", col, 6, r1)
     _link_checks(ctx, ws, "LCR_Data", 25, r1, "R")
-    ws.auto_filter.ref = f"A5:Z{r1}"
+    ws.auto_filter.ref = f"A5:AD{r1}"
     w.widths([6, 7, 13, 9, 26, 22, 11, 14, 12, 10, 8, 16, 11, 13, 12, 26, 26, 14, 8, 14, 9, 14, 16, 8, 14, 9])
     ws.freeze_panes = "D6"
     print_setup(ws)
@@ -589,14 +633,14 @@ def sheet_nsfr_data(ctx: Ctx, rows: dict[str, int]) -> None:
         r = 6 + i
         w.put(r, 1, i + 1, "label", F_INT)
         _desc_cells(ctx, w, r, 2, d, ["table", "record_id", "product", "sub_product", "counterparty", "collateral_class", "maturity_bucket",
-                                      "effective_maturity_bucket", "currency"], rows)
+                                      "effective_maturity_bucket", "currency"], rows, 24)
         w.put(r, 11, d["rule_id"], "engine")
         w.put(r, 12, d["rate_key"], "engine")
         w.put(r, 13, d["component"], "engine")
         _eng(w, r, 14, d["encumbrance_class"])
         w.put(r, 15, d["cfr_cite"], "engine")
         w.put(r, 16, d["amount_field"], "engine")
-        _linked_amount(ctx, w, r, 17, d, rows, 22)
+        _linked_amount(ctx, w, r, 17, d, rows, 22, 24)
         w.put(r, 18, f"={_fx_formula(ctx, f'J{r}')}", "formula", "0.0000")
         w.put(r, 19, f"=Q{r}*R{r}", "formula", F_USD)
         w.put(r, 20, f"={_rate_formula(ctx, f'L{r}')}", "formula", F_RATE)
@@ -606,7 +650,7 @@ def sheet_nsfr_data(ctx: Ctx, rows: dict[str, int]) -> None:
     for k, col in (("line", "K"), ("comp", "M"), ("usd", "S"), ("f", "T"), ("w", "U")):
         ctx.ranges[f"nsfr_{k}"] = rng("NSFR_Data", col, 6, r1)
     _link_checks(ctx, ws, "NSFR_Data", 22, r1, "Q")
-    ws.auto_filter.ref = f"A5:W{r1}"
+    ws.auto_filter.ref = f"A5:AA{r1}"
     w.widths([6, 7, 13, 9, 22, 22, 11, 14, 12, 8, 18, 14, 11, 30, 30, 26, 14, 8, 14, 9, 14, 14, 9])
     ws.freeze_panes = "D6"
     print_setup(ws)
@@ -628,28 +672,23 @@ def sheet_deriv_data(ctx: Ctx, rows: dict[str, int]) -> None:
     for i, d in enumerate(df.to_dict("records")):
         r = 6 + i
         w.put(r, 1, i + 1, "label", F_INT)
-        _desc_cells(ctx, w, r, 2, d, ["table", "record_id", "product", "collateral_class", "currency"], rows)
+        _desc_cells(ctx, w, r, 2, d, ["table", "record_id", "product", "collateral_class", "currency"], rows, 17)
         w.put(r, 7, d["rule_id"], "engine")
         w.put(r, 8, d["key"], "engine")
         w.put(r, 9, d["amount_field"], "engine")
-        _linked_amount(ctx, w, r, 10, d, rows, 15)
+        _linked_amount(ctx, w, r, 10, d, rows, 15, 17)
         w.put(r, 11, f"={_fx_formula(ctx, f'F{r}')}", "formula", "0.0000")
         w.put(r, 12, f"=J{r}*K{r}", "formula", F_USD)
-        if d["key"] == "EXCESS-VM":
-            cc = d["collateral_class"] if isinstance(d["collateral_class"], str) and d["collateral_class"] else "(none)"
-            w.put(r, 5, cc)
-            w.put(r, 13, f"=INDEX({ctx.ranges['asset_f']},MATCH(E{r},{ctx.ranges['asset_cc']},0))", "formula", F_RATE)
-            w.put(r, 14, f"=L{r}*M{r}", "formula", F_USD)
-        else:
-            # Not an excess-VM row: no asset factor applies, blank by formula (D-123).
-            w.put(r, 13, '=""', "formula")
-            w.put(r, 14, '=""', "formula")
+        # Asset RSF factor and excess-VM RSF: one formula per column (D-126). It returns "" except on
+        # excess-VM rows; a blank collateral class is looked up as "(none)" on Rules.
+        w.put(r, 13, f'=IF($H{r}<>"EXCESS-VM","",INDEX({ctx.ranges['asset_f']},MATCH(IF(E{r}="","(none)",E{r}),{ctx.ranges['asset_cc']},0)))', "formula", F_RATE)
+        w.put(r, 14, f'=IF($H{r}<>"EXCESS-VM","",L{r}*M{r})', "formula", F_USD)
         _link(ws, r, 1, d["record_id"], rows)
     r1 = 5 + max(len(df), 1)
     for k, col in (("key", "H"), ("usd", "L"), ("w", "N")):
         ctx.ranges[f"deriv_{k}"] = rng("Deriv_Data", col, 6, r1)
     _link_checks(ctx, ws, "Deriv_Data", 15, r1, "J")
-    ws.auto_filter.ref = f"A5:P{r1}"
+    ws.auto_filter.ref = f"A5:T{r1}"
     w.widths([6, 7, 13, 9, 12, 8, 12, 12, 20, 14, 8, 14, 12, 14, 14, 9])
     ws.freeze_panes = "D6"
     print_setup(ws)
@@ -677,21 +716,13 @@ def sheet_stwf_data(ctx: Ctx, rows: dict[str, int]) -> None:
     for i, d in enumerate(df.to_dict("records")):
         r = 6 + i
         w.put(r, 1, i + 1, "label", F_INT)
-        _desc_cells(ctx, w, r, 2, d, ["table", "record_id", "product", "counterparty", "collateral_class", "maturity_bucket", "currency"], rows)
+        _desc_cells(ctx, w, r, 2, d, ["table", "record_id", "product", "counterparty", "collateral_class", "maturity_bucket", "currency"], rows, 18)
         w.put(r, 9, d["rule_id"], "engine")
         w.put(r, 10, d["stwf_item"], "engine")
         w.put(r, 11, d["stwf_column"], "engine")
         # Linked amount (D-121): the record's FR2052a field named by the rule, times the FX rate from Config.
-        f = None
-        amt_field = stwf_fields.get(d["rule_id"])
-        if amt_field:
-            f = record_amount_formula(ctx, amt_field, d["record_id"], rows)
-        if f is None:
-            w.put(r, 12, float(d["amount_usd"]), "engine", F_USD)
-        else:
-            w.put(r, 12, f"=({f[1:]})*{_fx_formula(ctx, f'H{r}')}", "formula", F_USD)
-        w.put(r, 16, float(d["amount_usd"]), "engine", F_USD)
-        w.put(r, 17, f'=IF(ABS(L{r}-P{r})<=1E-8,"PASS","FAIL")', "check")
+        _linked_amount(ctx, w, r, 12, d, rows, 16, 18, fx_cell=f"H{r}", engine_value=float(d["amount_usd"]),
+                       amount_field=stwf_fields.get(d["rule_id"]) or "")
         w.put(r, 13, f'=J{r}&"|"&K{r}', "formula")
         w.put(r, 14, f"=INDEX({ctx.ranges['stwf_w']},MATCH(M{r},{ctx.ranges['stwf_key']},0))", "formula", F_RATE)
         w.put(r, 15, f"=L{r}*N{r}", "formula", F_USD)
@@ -700,7 +731,7 @@ def sheet_stwf_data(ctx: Ctx, rows: dict[str, int]) -> None:
     for k, col in (("item", "J"), ("col", "K"), ("usd", "L"), ("dw", "O")):
         ctx.ranges[f"stwf_{k}"] = rng("STWF_Data", col, 6, r1)
     _link_checks(ctx, ws, "STWF_Data", 16, r1, "L")
-    ws.auto_filter.ref = f"A5:Q{r1}"
+    ws.auto_filter.ref = f"A5:U{r1}"
     w.widths([6, 7, 13, 9, 22, 11, 14, 8, 12, 8, 8, 14, 9, 9, 14, 14, 9])
     ws.freeze_panes = "D6"
     print_setup(ws)

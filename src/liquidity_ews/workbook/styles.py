@@ -79,8 +79,8 @@ STATUS_FILLS = {
 }
 
 
-#: Spaces per nesting level when a formula is laid out like code (Felix, 2026-12-15; Decision D-125).
-FORMULA_INDENT = 3
+#: Spaces by which the further arguments of a function are indented under it (Felix, 2026-12-15; Decision D-125).
+FORMULA_INDENT = 4
 
 
 def _parse_formula(s: str, i: int = 0, stop: str | None = None) -> tuple[list, int]:
@@ -140,21 +140,51 @@ def _has_call(parts: list) -> bool:
     return any(isinstance(p, tuple) for p in parts)
 
 
-def _render(parts: list, ind: int) -> str:
-    """Lay out parsed parts: a call that contains another call puts each argument on its own line, indented one step."""
-    out = []
+def _line_indent(text: str) -> int:
+    """The number of spaces at the start of the last line of ``text``."""
+    line = text[text.rfind("\n") + 1:]
+    return len(line) - len(line.lstrip(" "))
+
+
+def _render(parts: list, prefix: str) -> str:
+    """Lay out parsed parts that follow ``prefix`` (the text already written), returning the new text only.
+
+    A call with no nested call stays on one line, arguments joined by ", ".
+    A call that contains a call keeps its first argument on the function's line;
+    each further argument that holds a function starts a new line, indented
+    FORMULA_INDENT spaces more than the line the function sits on, and simple
+    arguments stay on the current line. The closing bracket ends the last line.
+    """
+    out = ""
     for p in parts:
         if isinstance(p, str):
-            out.append(p)
+            out += p
             continue
         name, args = p
         if not any(_has_call(a) for a in args):
-            out.append(name + "(" + ",".join(_render(a, ind) for a in args) + ")")
-        else:
-            pad = " " * (ind + FORMULA_INDENT)
-            body = ",\n".join(pad + _render(a, ind + FORMULA_INDENT).strip() for a in args)
-            out.append(name + "(\n" + body + "\n" + " " * ind + ")")
-    return "".join(out)
+            out += name + "(" + ", ".join(_render(a, prefix + out).strip() for a in args) + ")"
+            continue
+        # Indent from the line the function sits on, not from its column, so the layout does
+        # not change with the length of cell references (row 6 and row 1000 look the same).
+        start = _line_indent(prefix + out)
+        out += name + "("
+        for i, a in enumerate(args):
+            if i:
+                # A new line only before an argument that holds a function; simple arguments stay on the line.
+                out += (",\n" + " " * (start + FORMULA_INDENT)) if _has_call(a) else ", "
+            out += _render(_trim(a), prefix + out)
+        out += ")"
+    return out
+
+
+def _trim(parts: list) -> list:
+    """Remove spaces at the two ends of an argument (text pieces only)."""
+    parts = list(parts)
+    if parts and isinstance(parts[0], str):
+        parts[0] = parts[0].lstrip()
+    if parts and isinstance(parts[-1], str):
+        parts[-1] = parts[-1].rstrip()
+    return [x for x in parts if x != ""]
 
 
 def format_formula(v: Any) -> Any:
@@ -166,21 +196,16 @@ def format_formula(v: Any) -> Any:
     anything that is not a formula is returned unchanged.
     Example: ``=IF(A1="","",INDEX(B:B,MATCH(A1,C:C,0)))`` becomes::
 
-        =IF(
-           A1="",
-           "",
-           INDEX(
-              B:B,
-              MATCH(A1,C:C,0)
-           )
-        )
+        =IF(A1="", "",
+            INDEX(B:B,
+                MATCH(A1, C:C, 0)))
     """
     if not isinstance(v, str) or not v.startswith("=") or "(" not in v or "\n" in v:
         return v
     parts, _ = _parse_formula(v[1:])
     if not any(isinstance(p, tuple) and any(_has_call(a) for a in p[1]) for p in parts):
         return v
-    return "=" + _render(parts, 0)
+    return "=" + _render(parts, "=")
 
 
 def _clean(v: Any) -> Any:
