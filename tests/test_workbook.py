@@ -43,7 +43,7 @@ def _shipped(date: str) -> bool:
 
 needs_shipped = pytest.mark.skipif(not _shipped(AS_OF), reason="shipped data/ not populated (run generate, ratios --all, ews --all, ... see docs/report_tables.md)")
 
-EXPECTED_SHEETS = ["README", "Dashboard", "Config", "FR2052a", "Product_Map", "Record_Checks", "Source_Rows", "Source_Mappings", "Appendix_Lists", "LCR_Data", "NSFR_Data", "Deriv_Data", "STWF_Data", "Rules", "LCR", "NSFR", "wSTWF",
+EXPECTED_SHEETS = ["README", "Dashboard", "Config", "FR2052a", "Product_Map", "Record_Checks", "Source_Rows", "Source_Mappings", "Customer_Master", "Securities_Master", "Collateral_Master", "Appendix_Lists", "LCR_Data", "NSFR_Data", "Deriv_Data", "STWF_Data", "Rules", "LCR", "NSFR", "wSTWF",
                    "Forecast", "ILST", "ILST_Daily", "Indicators", "Indicator_History", "Ratio_History", "Review", "Model_Inventory", "Issues", "Validation",
                    "Reconciliation", "Audit", "Metadata"]
 KEY_NAMES = ("LCR", "NSFR", "HQLA", "TNCO", "ASF", "RSF", "OAP")
@@ -150,7 +150,8 @@ def test_data_tabs_look_rates_up_from_rules(asof_formulas):
     for sheet, col in (("LCR_Data", "U"), ("NSFR_Data", "T"), ("STWF_Data", "N")):
         ws = wb[sheet]
         vals = [c.value for c in ws[col][5:] if c.value is not None]
-        assert vals and all(isinstance(v, str) and v.startswith("=INDEX(Rules!") for v in vals), sheet
+        # Formulas are laid out over several lines (D-125); compare them without the layout.
+        assert vals and all(isinstance(v, str) and "".join(v.split()).startswith("=INDEX(Rules!") for v in vals), sheet
     lcr_w = [c.value for c in wb["LCR_Data"]["V"][5:] if c.value is not None]
     assert all(v.startswith("=T") and "*U" in v for v in lcr_w)
 

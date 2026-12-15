@@ -20,6 +20,7 @@ Kinds (shown in the legend on the README tab):
 
 from __future__ import annotations
 
+import re
 from typing import Any, Iterable
 
 import pandas as pd
@@ -78,6 +79,110 @@ STATUS_FILLS = {
 }
 
 
+#: Spaces per nesting level when a formula is laid out like code (Felix, 2026-12-15; Decision D-125).
+FORMULA_INDENT = 3
+
+
+def _parse_formula(s: str, i: int = 0, stop: str | None = None) -> tuple[list, int]:
+    """Split formula text into plain text pieces and function calls, as a nested list (a small parser).
+
+    Output: (parts, position reached). A part is either text or a tuple
+    (function name, [argument parts, ...]); a bracket with no function name
+    (plain grouping) has the name "". Text inside "double quotes" and
+    'sheet names' is kept whole, so commas and brackets in it are not split.
+    """
+    parts: list = []
+    buf: list[str] = []
+    while i < len(s):
+        ch = s[i]
+        if ch in "\"'":
+            j = i + 1
+            while j < len(s):
+                if s[j] == ch:
+                    if j + 1 < len(s) and s[j + 1] == ch:  # a doubled quote is a literal quote
+                        j += 2
+                        continue
+                    break
+                j += 1
+            buf.append(s[i:j + 1])
+            i = j + 1
+            continue
+        if ch == "(":
+            txt = "".join(buf)
+            m = re.search(r"([A-Za-z_][A-Za-z0-9_.]*)$", txt)
+            name = ""
+            if m and not txt[: m.start()].endswith(("!", "$")):
+                name, txt = m.group(1), txt[: m.start()]
+            if txt:
+                parts.append(txt)
+            buf = []
+            args, i = [], i + 1
+            while True:
+                a, i = _parse_formula(s, i, stop=",)")
+                args.append(a)
+                if i >= len(s) or s[i] == ")":
+                    i += 1
+                    break
+                i += 1
+            parts.append((name, args))
+            continue
+        if stop and ch in stop:
+            break
+        buf.append(ch)
+        i += 1
+    if buf:
+        parts.append("".join(buf))
+    return parts, i
+
+
+def _has_call(parts: list) -> bool:
+    """True if a list of parts contains a function call."""
+    return any(isinstance(p, tuple) for p in parts)
+
+
+def _render(parts: list, ind: int) -> str:
+    """Lay out parsed parts: a call that contains another call puts each argument on its own line, indented one step."""
+    out = []
+    for p in parts:
+        if isinstance(p, str):
+            out.append(p)
+            continue
+        name, args = p
+        if not any(_has_call(a) for a in args):
+            out.append(name + "(" + ",".join(_render(a, ind) for a in args) + ")")
+        else:
+            pad = " " * (ind + FORMULA_INDENT)
+            body = ",\n".join(pad + _render(a, ind + FORMULA_INDENT).strip() for a in args)
+            out.append(name + "(\n" + body + "\n" + " " * ind + ")")
+    return "".join(out)
+
+
+def format_formula(v: Any) -> Any:
+    """Lay out a formula like code: each nested function starts on a new line, indented under the function it belongs to.
+
+    Why: Felix, 2026-12-15: formulas are easier to read and audit this way
+    (Decision D-125). Excel and LibreOffice ignore the line breaks and spaces
+    when they calculate. A formula with no nested function stays on one line;
+    anything that is not a formula is returned unchanged.
+    Example: ``=IF(A1="","",INDEX(B:B,MATCH(A1,C:C,0)))`` becomes::
+
+        =IF(
+           A1="",
+           "",
+           INDEX(
+              B:B,
+              MATCH(A1,C:C,0)
+           )
+        )
+    """
+    if not isinstance(v, str) or not v.startswith("=") or "(" not in v or "\n" in v:
+        return v
+    parts, _ = _parse_formula(v[1:])
+    if not any(isinstance(p, tuple) and any(_has_call(a) for a in p[1]) for p in parts):
+        return v
+    return "=" + _render(parts, 0)
+
+
 def _clean(v: Any) -> Any:
     """Make a value safe for a cell: missing values (None, NaN) become an empty cell."""
     if v is None:
@@ -106,7 +211,8 @@ class Writer:
             align: str | None = None, font_color: str | None = None):
         """Write one cell with a kind (input, formula, link, engine, label, check) that sets its colour and lock status."""
         cell = self.ws.cell(row=r, column=c)
-        cell.value = _clean(v)
+        # Formulas are laid out like code, one nested function per line (D-125).
+        cell.value = format_formula(_clean(v))
         k = KINDS[kind]
         font = k["font"]
         if bold or font_color:

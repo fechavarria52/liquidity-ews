@@ -133,7 +133,7 @@ def test_record_checks_tab_passes_and_flags_breaks(generated, tmp_path):
     # its record's fields no longer match the stored file and the row no longer matches its record (D-122).
     wb3 = openpyxl.load_workbook(path)
     ws = wb3["Source_Rows"]
-    col = ctx.refs["srcc_col:code:product"]
+    col = ctx.refs["srcc_col:product_code"]
     rid3 = ws["B6"].value
     ws[f"{col}6"] = "PRD-9999"  # the record's first source row: the record itself changes
     # A later row of a record with several rows: the record keeps its fields, the row no longer matches them.
@@ -149,14 +149,18 @@ def test_record_checks_tab_passes_and_flags_breaks(generated, tmp_path):
 
 
 def test_front_office_mappings_reproduce_every_stored_field(generated):
-    """Proves that the front-office codes and dates, put through the EUC mapping tables and bucket rule, give back every stored FR 2052a field."""
+    """Proves that the front-office masters, codes and dates, put through the EUC mapping tables and bucket rule, give back every stored FR 2052a field."""
     from liquidity_ews import source_codes as sc
 
     data, _ = generated
     d = storage.list_dates(data)[-1]
     src = sources.rebuild_source_rows(d, data_dir=data)
     fo = sc.front_office_frame(src, d)
-    assert not any(c.startswith("key:") or c == "table" for c in fo.columns)  # no liquidity classification in the source rows
+    # No liquidity classification in the source rows: no key fields, no table, no counterparty or collateral class.
+    assert not any(c.startswith("key:") or c in ("table", "counterparty", "collateral_class", "product") for c in fo.rows.columns)
+    # Many to one: some FR 2052a products have several front-office product codes, some classes several asset types.
+    assert fo.products.groupby("pid").size().max() > 1
+    assert fo.securities.groupby("asset_type").size().shape[0] > fo.securities["asset_type"].map(dict(zip(sc.asset_types()["asset_type"], sc.asset_types()["collateral_class"]))).nunique()
     der = sc.derive_fields(fo, d)
     for f in sc.DERIVED_ORDER:
         exp = src["table"] if f == "table" else src[f"key:{f}"]

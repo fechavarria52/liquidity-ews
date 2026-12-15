@@ -230,60 +230,63 @@ def record_amount_formula(ctx: Ctx, amount_field: str, rid: str, rows: dict[str,
 
 
 MAPS = "Source_Mappings"
+CUST = "Customer_Master"
+SECM = "Securities_Master"
+COLM = "Collateral_Master"
 
-#: Front-office columns of the Source_Rows tab: (column key, header). Codes come first, then
-#: dates, then facts that need no mapping. Decision D-122.
-_DATE_COLS = [("maturity_type", "Maturity type (TERM / OPEN / PERPETUAL)"), ("maturity_date", "Maturity date"),
-              ("forward_start_date", "Forward start date"), ("encumbrance_end_type", "Encumbrance end type"),
-              ("encumbrance_end_date", "Encumbrance end date")]
-
-
+#: Front-office columns of the Source_Rows tab: (column key, header). Ids into the masters and
+#: product and desk codes first, then one-to-one codes, dates and facts. Decisions D-122, D-124.
 def _fo_columns() -> list[tuple[str, str]]:
-    """The front-office columns of Source_Rows, in order: (key, header)."""
-    cols = [("code:product", "Product code (booking system)"), ("code:product_reference", "Reference product code (S.B adjustments)")]
-    cols += [(f"code:{f}", f"{sys_} code") for f, (_, sys_) in sc.CODED_FIELDS.items()]
-    cols += _DATE_COLS
+    """The front-office (input) columns of Source_Rows, in order: (key, header)."""
+    cols = [("product_code", "Product code (product catalogue)"), ("reference_product_code", "Reference product code (S.B adjustments)"),
+            ("customer_id", "Customer id (Customer_Master)"), ("collateral_id", "Collateral id (Collateral_Master)"),
+            ("desk_code", "Booking desk code")]
+    cols += [(f"code:{f}", f"{sys_} code") for f, (_, sys_) in sc.CODED_FIELDS.items() if f in sc.ROW_CODED]
+    cols += [("maturity_type", "Maturity type (TERM / OPEN / PERPETUAL)"), ("maturity_date", "Maturity date"), ("forward_start_date", "Forward start date")]
     cols += [(f, f"{f} (front office)") for f in sc.PASS_FIELDS]
     return cols
 
+
+#: Lookup columns of Source_Rows: values read from a master by id (key, header, master tab, master column key, id column key).
+_LOOKUPS = [
+    ("customer_type", "Customer type (from Customer_Master)", CUST, "customer_type", "customer_id"),
+    ("asset_type", "Asset type (from Collateral_Master)", COLM, "asset_type", "collateral_id"),
+    ("pledge_code", "Pledge purpose code (from Collateral_Master)", COLM, "pledge_code", "collateral_id"),
+    ("encumbrance_end_type", "Encumbrance end type (from Collateral_Master)", COLM, "encumbrance_end_type", "collateral_id"),
+    ("encumbrance_end_date", "Encumbrance end date (from Collateral_Master)", COLM, "encumbrance_end_date", "collateral_id"),
+]
 
 #: FR 2052a fields that Source_Rows derives with a formula (the rest are passed through as they are).
 _DERIVED = [f for f in sc.DERIVED_ORDER if f not in sc.PASS_FIELDS]
 
 
 def _src_layout(ctx: Ctx) -> None:
-    """Fix every Source_Rows column letter and range before any tab is written (Decisions D-120, D-122).
+    """Fix every Source_Rows column letter and range before any tab is written (Decisions D-120, D-122, D-124).
 
     Why: the FR2052a tab is written first, but its cells are formulas over
     Source_Rows. Column positions depend only on the list of columns and the
     number of rows, which are known in advance.
     Layout: A #, B record id, C source id, D how made, E segment, then the
-    front-office columns, then the derived FR 2052a fields, then the key
-    check, then the amounts.
+    front-office columns, the lookups into the masters, the derived FR 2052a
+    fields, the key check, and the amounts.
     """
-    fo = ctx.fo
+    fo = ctx.fo.rows
     r0, r1 = 6, 6 + max(len(fo), 1) - 1
     ctx.refs["src_r0"], ctx.refs["src_r1"] = str(r0), str(r1)
     ctx.ranges["src_rid"] = rng(SOURCES, "B", r0, r1)
-    c = 6
-    layout: list[tuple[str, str, str]] = []
-    for k, h in _fo_columns():
-        layout.append(("fo", k, h))
-    for f in _DERIVED:
-        layout.append(("derived", f, f"{f} (FR 2052a, mapped)"))
-    layout.append(("keycheck", "fields_key", "FR 2052a fields of this row (joined)"))
-    layout.append(("keycheck", "key_ok", "Same fields as its record"))
-    amt_cols = [x for x in fo.columns if x not in ("record_id", "source_id", "source_kind", "segment") and x not in dict(_fo_columns())]
-    for a in amt_cols:
-        layout.append(("amount", a, a))
+    layout: list[tuple[str, str, str]] = [("fo", k, h) for k, h in _fo_columns()]
+    layout += [("lookup", k, h) for k, h, *_ in _LOOKUPS]
+    layout += [("derived", f, f"{f} (FR 2052a, mapped)") for f in _DERIVED]
+    layout += [("keycheck", "fields_key", "FR 2052a fields of this row (joined)"), ("keycheck", "key_ok", "Same fields as its record")]
+    fo_keys = {k for k, _ in _fo_columns()}
+    layout += [("amount", a, a) for a in fo.columns if a not in ("record_id", "source_id", "source_kind", "segment") and a not in fo_keys]
     ctx.src_layout = []
-    for kind, k, h in layout:
+    for c, (kind, k, h) in enumerate(layout, start=6):
         letter = get_column_letter(c)
         ctx.src_layout.append((kind, k, h, letter))
-        key = {"fo": "srcc", "derived": "srcf", "keycheck": "srck", "amount": "src"}[kind]
+        key = {"fo": "srcc", "lookup": "srcl", "derived": "srcf", "keycheck": "srck", "amount": "src"}[kind]
         ctx.ranges[f"{key}:{k}"] = rng(SOURCES, letter, r0, r1)
         ctx.refs[f"{key}_col:{k}"] = letter
-        c += 1
 
 
 def field_source_col(ctx: Ctx, f: str) -> str | None:
@@ -292,40 +295,104 @@ def field_source_col(ctx: Ctx, f: str) -> str | None:
 
 
 def plan_source_ranges(ctx: Ctx) -> None:
-    """Build the front-office rows and the Source_Mappings tab, and fix the Source_Rows layout (Decisions D-120, D-122).
+    """Build the front-office view, write the master tabs and Source_Mappings, and fix the Source_Rows layout (D-120, D-122, D-124).
 
     Why: the FR2052a tab is written first and reads Source_Rows by formula, so
-    the column letters and the mapping-table ranges must exist before it.
-    That the mappings reproduce the stored file is proved in the workbook
-    (Record_Checks column T) and in tests/test_traceability.py.
+    the column letters, master ranges and mapping-table ranges must exist
+    before it. That the mappings reproduce the stored file is proved in the
+    workbook (Record_Checks column T) and in tests/test_traceability.py.
     """
     src = ctx.inp.sources
     ctx.fo = None
     if src is None:
         return
     ctx.fo = sc.front_office_frame(src, str(ctx.inp.as_of))
+    sheet_masters(ctx)
     sheet_source_mappings(ctx)
     _src_layout(ctx)
 
 
+def _master(ctx: Ctx, sheet: str, title: str, notes: tuple[str, str], df: pd.DataFrame, headers: dict[str, str],
+            formulas: dict[str, tuple[str, object]] | None = None) -> None:
+    """Write one master tab: a title, a header row and one row per entry; record each column's range as ``<sheet>:<column>``.
+
+    ``formulas`` maps a column key to (header, function of the row number giving
+    the formula), for columns the tab works out itself (black).
+    """
+    ws = ctx.wb.create_sheet(sheet)
+    w = Writer(ws)
+    w.title(title, *notes)
+    hr, r0 = 5, 6
+    cols = list(headers) + list(formulas or {})
+    w.header(hr, 1, [headers.get(c) or formulas[c][0] for c in cols])
+    r1 = r0 + max(len(df), 1) - 1
+    for j, c in enumerate(cols):
+        ctx.ranges[f"{sheet}:{c}"] = rng(sheet, get_column_letter(1 + j), r0, r1)
+    for i, d in enumerate(df.to_dict("records")):
+        r = r0 + i
+        for j, c in enumerate(cols):
+            if c in headers:
+                v = d.get(c)
+                w.put(r, 1 + j, None if sc._blank(v) else v, "input" if j else "label", F_DATE if c.endswith("_date") else None)  # noqa: SLF001
+            else:
+                w.put(r, 1 + j, formulas[c][1](r), "formula")
+    ws.auto_filter.ref = f"A{hr}:{get_column_letter(len(cols))}{r1}"
+    w.widths([16] + [24] * (len(cols) - 1))
+    ws.freeze_panes = f"B{r0}"
+    print_setup(ws)
+    protect(ws)
+
+
+def sheet_masters(ctx: Ctx) -> None:
+    """Write the Customer_Master, Securities_Master and Collateral_Master tabs (Felix, 2026-12-15; Decision D-124).
+
+    Why: front-office reference data a real bank keeps outside liquidity
+    reporting. Source_Rows points into them by id; the FR 2052a counterparty
+    and collateral class are reached only through these masters and the
+    mapping tables on Source_Mappings. All entries are synthetic.
+    """
+    fo, as_of = ctx.fo, ctx.inp.as_of
+    note = "Synthetic front-office reference data (source_codes.py, D-124). Blue = master data; black = formulas. Also saved as a CSV file next to the workbook."
+    _master(ctx, CUST, f"Customer_Master - {len(fo.customers):,} customers and retail pools of {as_of}",
+            (note, "Customer type maps to the FR 2052a counterparty on Source_Mappings (reference/fo_customer_types.csv). "
+                   "Retail and small business pools have no FR 2052a counterparty id."),
+            fo.customers, {"customer_id": "Customer id", "customer_name": "Customer name", "customer_type": "Customer type",
+                           "fr2052a_counterparty_id": "FR 2052a counterparty id", "gsib": "G-SIB (Y/N)", "pool": "Retail or small business pool"})
+    _master(ctx, SECM, f"Securities_Master - {len(fo.securities):,} securities held or received as collateral on {as_of}",
+            (note, "Asset type maps to the Appendix III collateral class on Source_Mappings (reference/fo_asset_types.csv)."),
+            fo.securities, {"security_id": "Security id", "security_name": "Security name", "asset_type": "Asset type", "issuer": "Issuer",
+                            "maturity_date": "Maturity date", "rating": "Rating"})
+    sec_id, sec_at = ctx.ranges[f"{SECM}:security_id"], ctx.ranges[f"{SECM}:asset_type"]
+    _master(ctx, COLM, f"Collateral_Master - {len(fo.collateral):,} collateral items behind the positions of {as_of}",
+            (note, "A security item takes its asset type from Securities_Master; other items (loans, property, cash) carry it directly. "
+                   "Pledge purpose maps to the FR 2052a encumbrance type; the end date gives the effective maturity bucket."),
+            fo.collateral, {"collateral_id": "Collateral id", "source_id": "Position (source id)", "security_id": "Security id",
+                            "asset_type_direct": "Asset type (non-security item)", "pledge_code": "Pledge purpose code",
+                            "encumbrance_end_type": "Encumbrance end type", "encumbrance_end_date": "Encumbrance end date",
+                            "rehypothecated": "Rehypothecated (Y/N)", "unencumbered": "Unencumbered (Y/N)"},
+            {"asset_type": ("Asset type (used)", lambda r: f'=IF($C{r}="",IF($D{r}="","",$D{r}),INDEX({sec_at},MATCH($C{r},{sec_id},0)))')})
+
+
 def sheet_source_mappings(ctx: Ctx) -> None:
-    """Write the Source_Mappings tab: the liquidity-risk mapping tables that turn front-office codes into FR 2052a values.
+    """Write the Source_Mappings tab: the Liquidity Risk mapping tables that turn front-office codes into FR 2052a values.
 
     Why: Felix, 2026-12-14: front-office systems carry their own codes, and
     the mapping to FR 2052a lives in the EUC where a reviewer can see and test
-    it (Decision D-122). One block per mapped field; the maturity bucket table
-    (Appendix IV-a, p. 101) turns a day count into a bucket.
-    Example: product code PRD-0001 maps to table I.A, PID I.A.1; 12 days to
+    it (Decisions D-122, D-124). One block per mapping; each names its source
+    file. The maturity bucket table (Appendix IV-a, p. 101) turns a day count
+    into a bucket.
+    Example: asset type UST-NOTE maps to collateral class A-1-Q; 12 days to
     maturity falls in the bucket whose first day is the largest one not above
     12, which is "Day 12".
     """
+    fo = ctx.fo
     ws = ctx.wb.create_sheet(MAPS)
     w = Writer(ws)
     w.title(f"Source_Mappings - Liquidity Risk mapping tables: front-office codes to FR 2052a values (as of {ctx.inp.as_of})",
-            "Source_Rows holds front-office data only (booking, settlement, customer and securities masters). Every FR 2052a field on Source_Rows "
-            "is a formula that looks its code up here (INDEX / MATCH), or computes its maturity bucket from the dates and the as-of date below.",
-            "Codes are synthetic (source_codes.py). The FR 2052a values are copied straight from the reference CSVs the engine reads "
-            "(src/liquidity_ews/reference/); each table names its file. A code missing from a table shows UNMAPPED on Source_Rows and fails the checks. D-122.")
+            "Source_Rows holds front-office data only; every FR 2052a field there is a formula that looks its code up here (INDEX / MATCH), "
+            "directly or through Customer_Master and Collateral_Master, or computes its maturity bucket from the dates and the as-of date below.",
+            "Several front-office codes may map to one FR 2052a value (many to one). Tables are copied straight from the files named in each title; "
+            "the FR 2052a values themselves come from the reference CSVs the engine reads. A missing code shows UNMAPPED. D-122, D-124.")
     w.put(4, 1, "As-of date (T)", "label_b")
     w.put(4, 3, dt.date.fromisoformat(str(ctx.inp.as_of)), "input", F_DATE)
     ctx.names["AS_OF_DATE"] = A(MAPS, "C", 4)
@@ -340,31 +407,36 @@ def sheet_source_mappings(ctx: Ctx) -> None:
         r0 = r + 1
         for i, row in enumerate(data):
             for j, v in enumerate(row):
-                w.put(r0 + i, 1 + j, v, "input" if j > 0 else "label")
+                w.put(r0 + i, 1 + j, None if sc._blank(v) else v, "input" if j > 0 else "label")  # noqa: SLF001
         r1 = r0 + max(len(data), 1) - 1
         for j in range(len(hdr)):
             ctx.ranges[f"map:{key}:{j}"] = rng(MAPS, get_column_letter(1 + j), r0, r1)
         r = r1 + 2
 
-    pm = sc.product_map()
-    block("product", "Product codes to FR 2052a table, PID and sub-product", "FR 2052a App. I p. 80; II-a p. 86; file reference/products.csv",
+    block("product", "Product catalogue: product code to FR 2052a table, PID and sub-product",
+          "FR 2052a App. I p. 80, II-a p. 86; codes: synthetic catalogue (source_codes.py); values: reference/products.csv",
           ["Product code", "Front-office description", "FR 2052a table", "PID", "Sub-product"],
-          [[a, b, c, d, e or None] for a, b, c, d, e in pm[["code", "source_description", "table", "pid", "sub_product"]].itertuples(index=False)])
-    cites = {"counterparty": "App. II-b p. 88", "collateral_class": "App. III p. 98", "business_line": "field definition; synthetic desks",
-             "accounting_designation": "field definition", "settlement": "field definition", "encumbrance_type": "field definition",
-             "insured": "field definition", "maturity_optionality": "field definition", "loss_absorbency": "field definition",
-             "sub_product2": "App. II-a p. 86", "collateral_level": "field definition"}
-    files = {"counterparty": "reference/counterparty_types.csv", "collateral_class": "reference/asset_categories.csv",
-             "business_line": "synthetic desks of the generator (synth.py)", "settlement": "settlement lists in vocab.py"}
+          [list(x) for x in fo.products[["code", "source_description", "table", "pid", "sub_product"]].itertuples(index=False)])
+    at = sc.asset_types()
+    block("asset", "Asset type to Appendix III collateral class", "FR 2052a App. III p. 98; file reference/fo_asset_types.csv (AT-... rows: generic fallback)",
+          ["Asset type", "Description", "FR 2052a collateral class", "Security (Y/N)", "Mapping note"],
+          [list(x) for x in at[["asset_type", "description", "collateral_class", "is_security", "mapping_note"]].itertuples(index=False)])
+    ct = sc.customer_types()
+    block("customer", "Customer type to FR 2052a counterparty", "FR 2052a App. II-b p. 88; file reference/fo_customer_types.csv",
+          ["Customer type", "Description", "FR 2052a counterparty", "Mapping note"],
+          [list(x) for x in ct[["customer_type", "description", "counterparty", "mapping_note"]].itertuples(index=False)])
+    block("desk", "Booking desk to FR 2052a business line", "field definition; synthetic desks (source_codes.py)",
+          ["Desk code", "Description", "FR 2052a business line"], [list(x) for x in fo.desks[["code", "source_description", "value"]].itertuples(index=False)])
+    files = {"settlement": "settlement lists in vocab.py"}
+    cites = {"sub_product2": "App. II-a p. 86"}
     for f, (prefix, system) in sc.CODED_FIELDS.items():
         fm = sc.field_map(f)
-        src_file = files.get(f, "reference/field_values.csv")
-        block(f, f"{system} to FR 2052a {f}", "FR 2052a " + cites.get(f, "field definition") + f"; file {src_file}", ["Code", "Front-office description", f"FR 2052a {f}"],
-              [list(x) for x in fm[["code", "source_description", "value"]].itertuples(index=False)])
+        block(f, f"{system} to FR 2052a {f}", "FR 2052a " + cites.get(f, "field definition") + f"; file {files.get(f, 'reference/field_values.csv')}",
+              ["Code", "Front-office description", f"FR 2052a {f}"], [list(x) for x in fm[["code", "source_description", "value"]].itertuples(index=False)])
     term = [b for b in buckets.BUCKETS if b not in (buckets.OPEN, buckets.PERPETUAL)]
-    block("bucket", "Days to maturity to FR 2052a maturity bucket (TERM items; OPEN gives Open, PERPETUAL gives Perpetual)", "FR 2052a App. IV-a p. 101; file reference/maturity_buckets.csv",
-          ["Bucket", "From day", "To day"], [[b, *buckets.bucket_range(b)] for b in term])
-    w.widths([12, 58, 22, 10, 40])
+    block("bucket", "Days to maturity to FR 2052a maturity bucket (TERM items; OPEN gives Open, PERPETUAL gives Perpetual)",
+          "FR 2052a App. IV-a p. 101; file reference/maturity_buckets.csv", ["Bucket", "From day", "To day"], [[b, *buckets.bucket_range(b)] for b in term])
+    w.widths([16, 58, 26, 12, 40])
     ws.freeze_panes = "A6"
     print_setup(ws)
     protect(ws)
@@ -376,29 +448,56 @@ def _lookup(ctx: Ctx, key: str, code_cell: str, out_col: int) -> str:
     return f'IFERROR(IF({v}="","",{v}),"UNMAPPED")'
 
 
-def _derived_formula(ctx: Ctx, f: str, r: int) -> str:
-    """The Source_Rows formula of one derived FR 2052a field in row ``r`` (Decision D-122).
+def _master_value(ctx: Ctx, sheet: str, col: str, id_cell: str) -> str:
+    """Excel formula: the value of column ``col`` on a master tab for the id in ``id_cell`` (blank id or blank value gives "")."""
+    v = f"INDEX({ctx.ranges[f'{sheet}:{col}']},MATCH({id_cell},{ctx.ranges[f'{sheet}:{_ID_COL[sheet]}']},0))"
+    return f'=IF({id_cell}="","",IFERROR(IF({v}="","",{v}),"UNKNOWN ID"))'
 
-    Example: counterparty is ``=IF($K6="","",IFERROR(...INDEX/MATCH on the customer segment table...,"UNMAPPED"))``;
-    maturity bucket is "Open" for OPEN, "Perpetual" for PERPETUAL, else the bucket whose
-    first day is the largest not above (maturity date - as-of date).
+
+_ID_COL = {CUST: "customer_id", SECM: "security_id", COLM: "collateral_id"}
+
+
+def _derived_formula(ctx: Ctx, f: str, r: int) -> str:
+    """The Source_Rows formula of one derived FR 2052a field in row ``r`` (Decisions D-122, D-124).
+
+    Example: counterparty is the customer type (looked up on Customer_Master by
+    customer id) mapped on Source_Mappings; maturity bucket is "Open" for OPEN,
+    "Perpetual" for PERPETUAL, else the bucket whose first day is the largest
+    not above (maturity date - as-of date).
     """
     C = lambda k: f"${ctx.refs['srcc_col:' + k]}{r}"  # noqa: E731 - Reading tip: lambda is a one-line function
+    L = lambda k: f"${ctx.refs['srcl_col:' + k]}{r}"  # noqa: E731
+
+    def mapped(key: str, cell: str, out_col: int = 2) -> str:
+        """Blank stays blank; otherwise the code's value in mapping table ``key``."""
+        return f'=IF({cell}="","",{_lookup(ctx, key, cell, out_col)})'
+
     if f in ("table", "product", "sub_product"):
-        return "=" + _lookup(ctx, "product", C("code:product"), {"table": 2, "product": 3, "sub_product": 4}[f])
+        return "=" + _lookup(ctx, "product", C("product_code"), {"table": 2, "product": 3, "sub_product": 4}[f])
     if f in ("collection_reference", "product_reference", "sub_product_reference"):
-        code = C("code:product_reference")
-        return f'=IF({code}="","",{_lookup(ctx, "product", code, {"collection_reference": 2, "product_reference": 3, "sub_product_reference": 4}[f])})'
+        return mapped("product", C("reference_product_code"), {"collection_reference": 2, "product_reference": 3, "sub_product_reference": 4}[f])
+    if f == "counterparty":
+        return mapped("customer", L("customer_type"))
+    if f in sc.CUSTOMER_FIELDS:
+        return _master_value(ctx, CUST, {"counterparty_id": "fr2052a_counterparty_id", "gsib": "gsib"}[f], C("customer_id"))
+    if f == "collateral_class":
+        return mapped("asset", L("asset_type"))
+    if f == "encumbrance_type":
+        return mapped("encumbrance_type", L("pledge_code"))
+    if f in sc.COLLATERAL_FLAGS:
+        return _master_value(ctx, COLM, f, C("collateral_id"))
+    if f == "business_line":
+        return mapped("desk", C("desk_code"))
     if f in sc.CODED_FIELDS:
-        code = C(f"code:{f}")
-        return f'=IF({code}="","",{_lookup(ctx, f, code, 2)})'
+        return mapped(f, C(f"code:{f}"))
     if f in sc.DATE_FIELDS:
         tcol, dcol = sc.DATE_FIELDS[f]
-        days = f"{C(dcol)}-AS_OF_DATE"
+        ref = L if f == "effective_maturity_bucket" else C
+        days = f"{ref(dcol)}-AS_OF_DATE"
         bk = f'IFERROR(INDEX({ctx.ranges["map:bucket:0"]},MATCH({days},{ctx.ranges["map:bucket:1"]},1)),"MATURED")'
         if tcol is None:
-            return f'=IF({C(dcol)}="","",{bk})'
-        t = C(tcol)
+            return f'=IF({ref(dcol)}="","",{bk})'
+        t = ref(tcol)
         return f'=IF({t}="","",IF({t}="OPEN","Open",IF({t}="PERPETUAL","Perpetual",{bk})))'
     raise KeyError(f)
 
@@ -447,11 +546,12 @@ def sheet_source_rows(ctx: Ctx, rows: dict[str, int]) -> None:
     classification. The FR 2052a fields are formulas over Source_Mappings.
     A field the row's table does not have is ``=""`` (blank by formula, D-123).
     """
-    fo = ctx.fo
+    fo = ctx.fo.rows
     ws = ctx.wb.create_sheet(SOURCES)
     w = Writer(ws)
     w.title(f"Source_Rows - the {len(fo):,} front-office rows behind the FR 2052a records of {ctx.inp.as_of} (synthetic positions)",
-            "Blue = front-office data (codes, dates, facts; no liquidity classification). Black = formulas: FR 2052a fields mapped on Source_Mappings, "
+            "Blue = front-office data (ids into the masters, codes, dates, facts; no liquidity classification). Black = formulas: values looked up "
+            "on Customer_Master and Collateral_Master, FR 2052a fields mapped on Source_Mappings, "
             "maturity buckets from the dates (days after the as-of date, Appendix IV-a). Amounts in native-currency millions, unrounded.",
             "Column A links to the record on FR2052a; each record = the sum of its rows, rounded to 0.01. 'Same fields as its record' proves every row "
             "of a record maps to the same FR 2052a fields. The rebuilt snapshot's hash equals the manifest's (Decision D-116).")
@@ -475,6 +575,9 @@ def sheet_source_rows(ctx: Ctx, rows: dict[str, int]) -> None:
                 v = d.get(k)
                 fmt = F_DATE if k.endswith("_date") else None
                 w.put(r, c, None if sc._blank(v) else v, "input", fmt)  # noqa: SLF001
+            elif kind == "lookup":
+                _, _, sheet, col, idk = next(x for x in _LOOKUPS if x[0] == k)
+                w.put(r, c, _master_value(ctx, sheet, col, f"${ctx.refs['srcc_col:' + idk]}{r}"), "formula", F_DATE if k.endswith("_date") else None)
             elif kind == "derived":
                 w.put(r, c, _derived_formula(ctx, k, r) if k in cols else '=""', "formula")
             elif k == "fields_key":

@@ -1,0 +1,30 @@
+customer_type,description,counterparty,mapping_note
+IND,Individual,Retail,Natural person (App. II-b Retail)
+IND-JOINT,Joint account of individuals,Retail,Natural persons (App. II-b Retail)
+TRUST-PERS,Living or testamentary trust for natural persons,Retail,Qualifying trust (App. II-b Retail)
+SB-SOLE,Sole proprietorship or partnership managed as retail,Small Business,Managed as a retail exposure (App. II-b Small Business)
+CORP-LARGE,Large corporate,Non-Financial Corporate,Non-financial legal entity
+CORP-MID,Middle market corporate,Non-Financial Corporate,Non-financial legal entity
+BANK-US,U.S. commercial bank,Bank,Bank
+BANK-FOR,Foreign bank,Bank,Bank
+BD-REG,Registered broker-dealer,Broker-Dealer,Broker-dealer
+CB,Central bank,Central Bank,Central bank
+SPE-DEBT,Special purpose debt issuing vehicle,Debt Issuing SPE,Debt issuing SPE
+FMU-CCP,Central counterparty,Financial Market Utility,Financial market utility
+FMU-PAY,Payment or settlement system,Financial Market Utility,Financial market utility
+GSE,Government sponsored enterprise,GSE,GSE
+MMF,Money market fund,Investment Company or Advisor,Investment company
+MUTF,Mutual fund,Investment Company or Advisor,Investment company
+ADV,Registered investment adviser,Investment Company or Advisor,Investment adviser
+MUNI-VRDN,Municipal issuer of a VRDN structure,Municipalities for VRDN Structures,Municipality for VRDN structures
+HF,Hedge fund,Non-Regulated Fund,Non-regulated fund
+PE,Private equity fund,Non-Regulated Fund,Non-regulated fund
+OTH,Other customer,Other,Other
+INS,Insurance company,Other Supervised Non-Bank Financial Entity,Supervised non-bank financial entity
+NBF,Supervised non-bank lender,Other Supervised Non-Bank Financial Entity,Supervised non-bank financial entity
+PSE-STATE,State or local government agency,PSE,Public sector entity
+PSE-AUTH,Public authority,PSE,Public sector entity
+PEN,Pension fund,Pension Fund,Pension fund
+SOV,Sovereign government,Sovereign,Sovereign
+MDB,Multilateral development bank,MDB,Multilateral development bank
+SUPRA,Other supranational organisation,Other Supranational,Other supranational

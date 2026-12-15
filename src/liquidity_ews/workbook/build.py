@@ -25,7 +25,7 @@ from .inputs import WorkbookInputs
 from .recon_sheet import add_count_checks, sheet_reconciliation
 
 #: Final tab order (reviewer-friendly; README first, Metadata last).
-SHEET_ORDER = ["README", "Dashboard", "Config", "FR2052a", "Product_Map", "Record_Checks", "Source_Rows", "Source_Mappings", "Appendix_Lists", "LCR_Data", "NSFR_Data", "Deriv_Data", "STWF_Data", "Rules", "LCR", "NSFR", "wSTWF",
+SHEET_ORDER = ["README", "Dashboard", "Config", "FR2052a", "Product_Map", "Record_Checks", "Source_Rows", "Source_Mappings", "Customer_Master", "Securities_Master", "Collateral_Master", "Appendix_Lists", "LCR_Data", "NSFR_Data", "Deriv_Data", "STWF_Data", "Rules", "LCR", "NSFR", "wSTWF",
                "Forecast", "ILST", "ILST_Daily", "Indicators", "Indicator_History", "Ratio_History", "Review", "Model_Inventory", "Issues", "Validation",
                "Reconciliation", "Audit", "Metadata"]
 
@@ -89,7 +89,30 @@ def write(inp: WorkbookInputs, out: str | Path, with_reports: bool = True) -> tu
     out.parent.mkdir(parents=True, exist_ok=True)
     wb, ctx = build(inp, with_reports)
     wb.save(out)
+    export_masters(ctx, out)
     return out, ctx
+
+
+def export_masters(ctx: cs.Ctx, out: Path) -> list[Path]:
+    """Save the front-office masters and the source rows as CSV files next to the workbook (Felix, 2026-12-15; Decision D-124).
+
+    Why: in a bank these are separate files from separate systems; the copies
+    let a reviewer open them outside the EUC. The workbook tabs hold the same
+    data. Output: the list of files written, in a folder named after the
+    workbook, for example ``2052a EUC 2026-12-10 masters/``.
+    """
+    fo = ctx.fo
+    if fo is None:
+        return []
+    folder = out.parent / f"{out.stem} masters"
+    folder.mkdir(parents=True, exist_ok=True)
+    files = []
+    for name, df in (("customer_master", fo.customers), ("securities_master", fo.securities), ("collateral_master", fo.collateral),
+                     ("product_catalogue", fo.products), ("booking_desks", fo.desks), ("source_rows_front_office", fo.rows)):
+        path = folder / f"{name}.csv"
+        df.to_csv(path, index=False)
+        files.append(path)
+    return files
 
 
 # ----------------------------------------------------------------------------- generate + verify
