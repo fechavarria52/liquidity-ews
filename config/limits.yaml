@@ -143,8 +143,9 @@ limits:
 # records) through a link table. Until both files are given, every test reports "NOT TESTED: no issuer data" as a
 # visible finding, never a pass. Input layouts:
 #   security_attributes_file: security_id, issuer, issuer_group, sector, region, currency
-#   holding_link_file:        record_id, security_id[, as_of_date]   (record_id of the I.A record; as_of_date YYYY-MM-DD
-#                             when the file covers several dates, because FR 2052a record ids are per snapshot)
+#   holding_link_file:        record_id, security_id[, as_of_date][, market_value]   (record_id of the I.A record; as_of_date
+#                             YYYY-MM-DD when the file covers several dates, because FR 2052a record ids are per snapshot;
+#                             market_value is needed when one record stands for several securities: its value is split pro rata)
 # Paths are relative to the repository root. The 25% asset-class limit of config/ilst/settings.yaml is illustrative
 # (register Q-058) and is not one of these limits.
 buffer_concentration:

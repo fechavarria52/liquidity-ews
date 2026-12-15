@@ -114,18 +114,22 @@ def _path(p: str) -> Path:
 
 
 def load_attributes(st: Mapping[str, Any], as_of: str | None = None) -> pd.DataFrame | None:
-    """The attributes of each linked buffer holding (record_id plus the attribute columns), or None when a file is missing.
+    """The attributes of each linked buffer holding (record_id, weight and the attribute columns), or None when a file is missing.
 
     Why: the interface to the securities master (Decision D-159). Both files
-    must exist; a missing column is an error, not a silent skip.
-    Example: link (I.A-000001, SM-1) and attributes (SM-1, Issuer A, Group 1,
-    Sovereign, Europe, EUR) give one row for record I.A-000001.
+    must exist; a missing column is an error, not a silent skip. One FR 2052a
+    record can stand for several securities (the snapshot sums source rows):
+    the link then needs a ``market_value`` column and the record's value is
+    split in proportion to it (``weight``). Without that column a record linked
+    to two securities is refused, because picking one would be a guess.
+    Example: link (I.A-000001, SM-1, 60) and (I.A-000001, SM-2, 40) give
+    weights 0.6 and 0.4 for record I.A-000001.
     """
     a, k = st.get("security_attributes_file") or "", st.get("holding_link_file") or ""
     if not a or not k or not _path(a).exists() or not _path(k).exists():
         return None
     attrs = pd.read_csv(_path(a), dtype=str)
-    link = pd.read_csv(_path(k), dtype=str)
+    link = pd.read_csv(_path(k), dtype={"record_id": str, "security_id": str, "as_of_date": str})
     for df, cols, name in ((attrs, ATTRIBUTE_COLUMNS, a), (link, LINK_COLUMNS, k)):
         miss = [c for c in cols if c not in df.columns]
         if miss:
@@ -134,8 +138,18 @@ def load_attributes(st: Mapping[str, Any], as_of: str | None = None) -> pd.DataF
         link = link[link["as_of_date"].isna() | (link["as_of_date"] == str(as_of))]
     if attrs["security_id"].duplicated().any():
         raise ValueError(f"{a}: duplicate security_id")
-    out = link[list(LINK_COLUMNS)].merge(attrs[list(ATTRIBUTE_COLUMNS)], on="security_id", how="left")
-    return out.drop_duplicates("record_id")
+    # Reading tip: ``groupby(...).transform("sum")`` gives each row the total of its group, so
+    # dividing by it turns amounts into shares that add up to 1 within each record.
+    if "market_value" in link.columns:
+        mv = pd.to_numeric(link["market_value"], errors="raise")
+        tot = mv.groupby(link["record_id"]).transform("sum")
+        link = link.assign(weight=(mv / tot).where(tot > 0, 1.0 / link.groupby("record_id")["record_id"].transform("size")))
+    else:
+        dup = link["record_id"][link["record_id"].duplicated()]
+        if not dup.empty:
+            raise ValueError(f"{k}: record {dup.iloc[0]} links to several securities; add a market_value column to split it")
+        link = link.assign(weight=1.0)
+    return link[["record_id", "security_id", "weight"]].merge(attrs[list(ATTRIBUTE_COLUMNS)], on="security_id", how="left")
 
 
 def holdings(inventory: pd.DataFrame, cash: float, haircuts: Mapping[str, float]) -> tuple[pd.DataFrame, float]:
@@ -149,38 +163,42 @@ def holdings(inventory: pd.DataFrame, cash: float, haircuts: Mapping[str, float]
     return h, float(cash) + float(h["buffer_value"].sum())
 
 
-def test(h: pd.DataFrame, total: float, attrs: pd.DataFrame | None, st: Mapping[str, Any], scenario: str = "") -> dict[str, Any]:
+def assess(h: pd.DataFrame, total: float, attrs: pd.DataFrame | None, st: Mapping[str, Any], scenario: str = "") -> dict[str, Any]:
     """Run the concentration tests on one scenario's holdings.
 
     Inputs: the holdings with ``record_id``, ``diversification_exempt`` and
     ``buffer_value`` (see :func:`holdings`), the whole discounted buffer, the
-    attribute table (None = no issuer data) and the settings. Output: a dict
-    with the result rows, the amount excluded per holding and in total, and
-    whether the test ran.
+    attribute table of :func:`load_attributes` (None = no issuer data) and the
+    settings. Output: a dict with the result rows, the amount excluded in
+    total, whether the test ran and the share of the non-exempt value the
+    attribute data cover.
     Why the exclusion takes the largest amount per holding across dimensions:
     one holding can be in an over-limit issuer group and an over-limit region;
     it is left out once, not twice.
     """
-    ne = h[~h["diversification_exempt"].astype(bool)].copy()
+    ne = h[~h["diversification_exempt"].astype(bool)][["record_id", "buffer_value"]].copy()
     rows: list[dict[str, Any]] = []
     limits = {e["dimension"]: e for e in st["limits"]}
-    excl = pd.Series(0.0, index=ne.index)
     # Step 1: no issuer data: one visible NOT TESTED row per dimension.
     if attrs is None:
         for dim in DIMENSIONS:
-            e = limits.get(dim, {})
-            rows.append(_row(scenario, e, dim, NO_DATA_GROUP, float(ne["buffer_value"].sum()), total, NOT_TESTED, st))
+            rows.append(_row(scenario, limits.get(dim, {}), dim, NO_DATA_GROUP, float(ne["buffer_value"].sum()), total, NOT_TESTED, st))
         return {"rows": pd.DataFrame(rows, columns=COLUMNS), "excluded_total": 0.0, "tested": False, "coverage": 0.0}
-    ne = ne.merge(attrs, on="record_id", how="left").set_index(ne.index)
-    ne["issuer_group"] = ne["issuer_group"].where(ne["issuer_group"].notna() & (ne["issuer_group"].astype(str).str.strip() != ""), ne["issuer"])
+    # Step 2: one row per holding and security; a record split over several securities is weighted.
+    ne = ne.merge(attrs, on="record_id", how="left").reset_index(drop=True)
+    ne["buffer_value"] = ne["buffer_value"] * ne["weight"].fillna(1.0)
+    ig = ne["issuer_group"]
+    ne["issuer_group"] = ig.where(ig.notna() & (ig.astype(str).str.strip() != ""), ne["issuer"])
     covered = ne["security_id"].notna()
-    coverage = float(ne.loc[covered, "buffer_value"].sum() / ne["buffer_value"].sum()) if ne["buffer_value"].sum() > 0 else 1.0
+    ne_total = float(ne["buffer_value"].sum())
+    coverage = float(ne.loc[covered, "buffer_value"].sum() / ne_total) if ne_total > 0 else 1.0
     apply = st["treatment"] == "exclude_excess"
+    excl = pd.Series(0.0, index=ne.index)
     for dim in DIMENSIONS:
         e = limits.get(dim, {})
         lim = e.get("value")
-        # Step 2: shares by group; holdings the files do not cover are reported, never passed.
-        g = ne[covered].groupby(ne.loc[covered, dim].fillna("(blank)").astype(str))["buffer_value"].sum()
+        key = ne[dim].fillna("(blank)").astype(str)
+        g = ne[covered].groupby(key[covered])["buffer_value"].sum()
         for grp, v in g.sort_values(ascending=False).items():
             if LIM.is_blank(lim):
                 rows.append(_row(scenario, e, dim, grp, float(v), total, LIM.PLACEHOLDER, st))
@@ -190,10 +208,11 @@ def test(h: pd.DataFrame, total: float, attrs: pd.DataFrame | None, st: Mapping[
             excess = max(0.0, float(v) - L * total)
             status = LIM.BREACH if excess > 0 else LIM.WITHIN
             if excess > 0 and apply:
-                members = covered & (ne[dim].fillna("(blank)").astype(str) == grp)
+                members = covered & (key == grp)
                 alloc = excess * ne.loc[members, "buffer_value"] / float(v)
                 excl.loc[members] = np.maximum(excl.loc[members], alloc)
             rows.append(_row(scenario, e, dim, grp, float(v), total, status, st, L, excess, excess if apply else 0.0))
+        # Step 4: holdings the files do not cover are reported as NOT TESTED, never passed.
         if (~covered).any():
             rows.append(_row(scenario, e, dim, NO_DATA_GROUP, float(ne.loc[~covered, "buffer_value"].sum()), total, NOT_TESTED, st))
     return {"rows": pd.DataFrame(rows, columns=COLUMNS), "excluded_total": float(excl.sum()), "tested": True, "coverage": coverage}
@@ -215,13 +234,13 @@ def for_scenario(inputs: Any, scenario: Mapping[str, Any], st: Mapping[str, Any]
 
     Inputs: the :class:`~liquidity_ews.ilst.inputs.IlstInputs`, the scenario's
     YAML content (for its haircuts) and the settings (None = the shipped
-    config/limits.yaml). Output: the dict of :func:`test` plus the whole
+    config/limits.yaml). Output: the dict of :func:`assess` plus the whole
     discounted buffer. Used by the buffer requirement and the reverse stress,
     so both see the same buffer.
     """
     st = st if st is not None else default_settings()
     haircuts = {c: float(v["haircut"]) for c, v in scenario["hqla_monetisation"]["classes"].items()}
     h, total = holdings(inputs.inventory, inputs.cash0, haircuts)
-    res = test(h, total, load_attributes(st, inputs.as_of), st, scenario_id)
+    res = assess(h, total, load_attributes(st, inputs.as_of), st, scenario_id)
     res["buffer_total"] = total
     return res
