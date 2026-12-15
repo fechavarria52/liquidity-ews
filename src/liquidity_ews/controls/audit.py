@@ -172,9 +172,19 @@ def code_version() -> str:
         return "unknown"
 
 
+#: Actor recorded for a run that names nobody (no --actor, no LIQUIDITY_EWS_ACTOR,
+#: no operating-system user): a named system account rather than "unknown", so
+#: every record says who or what wrote it (Decision D-129).
+SYSTEM_ACTOR = "system:liquidity_ews"
+
+
 def default_actor() -> str:
-    """Who is running: the operating-system user name (used when no actor is given)."""
-    return os.environ.get("LIQUIDITY_EWS_ACTOR") or os.environ.get("USER") or "unknown"
+    """Who is running: $LIQUIDITY_EWS_ACTOR, else the operating-system user name, else the system account.
+
+    Why: an audit record must name its actor (D-129). Scheduled and scripted
+    runs should set LIQUIDITY_EWS_ACTOR to their service account.
+    """
+    return os.environ.get("LIQUIDITY_EWS_ACTOR") or os.environ.get("USER") or SYSTEM_ACTOR
 
 
 @dataclass

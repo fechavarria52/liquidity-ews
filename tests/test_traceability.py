@@ -195,3 +195,68 @@ def test_every_formula_column_holds_one_formula(generated, tmp_path):
                 elif v is not None:
                     values += 1
             assert not (forms and values) and len(forms) <= 1, (sheet, ws.cell(5, c).value, len(forms), values)
+
+
+def test_tab_rename_rewrites_references_outside_text():
+    """Proves that numbering the tabs rewrites tab references in formulas but not inside quoted text or longer names."""
+    from liquidity_ews.workbook.tab_names import DISPLAY_NAMES, _rename_refs, _rename_text
+
+    f = 'IF(Source_Rows!A1="LCR!x", SUM(\'Ratio_History\'!B5, LCR!D3), XLCR!A1)'
+    assert _rename_refs(f, DISPLAY_NAMES) == "IF('16 Source Rows'!A1=\"LCR!x\", SUM('08 Ratios History'!B5, '10 LCR'!D3), XLCR!A1)"
+    assert _rename_text("See Source_Rows and the LCR tab", DISPLAY_NAMES) == "See 16 Source Rows and the LCR tab"
+    assert len(set(DISPLAY_NAMES.values())) == len(DISPLAY_NAMES) and all(len(v) <= 31 for v in DISPLAY_NAMES.values())
+
+
+def _workbook_status(rules: pd.DataFrame, met: pd.DataFrame, ind: str, manual: bool, extra: list[str]) -> str:
+    """Helper: the Indicators tab's status formulas (columns K to O and Q to S) replayed in Python for one indicator and date."""
+    vals = dict(zip(met["metric"], met["value"]))
+    present = set(met["metric"])
+    worst = -1
+    for t in rules.to_dict("records"):
+        x = vals.get(t["metric"])
+        if x is None or x != x:
+            continue
+        fires = {"<": x < t["value"], "<=": x <= t["value"], ">": x > t["value"], ">=": x >= t["value"]}.get(t["op"], x == t["value"])
+        if not fires:
+            continue
+        st = t["status"]
+        if st == "BREACH" and isinstance(t.get("requires"), str) and t["requires"]:
+            flag = vals.get(t["requires"], 1.0) if t["requires"] in present else 1.0
+            st = "BREACH" if flag == flag and flag >= 1 else "RED"
+        worst = max(worst, ["GREEN", "AMBER", "RED", "BREACH"].index(st))
+    if worst >= 0:
+        return ["GREEN", "AMBER", "RED", "BREACH"][worst]
+    used = set(rules["metric"]) | set(extra)
+    if any(m in used and v == v for m, v in vals.items()):
+        return "GREEN"
+    return "NOT_PROVIDED" if manual else "N/A"
+
+
+def test_indicator_formula_logic_matches_engine_on_every_date():
+    """Proves that the Indicators tab's status logic gives the engine's status for every indicator on every date of the history."""
+    from liquidity_ews.ews.thresholds import load
+
+    try:
+        from liquidity_ews.report_tables import ROOT
+
+        inp = collect(storage.list_dates(ROOT / "data")[-1])
+    except Exception as exc:  # noqa: BLE001 - shipped results are optional in a fresh clone
+        pytest.skip(f"shipped results not available: {exc}")
+    ts = load()
+    th = inp.tables["thresholds"]
+    mh = inp.tables["ews_metrics_history"]
+    sh = inp.tables["ews_status_history"]
+    metrics = {k: g for k, g in mh.groupby(["date", "indicator_id"])}
+    bad = []
+    for rec in sh.to_dict("records"):
+        ind = rec["indicator_id"]
+        if ind not in ts.indicator_ids():
+            continue
+        spec = ts.indicator(ind)
+        met = metrics.get((rec["date"], ind), mh.iloc[0:0])
+        got = _workbook_status(th[th["indicator_id"] == ind], met, ind, spec.get("source") == "manual", spec.get("available_metrics") or [])
+        # pandas reads the status word "N/A" from CSV as a missing value.
+        exp = rec["status"] if isinstance(rec["status"], str) else "N/A"
+        if got != exp:
+            bad.append((rec["date"], ind, exp, got))
+    assert not bad, bad[:10]

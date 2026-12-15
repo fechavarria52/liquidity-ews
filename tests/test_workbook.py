@@ -43,9 +43,11 @@ def _shipped(date: str) -> bool:
 
 needs_shipped = pytest.mark.skipif(not _shipped(AS_OF), reason="shipped data/ not populated (run generate, ratios --all, ews --all, ... see docs/report_tables.md)")
 
-EXPECTED_SHEETS = ["README", "Dashboard", "Config", "FR2052a", "Product_Map", "Record_Checks", "Source_Rows", "Source_Mappings", "Positions", "Customer_Master", "Securities_Master", "Collateral_Master", "Appendix_Lists", "LCR_Data", "NSFR_Data", "Deriv_Data", "STWF_Data", "Rules", "LCR", "NSFR", "wSTWF",
-                   "Forecast", "ILST", "ILST_Daily", "Indicators", "Indicator_History", "Ratio_History", "Review", "Model_Inventory", "Issues", "Validation",
-                   "Reconciliation", "Audit", "Metadata"]
+# Felix's tab order (D-128), written out here so the test checks it independently.
+EXPECTED_SHEETS = ["README", "Dashboard", "Forecast", "ILST", "ILST_Daily", "Indicators", "Indicator_History", "Ratio_History", "FR2052a", "LCR", "LCR_Data", "NSFR",
+                   "NSFR_Data", "wSTWF", "STWF_Data", "Source_Rows", "Source_Mappings", "Positions", "Customer_Master", "Securities_Master",
+                   "Collateral_Master", "Deriv_Data", "Appendix_Lists", "Rules", "Product_Map", "Config", "Review", "Model_Inventory", "Issues", "Validation",
+                   "Audit", "Record_Checks", "Reconciliation", "Metadata"]
 KEY_NAMES = ("LCR", "NSFR", "HQLA", "TNCO", "ASF", "RSF", "OAP")
 
 
@@ -178,7 +180,9 @@ def test_owner_required_texts(asof_formulas):
 
     review = text("Review")
     assert "interim compensating control / conservative parameterization pending empirical backtesting against actual deposit outflow data" in review
-    assert "SIGNED OFF" in review and "Sign-off status" in review
+    assert "Sign-off status" in review and ("SIGNED OFF - " in review or "NOT YET REVIEWED" in review)
+    assert "NOT SIGNED OFF. Nothing on the governance tabs has a real sign-off" in review  # D-129 banner
+    assert "Evidence in this log" in review
     mi = text("Model_Inventory")
     assert "Footnote 3 of SR 26-2 carves generative AI and agentic AI out of its scope" in mi
     assert "internal AI / end-user-computing (EUC) risk controls rather than SR 26-2" in mi

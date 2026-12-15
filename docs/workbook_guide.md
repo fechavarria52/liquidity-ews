@@ -36,6 +36,8 @@ The legend is repeated on the README tab.
 
 ## 2. The tabs
 
+The tabs are numbered in the delivered file (Decision D-128), for example `16 Source Rows`; the table below uses the short names the code uses. `src/liquidity_ews/workbook/tab_names.py` lists both.
+
 | Tab | What it shows | How to read it |
 | --- | --- | --- |
 | README | Purpose, run identity (as-of date, EWS run id, input snapshot hash, code version, threshold-set version), legend, disclaimers, tab list with links. | Start here. The live reconciliation status is shown in the run-identity block. |
@@ -57,7 +59,7 @@ The legend is repeated on the README tab.
 | Forecast | Projected LCR / NSFR summary (formulas over the paths), cash-flow ladder with contractual and BAU / REG_STRESS behavioural flows side by side (net and cumulative gaps are formulas), projected paths, the behavioural assumptions used (input-styled; the engine's assumptions file is the system of record), deposit-baseline bands before / after the widening. | |
 | ILST | Per scenario, PRE and POST side by side: survival horizon (formula: first day with a negative closing position), net stressed outflows, monetisation, closing positions; day-30 waterfall; Reg YY buffer, need, surplus, status and binding scenario (formulas); reverse-stress multipliers and monetisation channels (engine); shock parameters (input-styled; `config/ilst/*.yaml` is the system of record). | |
 | ILST_Daily | Daily cumulative waterfall, days 0-365, per scenario and layer. Engine: opening liquidity and the cumulative contractual / shock / action / channel amounts. Formulas: stressed net, monetisation, position before monetisation, closing position, wall flag. | |
-| Indicators | Catalogue (formula text, green / amber / red rules, regulatory hook), as-of value and statuses, threshold set, level and trend metrics, driver attribution of flagged indicators. | |
+| Indicators | Catalogue (formula text, green / amber / red rules, regulatory hook); value and status by formula (column S) from the metrics and the threshold rules, checked against the engine status (column T) and on the Reconciliation tab; threshold rules with a fires? formula each; level and trend metrics (LCR and NSFR linked to their tabs, the rest engine values); every driver attribution row with a check that each attribution adds up to its total change (D-129). | |
 | Indicator_History | Heat-map of statuses, 250 dates x 29 indicators, with the overall state and tier. | |
 | Ratio_History | LCR / NSFR / wSTWF / HQLA / TNCO per date from the history run, the 100% line and the targets; chart source. | |
 | Review | A: interim compensating control IC-01 (deposit band widening) with its sign-off status; B: review queue; C: explanations with label state ("AI-drafted; not reviewed" / template), drafter, model id, check result, hashes; D: decisions, overrides (governed status beside computed status), approvals with timestamps and record hashes; E: blank sign-off block for the reviewer and the 2LoD approver. | Decisions in the stress window are synthetic examples. |

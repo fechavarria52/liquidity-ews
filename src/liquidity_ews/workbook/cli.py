@@ -39,6 +39,7 @@ def cmd_workbook(args: argparse.Namespace) -> int:
         print(f"note: {n}")
     if not rep["recalculated"]:
         print(f"not recalculated: {rep.get('recalc_error', '--no-recalc')}; Excel will calculate on open (fullCalcOnLoad)")
+        build.tab_names.rename_tabs(rep["path"])  # numbered tabs (D-128), not re-verified without LibreOffice
         return 0
     print(f"LibreOffice recalculation: {rep['n_errors']} error cells; LCR Excel {rep['lcr_excel']:.10%} vs engine {rep['lcr_engine']:.10%}; "
           f"NSFR Excel {rep['nsfr_excel']:.10%} vs engine {rep['nsfr_engine']:.10%}")
@@ -50,6 +51,11 @@ def cmd_workbook(args: argparse.Namespace) -> int:
         pr = live_formula_proof(as_of, rep["path"], ctx)
         print("live-formula proof:", json.dumps({k: v for k, v in pr.items()}, default=str, indent=1))
         status = status or (0 if pr["pass"] else 3)
+    # Last step: number the tabs (D-128) and recalculate the renamed file to prove it still ties.
+    nt = build.number_tabs(rep["path"], ctx)
+    print(f"numbered tabs: {len(nt['sheets'])} tabs; {nt['n_errors']} error cells; LCR Excel {nt['lcr_excel']:.10%}; "
+          f"NSFR Excel {nt['nsfr_excel']:.10%}; reconciliation {nt['recon_status']} ({len(nt['recon_fails'])} failed)")
+    status = status or (0 if nt["n_errors"] == 0 and nt["recon_status"] == "PASS" else 3)
     return status
 
 

@@ -376,6 +376,13 @@ def collect(as_of: str, config_path: Path | None = None, data_dir: Path | None =
             df = _csv(vdir / vdate / f"validation_{name}.csv")
             if df is not None:
                 validation[name] = df
+    if validation:
+        # Limitations are text taken from docs/decisions.md, not engine numbers, so
+        # they are re-read at build time: a corrected decision text (or a fix to
+        # the summary parser) shows without re-running the validation (D-129).
+        from ..validation import limitations as lim
+
+        validation["limitations"] = lim.load()
     from ..controls.audit import AuditLog
 
     log = AuditLog.for_data(data)

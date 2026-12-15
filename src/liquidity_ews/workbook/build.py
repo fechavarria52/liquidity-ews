@@ -22,12 +22,14 @@ from openpyxl.workbook.properties import CalcProperties
 
 from . import calc_sheets as cs
 from .inputs import WorkbookInputs
+from . import tab_names
 from .recon_sheet import add_count_checks, sheet_reconciliation
 
-#: Final tab order (reviewer-friendly; README first, Metadata last).
-SHEET_ORDER = ["README", "Dashboard", "Config", "FR2052a", "Product_Map", "Record_Checks", "Source_Rows", "Source_Mappings", "Positions", "Customer_Master", "Securities_Master", "Collateral_Master", "Appendix_Lists", "LCR_Data", "NSFR_Data", "Deriv_Data", "STWF_Data", "Rules", "LCR", "NSFR", "wSTWF",
-               "Forecast", "ILST", "ILST_Daily", "Indicators", "Indicator_History", "Ratio_History", "Review", "Model_Inventory", "Issues", "Validation",
-               "Reconciliation", "Audit", "Metadata"]
+#: Final tab order (Felix's reading order, D-128): reports first, then the
+#: FR 2052a and ratio tabs, sources and masters, rules, config, governance and
+#: control tabs. The numbered display names are applied to the finished file by
+#: tab_names.rename_tabs.
+SHEET_ORDER = list(tab_names.SHEET_ORDER)
 
 # Named ranges defined on the key results, used by the Dashboard and the what-if proof.
 KEY_NAMES = ("LCR", "NSFR", "HQLA", "TNCO", "ASF", "RSF", "OAP")
@@ -174,3 +176,29 @@ def generate(as_of: str, out: str | Path | None = None, recalculate: bool = True
     report["size_bytes"] = path.stat().st_size
     report["ctx"] = ctx
     return report
+
+
+def number_tabs(path: str | Path, ctx: cs.Ctx) -> dict:
+    """Rename the finished file's tabs to their numbered display names, then prove nothing broke.
+
+    Why: Felix asked for numbered tabs in a reading order (D-128). Renaming
+    rewrites every formula, so the renamed file is recalculated once more and
+    must again show zero error cells, ratios equal to the engine and a PASS on
+    the Reconciliation tab.
+    Input: the workbook path and the build context. Output: the same checks
+    as :func:`verify_values`, run on the renamed file.
+    """
+    import tempfile
+
+    from . import recalc
+
+    path = tab_names.rename_tabs(path)
+    back = {v: k for k, v in tab_names.DISPLAY_NAMES.items()}
+    with tempfile.TemporaryDirectory(prefix="lews_tabs_") as td:
+        values = recalc.read_values(recalc.recalculate(path, td))
+    # Reading tip: a dict comprehension builds a new dictionary in one line; here
+    # it maps the numbered names back to the internal ones the checks use.
+    values = {back.get(k, k): v for k, v in values.items()}
+    rep = verify_values(values, ctx)
+    rep["sheets"] = [tab_names.DISPLAY_NAMES.get(n, n) for n in ctx.wb.sheetnames]
+    return rep

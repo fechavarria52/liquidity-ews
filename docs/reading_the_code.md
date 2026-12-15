@@ -220,9 +220,9 @@ owner to decide.
   (`WSTWF_THRESHOLDS_MN`), of the inflow cap in `diagnostics.py` and of the category
   table in `workbook/calc_sheets.py`. The reconciliation keeps deliberate independent
   copies. Each place has a comment saying so.
-- `docs/decisions.md` D-58 describes STWF item 1.d as brokered sweep deposits, while
-  `stwf.py`, `stwf_mapping.csv` (STWF-09) and spec 03 §13 describe it as firm short
-  positions involving Level 2B or non-HQLA.
+- `docs/decisions.md` D-58 used to describe STWF item 1.d as brokered sweep deposits;
+  it was corrected on 2026-12-15 (D-129) to match `stwf.py`, `stwf_mapping.csv`
+  (STWF-09) and spec 03 §13: firm short positions involving Level 2B or non-HQLA.
 - `validation/sensitivity.py` cited "D-95" for the sensitivity conventions; the
   conventions are D-96 (D-95 is lineage). The docstring now says so.
 - The comment on `synth.FX_RATES_USD` says the rates are used for rough ratio checks
