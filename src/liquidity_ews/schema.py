@@ -264,6 +264,7 @@ class _Collector:
     """Gathers findings for one table, capping each check at ``max_per_check`` rows so output stays readable."""
 
     def __init__(self, table: str, df: pd.DataFrame, max_per_check: int) -> None:
+        """Start collecting findings for one table; ``max_per_check`` caps the findings kept per check."""
         self.table = table
         self.df = df
         self.rid = _rid(df)

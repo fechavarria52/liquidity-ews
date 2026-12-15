@@ -20,6 +20,7 @@ from liquidity_ews.review import workflow as W
 
 
 def _status():
+    """Helper: a small status history and overall state for two indicators over four dates."""
     rows = []
     for d, s in (("2026-11-09", "RED"), ("2026-11-10", "RED"), ("2026-11-13", "RED"), ("2026-11-16", "RED")):
         rows.append({"date": d, "indicator_id": "EWI-23", "name": "Derivatives collateral", "status": s, "prior_status": "AMBER", "flagged": True,
@@ -34,12 +35,14 @@ def _status():
 
 @pytest.fixture()
 def env(tmp_path):
+    """Fixture: an empty audit log, a review queue, the status table and the roles."""
     st, ov = _status()
     q = W.build_queue(st, ov, "run-1")
     return AuditLog(tmp_path), q, st, W.load_roles()
 
 
 def _item(a, q, date, ind):
+    """Helper: the current state of one queue item."""
     return W.queue_state(q[(q["date"] == date) & (q["indicator_id"] == ind)], a).iloc[0].to_dict()
 
 

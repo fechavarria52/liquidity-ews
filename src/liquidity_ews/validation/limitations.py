@@ -49,7 +49,8 @@ def load(path: Path | str = DECISIONS) -> pd.DataFrame:
 
     Inputs: the path to decisions.md (default: the repository copy). Output: a
     DataFrame (a table of rows and columns) with columns decision_id, title,
-    section, tags, summary (first sentence, at most 300 characters).
+    section, tags, summary (the title followed by whole sentences of the text,
+    see :func:`summarise`).
     Example: D-80 contains "illustrative" and "calibrat", so it is listed with tag
     "illustrative / uncalibrated".
     """
@@ -73,6 +74,33 @@ def load(path: Path | str = DECISIONS) -> pd.DataFrame:
         tags = sorted({v for k, v in KEYWORDS.items() if k in low})
         if not tags:
             continue
-        first = re.split(r"(?<=[.;])\s", body.strip(), maxsplit=1)[0] if body.strip() else ""
-        rows.append({"decision_id": did, "title": title, "section": sec, "tags": "; ".join(tags), "summary": first[:300]})
+        rows.append({"decision_id": did, "title": title, "section": sec, "tags": "; ".join(tags), "summary": summarise(title, body)})
     return pd.DataFrame(rows, columns=["decision_id", "title", "section", "tags", "summary"])
+
+
+def summarise(title: str, body: str, limit: int = 600) -> str:
+    """Summary of one decision: its bold title, then whole sentences of its text up to ``limit`` characters.
+
+    Why: the title is often the subject of the first sentence (for example
+    "**D-58 STWF item 1.d.** Item 1.d is ..."), so dropping it, or cutting at a
+    semicolon, left summaries that stopped mid-thought (Fable 5.2 review,
+    2026-12-15). Sentences end at ". ", "! " or "? " followed by a capital letter,
+    a bracket or a quote, so "e.g. gross" and "§249.21(d). " are handled.
+    Example: title "Illustrative parameters", body "Every shock is illustrative.
+    Calibration is pending." gives "Illustrative parameters: Every shock is
+    illustrative. Calibration is pending."
+    """
+    body = re.sub(r"\s+", " ", body.replace("**", "")).strip()
+    # Reading tip: re.split with a lookbehind ``(?<=...)`` splits after the
+    # punctuation without removing it.
+    sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z(\"`*])", body) if body else []
+    # When the text starts in lower case the title is its subject ("**Cash items
+    # (I.U.7)** have no ..."), so the two join with a space; otherwise a colon.
+    joiner = " " if body[:1].islower() else ":"
+    out = title.rstrip(".") + (joiner if sentences else ".")
+    for k, sent in enumerate(sentences):
+        if k and len(out) + 1 + len(sent) > limit:
+            out += " (continued in docs/decisions.md)"
+            break
+        out += ("" if out.endswith(" ") else " ") + sent
+    return out

@@ -210,22 +210,35 @@ class FirmConfig:
 
     def __post_init__(self) -> None:
         """Check the configuration as soon as it is created; any inconsistency raises ``ConfigError``."""
+        # Step 1: the category and entity type must be values the rules know.
+        # Categories I to IV come from the tailoring rule (12 CFR 252.5); BHC = bank
+        # holding company, IHC = intermediate holding company of a foreign bank.
         if self.category not in CATEGORIES:
             raise ConfigError(f"category must be one of {CATEGORIES}, got {self.category!r}")
         if self.entity_type not in ENTITY_TYPES:
             raise ConfigError(f"entity_type must be one of {ENTITY_TYPES}, got {self.entity_type!r}")
+        # Step 2: Category I means a U.S. G-SIB, which is always a BHC, never an IHC.
         if self.category == "I" and self.entity_type != "BHC":
             raise ConfigError("Category I (U.S. G-SIB, 12 CFR 252.5(b)) applies only to U.S. BHCs, not IHCs")
+        # Step 3: amounts that cannot be negative. Average wSTWF (weighted short-term
+        # wholesale funding, FR Y-15) drives the $50bn / $75bn tests below.
         if self.avg_wstwf_bn < 0:
             raise ConfigError("avg_wstwf_bn must be >= 0")
         if self.reserve_balance_requirement_mn < 0:
             raise ConfigError("reserve_balance_requirement_mn must be >= 0")
+        # Step 4: the reporting currency must be an FR 2052a currency value.
         if self.reporting_currency not in vocab.CURRENCIES:
             raise ConfigError(f"reporting_currency must be one of {vocab.CURRENCIES}")
+        # Step 5: FR 2052a has no positions for weekends or U.S. bank holidays
+        # (General Instructions, Submission Summary footnote), so the as-of date must be a business day.
         if not bizdays.is_business_day(self.as_of_date):
             raise ConfigError(f"as_of_date {self.as_of_date} is not a business day (FR 2052a is not reported for weekends/holidays)")
+        # Step 6: the "consolidated subsidiary of a Category III firm with $75bn or more"
+        # flag only means something for a Category III firm (Decision D-12).
         if self.is_consolidated_sub_of_cat3_ge75 and self.category != "III":
             raise ConfigError("is_consolidated_sub_of_cat3_ge75 only applies to Category III firms")
+        # Step 7: each legal entity name appears once, so lookups by name are unambiguous.
+        # Reading tip: ``set(names)`` drops duplicates; if it is shorter than the list, a name repeats.
         names = [e.name for e in self.legal_entities]
         if len(set(names)) != len(names):
             raise ConfigError("legal entity names must be unique")
@@ -264,14 +277,19 @@ class FirmConfig:
         The percentages 1.00 / 0.85 / 0.70 are the Table 1 values, read from
         ``reference/regulatory_parameters.csv``.
         """
+        # Row 1 of Table 1: Category I and II firms apply the full requirement.
         if self.category in ("I", "II"):
             return ADJ_PCT_CAT1_2
         if self.category == "III":
+            # Row 2: Category III with average wSTWF of $75bn or more (or a consolidated
+            # subsidiary of such a firm) is also at 100%; otherwise row 3, 85%.
             if self.avg_wstwf_bn >= WSTWF_DAILY_THRESHOLD_BN or self.is_consolidated_sub_of_cat3_ge75:
                 return ADJ_PCT_CAT3_GE75
             return ADJ_PCT_CAT3_LT75
+        # Row 4: Category IV with average wSTWF of $50bn or more applies 70%.
         if self.avg_wstwf_bn >= WSTWF_CAT4_THRESHOLD_BN:
             return ADJ_PCT_CAT4_GE50
+        # Category IV below $50bn is not subject to the LCR or NSFR (§249.1(b)(1)(i)(E)).
         return None
 
     @property
@@ -329,12 +347,15 @@ class FirmConfig:
         II / Cat III >= $75bn). Monthly T+2: Cat III with wSTWF < $75bn.
         Monthly T+10 (calendar days): Cat IV.
         """
+        # Daily reporters first: Category I and II always report every business day.
         if self.category in ("I", "II"):
             return ReportingFrequency("daily", 2, "business")
+        # Category III splits at $75bn of average wSTWF: daily at or above, monthly below.
         if self.category == "III":
             if self.avg_wstwf_bn >= WSTWF_DAILY_THRESHOLD_BN:
                 return ReportingFrequency("daily", 2, "business")
             return ReportingFrequency("monthly", 2, "business")
+        # Category IV: monthly, due 10 calendar days after the as-of date.
         return ReportingFrequency("monthly", 10, "calendar")
 
     @property
@@ -437,12 +458,16 @@ def _transition_from_dict(d: Any) -> AdjustmentTransition | None:
 
 def firm_from_dict(d: dict[str, Any]) -> FirmConfig:
     """Build a :class:`FirmConfig` from the ``firm:`` mapping of the YAML file (unknown keys are an error)."""
+    # Step 1: reject misspelt or unknown keys, so a typo cannot silently fall back to a default.
+    # Reading tip: ``set(d) - _FIRM_KEYS`` is set difference: the keys in the file that are not allowed.
     unknown = set(d) - _FIRM_KEYS
     if unknown:
         raise ConfigError(f"unknown firm config keys: {sorted(unknown)}")
+    # Step 2: the keys that have no sensible default must be present.
     missing = {"name", "category", "entity_type", "avg_wstwf_bn", "as_of_date", "reporting_currency", "reporting_entity"} - set(d)
     if missing:
         raise ConfigError(f"missing firm config keys: {sorted(missing)}")
+    # Step 3: build the legal-entity master, one LegalEntity per entry of the list.
     entities = []
     for e in d.get("legal_entities", []) or []:
         try:
@@ -451,6 +476,9 @@ def firm_from_dict(d: dict[str, Any]) -> FirmConfig:
             entities.append(LegalEntity(**e))
         except TypeError as exc:
             raise ConfigError(f"invalid legal entity {e!r}: {exc}") from exc
+    # Step 4: build the FirmConfig. Each value is converted to its expected type
+    # (text, number, yes/no); optional keys take the default shown with .get(...).
+    # FirmConfig.__post_init__ then runs the consistency checks above.
     return FirmConfig(
         name=str(d["name"]),
         category=str(d["category"]),

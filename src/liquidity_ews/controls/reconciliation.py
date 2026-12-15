@@ -237,13 +237,16 @@ class ReconResult:
 
     @property
     def passed(self) -> bool:
+        """True when no check failed."""
         return self.n_failed == 0
 
     @property
     def status(self) -> str:
+        """"PASS" or "FAIL" for the date."""
         return "PASS" if self.passed else "FAIL"
 
     def summary(self) -> dict[str, Any]:
+        """Short dictionary for run logs: date, status, counts, largest variance and failures by framework and level."""
         return {"date": self.date, "status": self.status, "n_checks": self.n_checks, "n_failed": self.n_failed,
                 "max_abs_variance_usd": self.max_abs_variance_usd,
                 "by_level": {k: f"{v[0]} failed / {v[1]}" for k, v in sorted(self.by_level.items())}}
@@ -253,6 +256,7 @@ class _Checks:
     """Collects the check rows for one date; ``money`` compares amounts at $0.01, ``exact`` counts, ``ratio`` at 1e-9."""
 
     def __init__(self, date: str, keep_passing: bool) -> None:
+        """Start an empty set of checks for one date; ``keep_passing`` keeps passing record-level rows too (detail mode)."""
         self.date, self.keep = date, keep_passing
         self.rows: list[dict[str, Any]] = []
         self.n = 0
@@ -268,15 +272,18 @@ class _Checks:
         self._add(fw, level, key, what, e, indep, var, bad, "USD")
 
     def exact(self, fw: str, level: str, key: str, engine: Any, indep: Any, what: str) -> None:
+        """Compare a count or a label exactly; any difference is a FAIL."""
         bad = engine != indep
         self._add(fw, level, key, what, engine, indep, None, bad, "count")
 
     def ratio(self, fw: str, level: str, key: str, engine: Any, indep: Decimal) -> None:
+        """Compare a ratio within RATIO_TOLERANCE; one side missing and the other present is also a FAIL."""
         e = D(engine) if engine is not None else None
         bad = (e is None) != (indep is None) or (e is not None and abs(e - indep) > RATIO_TOLERANCE)
         self._add(fw, level, key, "ratio", e, indep, None, bad, "ratio")
 
     def _add(self, fw: str, level: str, key: str, what: str, e: Any, i: Any, var: Decimal | None, bad: bool, unit: str) -> None:
+        """Record one check: update the counts and the largest variance, and keep the row if it failed, if detail is on, or if it is not a record-level check."""
         self.n += 1
         c = self.by_level.setdefault(f"{fw}:{level}", [0, 0])
         c[1] += 1

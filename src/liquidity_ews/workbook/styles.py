@@ -20,6 +20,7 @@ Kinds (shown in the legend on the README tab):
 
 from __future__ import annotations
 
+import re
 from typing import Any, Iterable
 
 import pandas as pd
@@ -78,6 +79,135 @@ STATUS_FILLS = {
 }
 
 
+#: Spaces by which the further arguments of a function are indented under it (Felix, 2026-12-15; Decision D-125).
+FORMULA_INDENT = 4
+
+
+def _parse_formula(s: str, i: int = 0, stop: str | None = None) -> tuple[list, int]:
+    """Split formula text into plain text pieces and function calls, as a nested list (a small parser).
+
+    Output: (parts, position reached). A part is either text or a tuple
+    (function name, [argument parts, ...]); a bracket with no function name
+    (plain grouping) has the name "". Text inside "double quotes" and
+    'sheet names' is kept whole, so commas and brackets in it are not split.
+    """
+    parts: list = []
+    buf: list[str] = []
+    while i < len(s):
+        ch = s[i]
+        if ch in "\"'":
+            j = i + 1
+            while j < len(s):
+                if s[j] == ch:
+                    if j + 1 < len(s) and s[j + 1] == ch:  # a doubled quote is a literal quote
+                        j += 2
+                        continue
+                    break
+                j += 1
+            buf.append(s[i:j + 1])
+            i = j + 1
+            continue
+        if ch == "(":
+            txt = "".join(buf)
+            m = re.search(r"([A-Za-z_][A-Za-z0-9_.]*)$", txt)
+            name = ""
+            if m and not txt[: m.start()].endswith(("!", "$")):
+                name, txt = m.group(1), txt[: m.start()]
+            if txt:
+                parts.append(txt)
+            buf = []
+            args, i = [], i + 1
+            while True:
+                a, i = _parse_formula(s, i, stop=",)")
+                args.append(a)
+                if i >= len(s) or s[i] == ")":
+                    i += 1
+                    break
+                i += 1
+            parts.append((name, args))
+            continue
+        if stop and ch in stop:
+            break
+        buf.append(ch)
+        i += 1
+    if buf:
+        parts.append("".join(buf))
+    return parts, i
+
+
+def _has_call(parts: list) -> bool:
+    """True if a list of parts contains a function call."""
+    return any(isinstance(p, tuple) for p in parts)
+
+
+def _line_indent(text: str) -> int:
+    """The number of spaces at the start of the last line of ``text``."""
+    line = text[text.rfind("\n") + 1:]
+    return len(line) - len(line.lstrip(" "))
+
+
+def _render(parts: list, prefix: str) -> str:
+    """Lay out parsed parts that follow ``prefix`` (the text already written), returning the new text only.
+
+    A call with no nested call stays on one line, arguments joined by ", ".
+    A call that contains a call keeps its first argument on the function's line;
+    each further argument that holds a function starts a new line, indented
+    FORMULA_INDENT spaces more than the line the function sits on, and simple
+    arguments stay on the current line. The closing bracket ends the last line.
+    """
+    out = ""
+    for p in parts:
+        if isinstance(p, str):
+            out += p
+            continue
+        name, args = p
+        if not any(_has_call(a) for a in args):
+            out += name + "(" + ", ".join(_render(a, prefix + out).strip() for a in args) + ")"
+            continue
+        # Indent from the line the function sits on, not from its column, so the layout does
+        # not change with the length of cell references (row 6 and row 1000 look the same).
+        start = _line_indent(prefix + out)
+        out += name + "("
+        for i, a in enumerate(args):
+            if i:
+                # A new line only before an argument that holds a function; simple arguments stay on the line.
+                out += (",\n" + " " * (start + FORMULA_INDENT)) if _has_call(a) else ", "
+            out += _render(_trim(a), prefix + out)
+        out += ")"
+    return out
+
+
+def _trim(parts: list) -> list:
+    """Remove spaces at the two ends of an argument (text pieces only)."""
+    parts = list(parts)
+    if parts and isinstance(parts[0], str):
+        parts[0] = parts[0].lstrip()
+    if parts and isinstance(parts[-1], str):
+        parts[-1] = parts[-1].rstrip()
+    return [x for x in parts if x != ""]
+
+
+def format_formula(v: Any) -> Any:
+    """Lay out a formula like code: each nested function starts on a new line, indented under the function it belongs to.
+
+    Why: Felix, 2026-12-15: formulas are easier to read and audit this way
+    (Decision D-125). Excel and LibreOffice ignore the line breaks and spaces
+    when they calculate. A formula with no nested function stays on one line;
+    anything that is not a formula is returned unchanged.
+    Example: ``=IF(A1="","",INDEX(B:B,MATCH(A1,C:C,0)))`` becomes::
+
+        =IF(A1="", "",
+            INDEX(B:B,
+                MATCH(A1, C:C, 0)))
+    """
+    if not isinstance(v, str) or not v.startswith("=") or "(" not in v or "\n" in v:
+        return v
+    parts, _ = _parse_formula(v[1:])
+    if not any(isinstance(p, tuple) and any(_has_call(a) for a in p[1]) for p in parts):
+        return v
+    return "=" + _render(parts, "=")
+
+
 def _clean(v: Any) -> Any:
     """Make a value safe for a cell: missing values (None, NaN) become an empty cell."""
     if v is None:
@@ -106,7 +236,8 @@ class Writer:
             align: str | None = None, font_color: str | None = None):
         """Write one cell with a kind (input, formula, link, engine, label, check) that sets its colour and lock status."""
         cell = self.ws.cell(row=r, column=c)
-        cell.value = _clean(v)
+        # Formulas are laid out like code, one nested function per line (D-125).
+        cell.value = format_formula(_clean(v))
         k = KINDS[kind]
         font = k["font"]
         if bold or font_color:

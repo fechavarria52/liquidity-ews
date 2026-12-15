@@ -1,6 +1,6 @@
 # Workbook guide for treasury reviewers
 
-`liquidity_ews_<as_of>.xlsx` is the end-user-computing (EUC) front end of the `liquidity_ews` engine. Python is the
+`2052a EUC <as_of>.xlsx` (the "2052a EUC") is the end-user-computing (EUC) front end of the `liquidity_ews` engine. Python is the
 system of record: it writes the FR 2052a records, the engine's rule assignments, the rates and the assumptions into the
 workbook, together with **live formulas that recompute the LCR, NSFR and wSTWF inside Excel**. The Reconciliation tab
 proves that the Excel results equal the engine to the cent.
@@ -11,7 +11,7 @@ proves that the Excel results equal the engine to the cent.
 Build it with
 
 ```bash
-PYTHONPATH=src python -m liquidity_ews workbook --date 2026-12-10            # -> data/workbook/liquidity_ews_2026-12-10.xlsx
+PYTHONPATH=src python -m liquidity_ews workbook --date 2026-12-10            # -> data/workbook/2052a EUC 2026-12-10.xlsx
 PYTHONPATH=src python -m liquidity_ews workbook --date 2026-12-10 --proof    # plus the live-formula proof (about 1 min)
 ```
 
@@ -36,13 +36,22 @@ The legend is repeated on the README tab.
 
 ## 2. The tabs
 
+The tabs are numbered in the delivered file (Decision D-128), for example `16 Source Rows`; the table below uses the short names the code uses. `src/liquidity_ews/workbook/tab_names.py` lists both.
+
 | Tab | What it shows | How to read it |
 | --- | --- | --- |
 | README | Purpose, run identity (as-of date, EWS run id, input snapshot hash, code version, threshold-set version), legend, disclaimers, tab list with links. | Start here. The live reconciliation status is shown in the run-identity block. |
 | Dashboard | Overall EWS state and escalation tier; LCR, NSFR, HQLA, TNCO, ASF, RSF, wSTWF (links to the formula tabs through named ranges); ILST binding scenario, buffer surplus and survival horizons PRE / POST; open review items; reconciliation status; the 29 indicators with value, computed status, governed status, rule fired, top driver and review state; LCR / NSFR history chart with the 100% line and internal targets; projected LCR chart. | Status colours are conditional formats. "BELOW TARGET" compares with the Config targets. |
 | Config | Category, entity type, average wSTWF, consolidated-subsidiary flag, reserve balance requirement, internal targets (inputs); lookup key, OAP, RSF adjustment, applicability (formulas from the §249.30(c) / §249.105(b) table on the same tab); FX rates. | Change the category here to see the LCR / NSFR under another category. |
-| FR2052a | Every FR 2052a record of the as-of date (all 13 tables, Comments excluded). Columns D-F count the record's rows on the LCR / NSFR / wSTWF data tabs (formulas); G is the engine's other treatment (INFO rule, derivatives input, routed S.B adjustment, intragroup exclusion, coverage reason); H flags a record with no treatment at all. | The bottom of every trace. |
-| LCR_Data, NSFR_Data, Deriv_Data, STWF_Data | One row per record x rule line. Engine-assigned (purple): rule line, rate key, component, paragraph / encumbrance class, cite, amount field and the amount the rule weights (native currency, millions), MMA day. Formulas: FX (Config), USD amount, rate (Rules, by rate key), weighted amount. | Column A links to the record on FR2052a. Filters are enabled. |
+| FR2052a | Every FR 2052a record of the as-of date (all 13 tables, Comments excluded). Columns D-F count the record's rows on the LCR / NSFR / wSTWF data tabs (formulas); G is the engine's other treatment (INFO rule, derivatives input, routed S.B adjustment, intragroup exclusion, coverage reason); H flags a record with no treatment at all. Every amount field is a formula: the record's rows on Source_Rows summed with SUMIFS and rounded to 0.01 (D-120); key fields are values. | The bottom of every trace. |
+| Product_Map | How each FR 2052a product maps to the LCR, NSFR and wSTWF. A: per product, records on FR2052a and rows on each data tab (formulas) and the rules that can apply. B: every Appendix VI / VII / VIII and supplementary rule with its filters (product, sub-product, counterparty, collateral class, maturity, other fields), rate from Rules, records matched (engine) and data-tab rows (formula). | Start here to see why a product lands in a rule; filter section B by PID or rule id (D-119). |
+| Record_Checks | One row per FR 2052a record, in the same row order as FR2052a. D-J: live Appendix checks of the record's fields (product in table, sub-product, Sub-Product 2, counterparty, collateral class, forward start, maturity bucket; OK / FAIL / n/a). K: Appendix result. L: number of source rows. M: largest gap between a reported amount and the `SUMIFS` of its source rows. N: tie-out (gap <= 0.005, D-118). O: overall. P-R: the record's amount total in the stored FR 2052a file vs the source-built amounts on FR2052a (D-120). | The bottom of the trace below the record. Every FAIL count is reconciled with the engine on Reconciliation (area "Traceability"). |
+| Source_Rows | Every front-office row behind a record (synthetic position ids POS-..., derived rows CLAIM-...): blue inputs are codes, dates and facts as booking and settlement systems hold them (no liquidity classification); black formulas map them to the FR 2052a fields on Source_Mappings and compute the maturity buckets from the dates; then the unrounded amounts. "Same fields as its record" checks each row. Column A links to the record. | Filter by record id to see what a record is made of and how each field was derived (D-116, D-122). |
+| Positions | The booking and settlement system extract: one line per position or derived row, with ids into the masters, product and desk codes, dates, trade facts and amounts. The raw input of the EUC (blue). | Source_Rows pulls every column from here by line id (D-127). |
+| Customer_Master, Securities_Master, Collateral_Master | Synthetic front-office reference data: customers and retail pools with a customer type; securities with an asset type; collateral items behind positions (security or direct asset type, pledge purpose, encumbrance end date, flags). Also saved as CSV files in the folder next to the workbook. | Source_Rows points here by id; follow a collateral id to its security and asset type, then to Source_Mappings for the collateral class (D-124). |
+| Source_Mappings | The Liquidity Risk mapping tables: product code to table, PID and sub-product; customer segment to counterparty; security type to collateral class; desk, accounting book, settlement, pledge purpose, insurance and other codes to their FR 2052a values; and the Appendix IV-a day table for buckets. | Change a mapping and watch the FR2052a field and the ratios move; Record_Checks column T then flags the records that no longer match the stored file (D-122). |
+| Appendix_Lists | The FR 2052a Appendix I to IV lists the checks look up, with appendix and page: products by table and their requirements, sub-products, applicable counterparties, counterparty values, asset categories, maturity buckets, the firm's IV-b restricted buckets. | Labels copied from the reference CSVs; not inputs. |
+| LCR_Data, NSFR_Data, Deriv_Data, STWF_Data | One row per record x rule line. Engine-assigned (purple): rule line, rate key, component, paragraph / encumbrance class, cite, amount field, MMA day. The amount the rule weights is a formula over the record's FR2052a cells (D-121), with the engine's amount and a PASS / FAIL check in the last two columns. Formulas: FX (Config), USD amount, rate (Rules, by rate key), weighted amount. | Column A links to the record on FR2052a. Filters are enabled. |
 | Rules | All LCR, NSFR, wSTWF and supplementary rules (plus engine-derived lines: routed unsecured excess, interest rule text) with rate / factor, component, cite, paragraph, MMA tag; regulatory constants (0.6667, 0.1765, 75%, 5%, 85%, 15%); FR Y-15 weight grid; asset RSF factor by collateral class. | Column F is the single source of every rate the data tabs use. |
 | LCR | HQLA (fair values, level amounts, reserve deduction, unwind, unadjusted and adjusted cap excess with MAX, HQLA), outflows and inflows by §249.32 / §249.33 paragraph, the 75% cap with MIN, the day-by-day §249.30(b) add-on table (days 1-30), OAP, TNCO and the ratio; then every rule line. | Every value is a formula; column C is the CFR cite. Category totals are checked against an independent total ("Check" rows, expect 0). |
 | NSFR | ASF and RSF by factor (with independent totals), the §249.107 derivatives RSF step by step, RSF adjustment, ratio; every rule line. | Same layout. |
@@ -50,12 +59,12 @@ The legend is repeated on the README tab.
 | Forecast | Projected LCR / NSFR summary (formulas over the paths), cash-flow ladder with contractual and BAU / REG_STRESS behavioural flows side by side (net and cumulative gaps are formulas), projected paths, the behavioural assumptions used (input-styled; the engine's assumptions file is the system of record), deposit-baseline bands before / after the widening. | |
 | ILST | Per scenario, PRE and POST side by side: survival horizon (formula: first day with a negative closing position), net stressed outflows, monetisation, closing positions; day-30 waterfall; Reg YY buffer, need, surplus, status and binding scenario (formulas); reverse-stress multipliers and monetisation channels (engine); shock parameters (input-styled; `config/ilst/*.yaml` is the system of record). | |
 | ILST_Daily | Daily cumulative waterfall, days 0-365, per scenario and layer. Engine: opening liquidity and the cumulative contractual / shock / action / channel amounts. Formulas: stressed net, monetisation, position before monetisation, closing position, wall flag. | |
-| Indicators | Catalogue (formula text, green / amber / red rules, regulatory hook), as-of value and statuses, threshold set, level and trend metrics, driver attribution of flagged indicators. | |
+| Indicators | Catalogue (formula text, green / amber / red rules, regulatory hook); value and status by formula (column S) from the metrics and the threshold rules, checked against the engine status (column T) and on the Reconciliation tab; threshold rules with a fires? formula each; level and trend metrics (LCR and NSFR linked to their tabs, the rest engine values); every driver attribution row with a check that each attribution adds up to its total change (D-129). | |
 | Indicator_History | Heat-map of statuses, 250 dates x 29 indicators, with the overall state and tier. | |
 | Ratio_History | LCR / NSFR / wSTWF / HQLA / TNCO per date from the history run, the 100% line and the targets; chart source. | |
 | Review | A: interim compensating control IC-01 (deposit band widening) with its sign-off status; B: review queue; C: explanations with label state ("AI-drafted; not reviewed" / template), drafter, model id, check result, hashes; D: decisions, overrides (governed status beside computed status), approvals with timestamps and record hashes; E: blank sign-off block for the reviewer and the 2LoD approver. | Decisions in the stress window are synthetic examples. |
 | Model_Inventory | SR 26-2 mapping of the quantitative components with the SR 10-6 pairing; the SR 26-2 footnote 3 AI scope statement; IC-01; the full inventory. | |
-| Issues | The open Material Risk Issue MRI-01 (shared 1LoD / 2LoD code base), the issue register, validation findings, interim controls. | |
+| Issues | The open internal finding FND-01 (shared 1LoD / 2LoD code base), the issue register, validation findings, interim controls. | |
 | Validation | Model Validation Summary: checks, sensitivities, outcomes, findings, limitations. | |
 | Reconciliation | Every LCR / NSFR / wSTWF calculation line, every rule line, the add-on table, forecast and ILST figures, record counts and completeness: Excel vs engine, absolute difference, tolerance, PASS / FAIL; overall status at the top. | Must be PASS before any figure is used. |
 | Audit | Hash-chain verification, head hash, record counts by event type, record extract. | |
@@ -72,6 +81,11 @@ Example: the LCR on the Dashboard.
 3. Each `SUMIFS` runs over LCR_Data. In a data row the weighted amount is `USD amount x rate`; the USD amount is the
    engine's amount times the FX rate from Config; the rate is `INDEX/MATCH` of the rate key on Rules.
 4. Column A of the data row links to the FR 2052a record on the FR2052a tab.
+   Below the record: every FR2052a cell is a formula over Source_Rows. Amounts are `SUMIFS` of the record's rows;
+   descriptive fields are the record's first source row, where each FR 2052a field is mapped from a front-office
+   code on Source_Mappings or computed from a date (D-122); a field that does not apply is `=""` (D-123).
+   The same row on Record_Checks compares the fields and amounts with the stored file and tests its product, sub-product, counterparty, collateral class, forward start and
+   maturity bucket against the FR 2052a Appendix I to IV lists on Appendix_Lists (Decisions D-116 to D-118).
 5. In Excel, *Formulas > Trace Precedents* walks the same chain; section 7 of the LCR tab lists every rule line
    (SUMIFS by line id) and the Reconciliation tab compares each with the engine.
 

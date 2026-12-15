@@ -27,12 +27,14 @@ from ilst_helpers import SETTINGS, actions, scenario, snapshot, write_config
 
 
 def _setup(tmp_path, firm, snap, scens, acts=None, **settings):
+    """Helper: write an ILST configuration to a temporary folder and build the inputs from a snapshot."""
     cfg = schema.load_config(write_config(tmp_path, scens, acts, **settings))
     inp = build_inputs(snap, firm, cfg.settings.data["asset_classes"])
     return cfg, inp
 
 
 def _first_wall(cum_out, resources_cum):
+    """Helper: the first day the cumulative resources fall below the cumulative outflows, or None."""
     for d in range(366):
         if resources_cum[d] - cum_out[d] < -1e-6:
             return d

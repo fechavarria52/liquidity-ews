@@ -31,6 +31,7 @@ HALF_CENT = 5e-9
 
 @pytest.fixture(scope="module")
 def parts(generated, firm):
+    """Fixture: the last test date's raw rows, snapshot, engine results, ladder and record counts."""
     data, man = generated
     d = man["snapshots"][-1]["date"]
     raw = R.read_raw(data, d)
@@ -43,6 +44,7 @@ def parts(generated, firm):
 
 
 def _run(parts, lcr=None, nsfr=None, raw=None, detail=False):
+    """Helper: run the reconciliation, optionally with a replaced LCR, NSFR or raw input."""
     d, raw0, dr, lad, loaded, mc = parts
     return R.reconcile(d, raw if raw is not None else raw0, lcr or dr.lcr, nsfr or dr.nsfr, lad, loaded, mc, detail)
 

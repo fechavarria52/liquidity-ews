@@ -74,6 +74,7 @@ def test_daily_run_stops_at_any_failed_gate(generated, firm, tmp_path, gate):
     data, _ = generated
 
     def boom(ctx):
+        """Helper: a gate step that always fails, to test that the run stops there."""
         raise RuntimeError(f"injected failure before {gate}")
 
     r = daily.daily_run(data, firm, None, AuditLog(tmp_path / "audit"), out_dir=tmp_path / "out", hooks={gate: boom}, workers=2)

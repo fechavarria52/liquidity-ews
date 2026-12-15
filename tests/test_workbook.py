@@ -36,21 +36,25 @@ needs_soffice = pytest.mark.skipif(not HAVE_SOFFICE, reason="LibreOffice (soffic
 
 
 def _shipped(date: str) -> bool:
+    """Helper: True when data/ holds the full logged runs for the date."""
     return (DATA / "manifest.json").exists() and (DATA / "snapshots" / date).exists() and (DATA / "results" / "ews" / "ews_status.csv").exists() \
         and (DATA / "results" / "ilst" / date).exists()
 
 
 needs_shipped = pytest.mark.skipif(not _shipped(AS_OF), reason="shipped data/ not populated (run generate, ratios --all, ews --all, ... see docs/report_tables.md)")
 
-EXPECTED_SHEETS = ["README", "Dashboard", "Config", "FR2052a", "LCR_Data", "NSFR_Data", "Deriv_Data", "STWF_Data", "Rules", "LCR", "NSFR", "wSTWF",
-                   "Forecast", "ILST", "ILST_Daily", "Indicators", "Indicator_History", "Ratio_History", "Review", "Model_Inventory", "Issues", "Validation",
-                   "Reconciliation", "Audit", "Metadata"]
+# Felix's tab order (D-128), written out here so the test checks it independently.
+EXPECTED_SHEETS = ["README", "Dashboard", "Forecast", "ILST", "ILST_Daily", "Indicators", "Indicator_History", "Ratio_History", "FR2052a", "LCR", "LCR_Data", "NSFR",
+                   "NSFR_Data", "wSTWF", "STWF_Data", "Source_Rows", "Source_Mappings", "Positions", "Customer_Master", "Securities_Master",
+                   "Collateral_Master", "Deriv_Data", "Appendix_Lists", "Rules", "Product_Map", "Config", "Review", "Model_Inventory", "Issues", "Validation",
+                   "Audit", "Record_Checks", "Reconciliation", "Metadata"]
 KEY_NAMES = ("LCR", "NSFR", "HQLA", "TNCO", "ASF", "RSF", "OAP")
 
 
 # ----------------------------------------------------------------------------- fixtures
 @pytest.fixture(scope="module")
 def asof_book(tmp_path_factory):
+    """Fixture: the full workbook for the as-of date, recalculated when LibreOffice is installed."""
     if not _shipped(AS_OF):
         pytest.skip("shipped data/ not populated")
     out = tmp_path_factory.mktemp("wb") / f"liquidity_ews_{AS_OF}.xlsx"
@@ -60,6 +64,7 @@ def asof_book(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def asof_formulas(asof_book):
+    """Fixture: the full workbook opened with its formulas."""
     return openpyxl.load_workbook(asof_book["path"])
 
 
@@ -121,7 +126,8 @@ def test_sheets_names_and_euc_controls(asof_book, asof_formulas):
         names = z.namelist()
     assert not any("externalLink" in n or n.endswith(".bin") or "vbaProject" in n for n in names)
     assert any(n.startswith("xl/charts/chart") for n in names), "dashboard charts missing"
-    assert asof_book["size_bytes"] < 8_000_000
+    # Size budget: about 9 MB since the Positions tab, the masters and the code-style formula layout (D-124 to D-127).
+    assert asof_book["size_bytes"] < 12_000_000
 
 
 @needs_shipped
@@ -147,7 +153,8 @@ def test_data_tabs_look_rates_up_from_rules(asof_formulas):
     for sheet, col in (("LCR_Data", "U"), ("NSFR_Data", "T"), ("STWF_Data", "N")):
         ws = wb[sheet]
         vals = [c.value for c in ws[col][5:] if c.value is not None]
-        assert vals and all(isinstance(v, str) and v.startswith("=INDEX(Rules!") for v in vals), sheet
+        # Formulas are laid out over several lines (D-125); compare them without the layout.
+        assert vals and all(isinstance(v, str) and "".join(v.split()).startswith("=INDEX(Rules!") for v in vals), sheet
     lcr_w = [c.value for c in wb["LCR_Data"]["V"][5:] if c.value is not None]
     assert all(v.startswith("=T") and "*U" in v for v in lcr_w)
 
@@ -168,18 +175,21 @@ def test_input_cells_unlocked_formula_cells_locked(asof_formulas):
 def test_owner_required_texts(asof_formulas):
     """Proves that the texts the owner required (disclaimers, synthetic labels, CFP note) appear on the tabs."""
     def text(sheet):
+        """Helper: all cell values of a tab joined into one text."""
         return " ".join(str(c.value) for row in asof_formulas[sheet].iter_rows() for c in row if c.value is not None)
 
     review = text("Review")
     assert "interim compensating control / conservative parameterization pending empirical backtesting against actual deposit outflow data" in review
-    assert "SIGNED OFF" in review and "Sign-off status" in review
+    assert "Sign-off status" in review and ("SIGNED OFF - " in review or "NOT YET REVIEWED" in review)
+    assert "NOT SIGNED OFF. Nothing on the governance tabs has a real sign-off" in review  # D-129 banner
+    assert "Evidence in this log" in review
     mi = text("Model_Inventory")
     assert "Footnote 3 of SR 26-2 carves generative AI and agentic AI out of its scope" in mi
     assert "internal AI / end-user-computing (EUC) risk controls rather than SR 26-2" in mi
     assert "SR 10-6" in mi and "para 15" in mi and "Meets the SR 26-2 model definition" in mi
     assert "interim compensating control / conservative parameterization pending empirical backtesting" in mi
     issues = text("Issues")
-    assert "MRI-01" in issues and "structural separation before production sign-off" in issues and "OPEN" in issues
+    assert "FND-01" in issues and "structural separation before production sign-off" in issues and "OPEN" in issues
     readme = text("README")
     assert "SYNTHETIC DATA" in readme and "UNCALIBRATED" in readme and "NOT FOR REGULATORY REPORTING" in readme
 

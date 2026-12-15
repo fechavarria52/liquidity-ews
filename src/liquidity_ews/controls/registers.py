@@ -220,7 +220,7 @@ for _r in ISSUES:
 
 INTERIM_CONTROLS = pd.DataFrame([{
     "control_id": INTERIM_CONTROL_ID, "label": INTERIM_CONTROL_LABEL, "description": INTERIM_CONTROL_TEXT, "linked_issue": "ISS-04", "linked_inventory": "MI-06",
-    "parameter": "baseline.band_inflation = 1.25 (extreme_q 0.01)", "evidence": "results/backtest/band_comparison.csv; audit ASSUMPTION_CHANGE (control_id IC-01) + reviewer sign-off",
+    "parameter": "baseline.band_inflation = 1.25 (extreme_q 0.01)", "evidence": "results/backtest/band_comparison.csv; audit ASSUMPTION_CHANGE (control_id IC-01) and reviewer sign-off: both to be recorded (D-129)",
     "sr26_2_basis": "SR 26-2: where a model is used before validation is complete, \"placing limits on model use or more closely monitoring its performance\" (spec 04 A.4.1)",
     "exit_criterion": "empirical backtesting against actual deposit outflow data", "status": "IN FORCE (interim)"}, {
     "control_id": USE_LIMIT_CONTROL_ID, "label": "limit on model use pending a passing backtest on actual deposit outflow data", "description": USE_LIMIT_CONTROL_TEXT,

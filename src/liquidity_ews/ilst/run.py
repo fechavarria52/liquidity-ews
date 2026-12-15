@@ -118,6 +118,7 @@ class IlstRunResult:
         return rec[cols]
 
     def frames(self) -> dict[str, pd.DataFrame]:
+        """All result tables of the run, keyed by output name (headline, summary, waterfall, daily, detail, monetisation, configuration)."""
         wf = pd.concat([r.waterfall() for r in self.runs.values()], ignore_index=True)
         daily = pd.concat([r.daily() for r in self.runs.values()], ignore_index=True)
         det = [r.detail for r in self.runs.values() if r.detail is not None]

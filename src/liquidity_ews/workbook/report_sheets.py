@@ -27,6 +27,7 @@ from openpyxl.styles import Alignment
 from openpyxl.worksheet.hyperlink import Hyperlink
 
 from ..controls import registers
+from .tab_names import DISPLAY_NAMES, SHEET_ORDER  # numbered tab names and tab order (D-128)
 from .calc_sheets import A, Ctx, rng
 from .styles import (F_INT, F_PCT, F_SCI, F_USD, LEGEND, Writer, df_table, get_column_letter, pass_fail, print_setup, protect,
                      status_colours)
@@ -41,11 +42,23 @@ DISCLAIMERS = [
 
 DISPLAY_FMT = {"pct": "0.00%", "pp": '0.00%;-0.00%', "pct_change": "0.00%", "ratio": "0.000", "days": "0", "bp": "0", "count": "0"}
 
+
 SHEET_GUIDE = [
     ("README", "This page: purpose, run identity, legend, disclaimers, tab guide."),
     ("Dashboard", "Overall EWS state, LCR / NSFR / wSTWF / ILST headline (links to the formula tabs), 29 indicators, trend charts, reconciliation status."),
     ("Config", "Firm category, average wSTWF, reserve requirement, targets (inputs); OAP / RSF adjustment looked up from the §249.30(c) / §249.105(b) tables."),
     ("FR2052a", "Every FR 2052a record of the as-of date, with formula counts of its LCR / NSFR / wSTWF rows."),
+    ("Product_Map", "How each FR 2052a product maps to the LCR, NSFR and wSTWF: products with their rules, and every Appendix VI / VII / VIII rule with its filters and counts."),
+    ("Record_Checks", "Traceability of every record: Appendix I to IV checks of its fields (live formulas) and tie-out of its amounts to its source rows."),
+    ("Source_Rows", "The front-office rows (synthetic positions and derived rows) behind each FR 2052a record: codes, dates and facts as booking and settlement "
+                    "systems hold them, the FR 2052a fields mapped from them by formula, and the unrounded amounts, linked to the record."),
+    ("Positions", "The booking and settlement system extract (raw input): one line per position with ids, codes, dates, trade facts and amounts."),
+    ("Customer_Master", "Synthetic customer master: customers and retail pools with their front-office customer type (also a CSV file)."),
+    ("Securities_Master", "Synthetic securities master: securities with their front-office asset type, issuer, maturity and rating (also a CSV file)."),
+    ("Collateral_Master", "Synthetic collateral master: the collateral item behind each position, its security or asset type, pledge purpose and end date."),
+    ("Source_Mappings", "The Liquidity Risk mapping tables: front-office product, security, customer, desk, book, settlement and other codes to FR 2052a "
+                        "values, and the day-count table that turns maturity dates into Appendix IV-a buckets."),
+    ("Appendix_Lists", "FR 2052a Appendix I to IV lists (products, sub-products, counterparties, collateral class, forward start, asset categories, buckets)."),
     ("LCR_Data", "LCR match rows (record x rule line): engine-assigned rule / component / amount; FX, rate and weighted amount by formula."),
     ("NSFR_Data", "NSFR ASF / RSF match rows, same layout."),
     ("Deriv_Data", "Inputs of the §249.107 derivatives formula."),
@@ -57,12 +70,12 @@ SHEET_GUIDE = [
     ("Forecast", "Cash-flow ladder (contractual and behavioural separately, cumulative gaps by formula), assumptions, projected LCR / NSFR, deposit-band comparison."),
     ("ILST", "Reg YY stress test per scenario: survival horizon, day-30 waterfall, PRE and POST actions side by side, buffer, surplus, binding scenario, reverse stress, shock parameters."),
     ("ILST_Daily", "Daily cumulative waterfall per scenario and layer (days 0-365); stressed net, monetisation and closing position by formula."),
-    ("Indicators", "Indicator catalogue with formula text, thresholds, as-of values / status, level and trend metrics, attribution of flagged indicators."),
+    ("Indicators", "Indicator catalogue; every status recomputed by formula from the metrics and threshold rules and checked against the engine; threshold rules with a fires? formula; metrics (LCR / NSFR linked); full driver attribution with an add-up check."),
     ("Indicator_History", "Status heat-map, 250 dates x 29 indicators, and the overall state / escalation tier per date."),
     ("Ratio_History", "LCR / NSFR / wSTWF history (engine) with the 100% line and internal targets; feeds the Dashboard charts."),
     ("Review", "Review queue, explanations (AI-drafted / template label state, checks), decisions, overrides, approvals, IC-01 sign-off, blank sign-off block."),
     ("Model_Inventory", "Model inventory: SR 26-2 / SR 10-6 mapping, AI scope (footnote 3), interim compensating control IC-01."),
-    ("Issues", "Risk issue register incl. the open Material Risk Issue MRI-01, validation findings, interim controls."),
+    ("Issues", "Risk issue register incl. the open internal finding FND-01, validation findings, interim controls."),
     ("Validation", "Model Validation Summary: checks, sensitivities, outcomes, findings, limitations."),
     ("Reconciliation", "Every Excel calculation line vs the Python engine at $0.01; record counts and completeness; overall PASS / FAIL."),
     ("Audit", "Audit-log extract, hash-chain verification and head hash."),
@@ -549,7 +562,12 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
         r = rr + 3
     # ---- reverse stress
     rv = I.get("ilst_reverse_stress")
-    if rv is not None:
+    if rv is None:
+        # Never skip a section silently: say that the solver was not run (D-129).
+        w.section(r, "4. Reverse stress: shock multiplier that breaks the target (engine solver; PRE and POST)", 10)
+        w.put(r + 1, 1, f"NOT RUN for {inp.as_of}: run `python -m liquidity_ews ilst --date {inp.as_of} --reverse-stress`, then rebuild the workbook.", "warn")
+        r += 3
+    else:
         w.section(r, "4. Reverse stress: shock multiplier that breaks the target (engine solver; PRE and POST)", 10)
         r += 1
         cols_rv = [c for c in ["scenario", "layer", "target", "multiplier", "status", "driver", "detail", "drivers"] if c in rv.columns]
@@ -583,66 +601,168 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
 
 # ============================================================================ Indicators
 def sheet_indicators(ctx: Ctx) -> None:
-    """Write the Indicators tab: as-of status of each early-warning indicator, governed status beside it, value, rule fired and top driver."""
+    """Write the Indicators tab: every indicator's status recomputed by formula from its metrics and the threshold rules, checked against the engine.
+
+    Why: Felix and the Fable 5.2 review (2026-12-15) found the tab had no
+    formulas and nothing reconciled it (Decision D-129). The status logic is the
+    engine's (Decision D-99): a rule fires when "metric op value" is true; the
+    worst fired status wins (BREACH > RED > AMBER > GREEN); a BREACH rule that
+    ``requires`` a subject flag (for example ``lcr_subject``) becomes RED when
+    the flag is below 1; with no fired rule the status is GREEN if any metric is
+    available, otherwise NOT_PROVIDED (manual input) or N/A.
+    Layout: section 1 the indicators, 2 the threshold rules with a "fires?"
+    formula each, 3 the metric values (LCR and NSFR linked to their formula
+    tabs, the rest pasted engine values), 4 the full driver attribution and
+    5 a check that each attribution adds up to its total change.
+    """
+    from ..ews.thresholds import load as load_thresholds
+
     inp = ctx.inp
     T = inp.tables
     ws = ctx.wb.create_sheet("Indicators")
     w = Writer(ws)
     w.title(f"Indicators - early-warning catalogue, thresholds, values and attribution, as of {inp.as_of}",
             f"Threshold set {inp.meta['threshold_set_version']} - ILLUSTRATIVE - UNCALIBRATED (sha256 {inp.meta['threshold_set_sha256'][:16]}...).",
-            "Statuses are engine output; governed status sits beside the computed status (equal unless an approved, unexpired override is in force). "
-            "Status words: GREEN, AMBER, RED, BREACH (LCR / NSFR < 100%), N/A, NOT_PROVIDED (manual market input absent - never green).")
+            "Status by formula (column S) recomputes each status from the metrics (section 3) and the rules (section 2); column T checks it against the engine, "
+            "and the Reconciliation tab repeats the check. Governed status is the engine's (an approved override can differ).")
     dash = T["ews_dashboard"]
     cat = inp.indicators.set_index("id")
-    r = 5
-    w.section(r, "1. Catalogue and as-of status", 14)
-    r += 1
-    hdr = ["Indicator", "Name", "Category", "Formula (catalogue)", "Value", "Prior value", "Computed status", "Governed status", "Rule fired", "Top driver",
-           "Green rule (catalogue)", "Amber rule", "Red rule", "Regulatory hook"]
-    w.header(r, 1, hdr)
-    r0 = r + 1
+    ts = load_thresholds()
+    th = T["thresholds"].reset_index(drop=True)
+    mh = T["ews_metrics_history"]
+    met = mh[mh["date"] == inp.as_of][["indicator_id", "metric", "value"]].reset_index(drop=True)
+    at = T["ews_attribution_asof"].reset_index(drop=True)
+    S = "Indicators"
+    # Step 1: fix every section's rows first, so formulas can point forward.
+    r0 = 7
+    r1 = r0 + len(dash) - 1
+    th_h = r1 + 3
+    th0, th1 = th_h + 1, th_h + len(th)
+    m_h = th1 + 3
+    m0, m1 = m_h + 1, m_h + len(met)
+    a_h = m1 + 3
+    a0, a1 = a_h + 1, a_h + max(len(at), 1)
+    groups = at[["indicator_id", "lag", "dimension"]].drop_duplicates().reset_index(drop=True) if not at.empty else at
+    c_h = a1 + 3
+    c0, c1 = c_h + 1, c_h + max(len(groups), 1)
+    m_ind, m_met, m_val, m_use = rng(S, "A", m0, m1), rng(S, "B", m0, m1), rng(S, "E", m0, m1), rng(S, "G", m0, m1)
+    t_ind, t_met, t_sev = rng(S, "A", th0, th1), rng(S, "E", th0, th1), rng(S, "O", th0, th1)
+    i_ind, i_avail = rng(S, "A", r0, r1), rng(S, "V", r0, r1)
+
+    def metric_lookup(ind: str, metric: str, missing: str = '""') -> str:
+        """Formula text: the section 3 value of one indicator metric, or ``missing`` when it has no number."""
+        return (f'IF(COUNTIFS({m_ind}, {ind}, {m_met}, {metric}, {m_val}, ">-9.9E+307")=0, {missing}, '
+                f'SUMIFS({m_val}, {m_ind}, {ind}, {m_met}, {metric}))')
+
+    # ---- 1. indicators
+    w.section(5, "1. Catalogue and as-of status (status recomputed by formula in column S)", 22)
+    hdr = ["Indicator", "Name", "Category", "Formula (catalogue)", "Primary metric", "Value", "Prior value", "Computed status (engine)", "Governed status",
+           "Rule fired", "Top driver", "Green rule (catalogue)", "Amber rule", "Red rule", "Regulatory hook", "Source", "Metrics available",
+           "Worst fired severity", "Status by formula", "Status check", "Value (engine)", "Extra availability metrics (config)"]
+    w.header(6, 1, hdr)
     for i, d in enumerate(dash.to_dict("records")):
         rr = r0 + i
-        c = cat.loc[d["indicator_id"]] if d["indicator_id"] in cat.index else None
+        ind = d["indicator_id"]
+        c = cat.loc[ind] if ind in cat.index else None
+        spec = ts.indicator(ind) if ind in ts.indicator_ids() else {}
         fmt = DISPLAY_FMT.get(d.get("display"), "0.0000")
-        vals = [d["indicator_id"], d["name"], d["category"], None if c is None else c["formula"]]
-        for j, v in enumerate(vals):
+        for j, v in enumerate([ind, d["name"], d["category"], None if c is None else c["formula"]]):
             w.put(rr, 1 + j, v, wrap=j == 3)
-        w.put(rr, 5, _f(d["value"]), "engine", fmt)
-        w.put(rr, 6, _f(d["prior_value"]), "engine", fmt)
-        w.put(rr, 7, d["computed_status"], "engine")
-        w.put(rr, 8, d["governed_status"], "engine")
-        w.put(rr, 9, _f(d["rule_fired"]), "engine", wrap=True)
-        w.put(rr, 10, _f(d["top_driver"]), "engine")
+        w.put(rr, 5, spec.get("primary_metric") or "")
+        w.put(rr, 6, f'=IF($E{rr}="", "", {metric_lookup(f"$A{rr}", f"$E{rr}")})', "formula", fmt)
+        w.put(rr, 7, _f(d["prior_value"]), "engine", fmt)
+        w.put(rr, 8, d["computed_status"], "engine")
+        w.put(rr, 9, d["governed_status"], "engine")
+        w.put(rr, 10, _f(d["rule_fired"]), "engine", wrap=True)
+        w.put(rr, 11, _f(d["top_driver"]), "engine")
         for j, k in enumerate(["green_rule", "amber_rule", "red_rule", "regulatory_hook"]):
-            w.put(rr, 11 + j, None if c is None else _f(c[k]), wrap=True)
-    r1 = r0 + len(dash) - 1
-    status_colours(ws, f"G{r0}:H{r1}")
-    r = r1 + 2
-    w.section(r, "2. Threshold set (ILLUSTRATIVE - UNCALIBRATED)", 14)
-    r += 1
-    th = T["thresholds"]
-    cols = [c for c in ["indicator_id", "rule_id", "status", "kind", "metric", "op", "value", "requires", "text", "calibration_status"] if c in th.columns]
-    th0 = r + 1
-    r = df_table(w, r, 1, th[cols], wrap_cols=("text",))
-    status_colours(ws, f"C{th0}:C{r}")
-    r += 2
-    w.section(r, "3. Level and trend metrics behind the indicators (as-of date)", 14)
-    r += 1
-    mh = T["ews_metrics_history"]
-    m = mh[mh["date"] == inp.as_of][["indicator_id", "metric", "value"]]
-    r = df_table(w, r, 1, m, formats={"value": "#,##0.0000"}) + 2
-    w.section(r, "4. Driver attribution of flagged / changed indicators (as-of vs t-1 and t-5; top 3 per dimension plus residual)", 14)
-    r += 1
-    at = T["ews_attribution_asof"]
+            w.put(rr, 12 + j, None if c is None else _f(c[k]), wrap=True)
+        w.put(rr, 16, "manual" if spec.get("source") == "manual" else "computed")
+        # Only metrics that a rule tests or that the threshold set lists as
+        # available_metrics count (section 3 column G), as in the engine.
+        w.put(rr, 17, f'=COUNTIFS({m_ind}, $A{rr}, {m_val}, ">-9.9E+307", {m_use}, "?*")', "formula", F_INT)
+        # Reading tip: SUMPRODUCT(MAX(...)) takes the largest value of an array
+        # calculation without Ctrl+Shift+Enter; rows of other indicators give 0.
+        w.put(rr, 18, f"=SUMPRODUCT(MAX(({t_ind}=$A{rr})*({t_sev}+1)))-1", "formula", F_INT)
+        w.put(rr, 19, f'=IF($R{rr}>=0, CHOOSE($R{rr}+1, "GREEN", "AMBER", "RED", "BREACH"), '
+                      f'IF($Q{rr}>0, "GREEN", IF($P{rr}="manual", "NOT_PROVIDED", "N/A")))', "formula")
+        w.put(rr, 20, f'=IF($S{rr}=$H{rr}, "PASS", "FAIL")', "check")
+        w.put(rr, 21, _f(d["value"]), "engine", fmt)
+        w.put(rr, 22, "|".join(spec.get("available_metrics") or []))
+        ctx.rec("Indicators", f"{ind} status recomputed from its metrics and thresholds", "D-99", A(S, "S", rr), d["computed_status"], "text")
+        if spec.get("primary_metric") in ("lcr", "nsfr"):
+            ctx.rec("Indicators", f"{ind} value ({spec['primary_metric'].upper()}, linked to its formula tab)", "D-129", A(S, "F", rr), float(d["value"]), "ratio")
+    status_colours(ws, f"H{r0}:I{r1}")
+    status_colours(ws, f"S{r0}:S{r1}")
+    pass_fail(ws, f"T{r0}:T{r1}")
+    # ---- 2. threshold rules
+    w.section(th_h - 1, "2. Threshold rules (ILLUSTRATIVE - UNCALIBRATED): metric value, fires?, status if fired", 15)
+    w.header(th_h, 1, ["Indicator", "Rule", "Status", "Kind", "Metric", "Op", "Threshold", "Requires", "Text", "Calibration", "Metric value", "Requires value",
+                       "Fires?", "Status if fired", "Severity if fired"])
+    for i, t in enumerate(th.to_dict("records")):
+        rr = th0 + i
+        for j, k in enumerate(["indicator_id", "rule_id", "status", "kind", "metric", "op", "value", "requires", "text", "calibration_status"]):
+            w.put(rr, 1 + j, _f(t.get(k)), "engine" if k == "value" else "label", "0.0000##" if k == "value" else None, wrap=k == "text")
+        w.put(rr, 11, f"={metric_lookup(f'$A{rr}', f'$E{rr}')}", "formula", "0.0000")
+        # As in the engine: a subject flag that is absent counts as subject (1);
+        # one that is present but has no number counts as not subject (0).
+        w.put(rr, 12, f'=IF($H{rr}="", "", IF(COUNTIFS({m_ind}, $A{rr}, {m_met}, $H{rr})=0, 1, {metric_lookup(f"$A{rr}", f"$H{rr}", "0")}))', "formula", "0")
+        w.put(rr, 13, f'=IF($K{rr}="", FALSE, IF($F{rr}="<", $K{rr}<$G{rr}, IF($F{rr}="<=", $K{rr}<=$G{rr}, '
+                      f'IF($F{rr}=">", $K{rr}>$G{rr}, IF($F{rr}=">=", $K{rr}>=$G{rr}, $K{rr}=$G{rr})))))', "formula")
+        w.put(rr, 14, f'=IF(NOT($M{rr}), "", IF(AND($C{rr}="BREACH", $H{rr}<>""), IF($L{rr}>=1, "BREACH", "RED"), $C{rr}))', "formula")
+        w.put(rr, 15, f'=IF($N{rr}="", -1, ($N{rr}="AMBER")*1+($N{rr}="RED")*2+($N{rr}="BREACH")*3)', "formula", F_INT)
+    status_colours(ws, f"C{th0}:C{th1}")
+    status_colours(ws, f"N{th0}:N{th1}")
+    # ---- 3. metrics
+    w.section(m_h - 1, "3. Level and trend metrics behind the indicators (as-of date): LCR and NSFR link to their formula tabs; the rest are engine values", 6)
+    w.header(m_h, 1, ["Indicator", "Metric", "Engine value", "Source", "Value used", "Check", "Counts for availability"])
+    links = {"lcr": "LCR", "nsfr": "NSFR"}
+    for i, mrow in enumerate(met.to_dict("records")):
+        rr = m0 + i
+        w.put(rr, 1, mrow["indicator_id"])
+        w.put(rr, 2, mrow["metric"])
+        w.put(rr, 3, _f(mrow["value"]), "engine", "#,##0.0000")
+        name = links.get(mrow["metric"])
+        w.put(rr, 4, f"{name} tab (named range {name})" if name else "engine")
+        # One formula for the whole column: LCR and NSFR come from their formula
+        # tabs (named ranges), every other metric is the pasted engine value.
+        w.put(rr, 5, f'=IF($B{rr}="lcr", LCR, IF($B{rr}="nsfr", NSFR, IF($C{rr}="", "", $C{rr})))', "formula", "#,##0.0000")
+        w.put(rr, 6, f'=IF($C{rr}="", IF($E{rr}="", "PASS", "FAIL"), IF(ABS($E{rr}-$C{rr})<=TOL_RATIO, "PASS", "FAIL"))', "check")
+        w.put(rr, 7, f'=IF(COUNTIFS({t_ind}, $A{rr}, {t_met}, $B{rr})>0, "rule", '
+                     f'IF(ISNUMBER(SEARCH("|"&$B{rr}&"|", "|"&INDEX({i_avail}, MATCH($A{rr}, {i_ind}, 0))&"|")), "available_metrics", ""))', "formula")
+    pass_fail(ws, f"F{m0}:F{m1}")
+    # ---- 4. attribution, every row the engine produces (top 5, other groups, residual)
+    w.section(a_h - 1, "4. Driver attribution (as-of vs t-1 and t-5): every group the engine reports, top 5 per dimension plus other groups and residual", 11)
+    cols = ["indicator_id", "lag", "compare_date", "dimension", "group", "rank", "contribution", "share_of_change", "total_change", "base_value", "prior_base_value"]
     if not at.empty:
-        at = at[(at["rank"] <= 3) | (at["group"].astype(str).str.contains("residual|other", case=False))]
-        cols = ["indicator_id", "lag", "compare_date", "dimension", "group", "rank", "contribution", "share_of_change", "total_change", "base_value", "prior_base_value"]
-        r = df_table(w, r, 1, at[cols], formats={"contribution": "0.0000", "share_of_change": F_PCT, "total_change": "0.0000", "base_value": "0.0000", "prior_base_value": "0.0000"})
-    w.widths([10, 34, 18, 48, 12, 12, 13, 13, 40, 22, 30, 30, 30, 30])
-    ws.freeze_panes = "B5"
+        df_table(w, a_h, 1, at[cols], formats={"contribution": "0.000000", "share_of_change": F_PCT, "total_change": "0.000000", "base_value": "0.0000", "prior_base_value": "0.0000"})
+    # ---- 5. attribution check: contributions add up to the total change
+    w.section(c_h - 1, "5. Attribution check: the contributions of each indicator, lag and dimension add up to its total change", 7)
+    w.header(c_h, 1, ["Indicator", "Lag", "Dimension", "Sum of contributions", "Total change (engine)", "Difference", "Check", "Kind"])
+    a_ind, a_lag, a_dim, a_con = rng(S, "A", a0, a1), rng(S, "B", a0, a1), rng(S, "D", a0, a1), rng(S, "G", a0, a1)
+    for i, g in enumerate(groups.to_dict("records") if len(groups) else []):
+        rr = c0 + i
+        tot = at[(at["indicator_id"] == g["indicator_id"]) & (at["lag"] == g["lag"]) & (at["dimension"] == g["dimension"])]["total_change"].iloc[0]
+        w.put(rr, 1, g["indicator_id"])
+        w.put(rr, 2, int(g["lag"]), "label", F_INT)
+        w.put(rr, 3, g["dimension"])
+        w.put(rr, 4, f"=SUMIFS({a_con}, {a_ind}, $A{rr}, {a_lag}, $B{rr}, {a_dim}, $C{rr})", "formula", "0.000000")
+        w.put(rr, 5, _f(float(tot)), "engine", "0.000000")
+        w.put(rr, 6, f"=$D{rr}-$E{rr}", "formula", F_SCI)
+        kind = str(at[(at["indicator_id"] == g["indicator_id"])]["kind"].iloc[0]) if "kind" in at.columns else "ratio"
+        w.put(rr, 8, kind)
+        # USD amounts use the USD tolerance, ratios the ratio tolerance (Reconciliation tab).
+        w.put(rr, 7, f'=IF(ABS($F{rr})<=IF($H{rr}="ratio", TOL_RATIO, TOL_USD), "PASS", "FAIL")', "check")
+    pass_fail(ws, f"G{c0}:G{c1}")
+    if len(groups):
+        ctx.rec("Indicators", "Attribution groups whose contributions do not add up to the total change", "D-129",
+                f'COUNTIF({rng(S, "G", c0, c1)}, "FAIL")', 0, "count")
+    ctx.rec("Indicators", "Indicator statuses that differ from the engine", "D-99", f'COUNTIF({rng(S, "T", r0, r1)}, "FAIL")', 0, "count")
+    ctx.rec("Indicators", "Metric values that differ from the engine", "D-129", f'COUNTIF({rng(S, "F", m0, m1)}, "FAIL")', 0, "count")
+    w.widths([10, 30, 18, 44, 18, 12, 12, 13, 13, 36, 22, 26, 26, 26, 26, 11, 11, 11, 14, 10, 12, 24])
+    ws.freeze_panes = "B7"
     print_setup(ws)
-    ws.print_area = f"A1:N{ws.max_row}"
+    ws.print_area = f"A1:V{ws.max_row}"
     protect(ws)
 
 
@@ -681,6 +801,33 @@ def sheet_indicator_history(ctx: Ctx) -> None:
 
 
 # ============================================================================ Review
+# The open internal finding (shared 1LoD / 2LoD code base). Felix renamed it from
+# "Material Risk Issue MRI-01" to "internal finding FND-01" (2026-12-15). The
+# registers module carries the wording; the getattr fallbacks keep this file
+# working before and after the registers rename lands (remove them after the merge).
+FINDING_ID = getattr(registers, "FND_ID", "FND-01")
+FINDING_TITLE = getattr(registers, "FND_TITLE", getattr(registers, "MRI_TITLE", ""))
+FINDING_TEXT = getattr(registers, "FND_TEXT", getattr(registers, "MRI_TEXT", ""))
+
+SIGN_OFF_BANNER = ("NOT SIGNED OFF. Nothing on the governance tabs has a real sign-off: every owner, validator and target date is a placeholder, "
+                   "and the validation findings have no owner or due date. The firm must name them and record real decisions (D-129). "
+                   "Any approval shown is a SYNTHETIC EXAMPLE.")
+
+
+def ic01_evidence(inp) -> tuple[str, str]:
+    """Whether the audit log of this build holds the IC-01 ASSUMPTION_CHANGE record the control cites, as (text, style).
+
+    Why: the Review and Model_Inventory tabs cite that record as evidence; the
+    Fable 5.2 review (2026-12-15) found the log held only ASSUMPTION_REGISTERED
+    records, so the tab must say what the log really contains (D-129).
+    """
+    recs = [r for r in inp.audit_records if r.get("event_type") == "ASSUMPTION_CHANGE" and (r.get("details") or {}).get("control_id") == "IC-01"]
+    if recs:
+        return f"Found: audit record seq {recs[-1].get('seq')} (ASSUMPTION_CHANGE, control_id IC-01, actor {recs[-1].get('actor')}).", "engine"
+    return ("NOT FOUND: this audit log has no ASSUMPTION_CHANGE record for IC-01 (the band file is only ASSUMPTION_REGISTERED). "
+            "The control is not evidenced until the change is logged and signed off."), "warn"
+
+
 def sheet_review(ctx: Ctx) -> None:
     """Write the Review tab: queue for the as-of date and the sign-off log (synthetic examples labelled)."""
     inp = ctx.inp
@@ -691,6 +838,10 @@ def sheet_review(ctx: Ctx) -> None:
             "Engine / audit-log output. Decisions in the stress window are SYNTHETIC EXAMPLES. The system never declares a CFP stage.",
             "Explanations are drafts: label 'AI-drafted; not reviewed' (or template) until a reviewer acknowledges or edits them; RED / BREACH items also need 2nd-line approval.")
     r = 5
+    w.put(r, 1, SIGN_OFF_BANNER, "warn", wrap=True)
+    ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=10)
+    ws.row_dimensions[r].height = 30
+    r += 2
     # ---- IC-01 (owner requirement)
     w.section(r, "A. Interim compensating control IC-01: deposit-baseline band widening (sign-off status)", 10)
     r += 1
@@ -711,6 +862,12 @@ def sheet_review(ctx: Ctx) -> None:
             w.put(r, 2, _f(e.get(k)), "engine", wrap=True)
             ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=8)
             r += 1
+    text, style = ic01_evidence(inp)
+    w.put(r, 1, "Evidence in this log", "label_b")
+    w.put(r, 2, text, style, wrap=True)
+    ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=8)
+    ws.row_dimensions[r].height = 30
+    r += 1
     rl = T["review_log"]
     ics = rl[rl["item_id"].astype(str).str.startswith("ASSUMPTION:")] if not rl.empty else rl
     dec = ics[ics["event_type"] == "REVIEW_DECISION"]
@@ -806,6 +963,10 @@ def sheet_model_inventory(ctx: Ctx) -> None:
             "Source: docs/model_inventory.csv (controls.registers). Owners, validators and dates are placeholders. Classification is the project's reading of SR 26-2 (not a legal conclusion).",
             "SR 10-6 paragraphs as recorded in spec 04 A.2.1; anything not recorded there is marked UNVERIFIED.")
     r = 5
+    w.put(r, 1, SIGN_OFF_BANNER, "warn", wrap=True)
+    ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=8)
+    ws.row_dimensions[r].height = 30
+    r += 2
     w.section(r, "1. SR 26-2 mapping of the quantitative deposit / LCR / NSFR / ILST components, with the SR 10-6 pairing", 6)
     r += 1
     w.header(r, 1, ["Inventory id", "Component", "Module", "Classification", "SR 26-2", "SR 10-6 anchor (paired with SR 26-2)"])
@@ -835,7 +996,12 @@ def sheet_model_inventory(ctx: Ctx) -> None:
     ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=6)
     ws.row_dimensions[r].height = 36
     r += 1
-    w.put(r, 1, "Logged as interim compensating control: audit ASSUMPTION_CHANGE record (control_id IC-01), issues log ISS-04, reviewer sign-off on the Review tab (section A).", "note")
+    w.put(r, 1, "To be logged as interim compensating control: audit ASSUMPTION_CHANGE record (control_id IC-01) and reviewer sign-off on the Review tab (section A); issues log ISS-04.", "note")
+    r += 1
+    text, style = ic01_evidence(inp)
+    w.put(r, 1, text, style, wrap=True)
+    ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=6)
+    ws.row_dimensions[r].height = 30
     r += 2
     w.section(r, "4. Full model inventory", 12)
     r += 1
@@ -847,18 +1013,22 @@ def sheet_model_inventory(ctx: Ctx) -> None:
 
 
 def sheet_issues(ctx: Ctx) -> None:
-    """Write the Issues tab: issues log, the open MRI and the interim compensating controls."""
+    """Write the Issues tab: issues log, the open internal finding FND-01 and the interim compensating controls."""
     inp = ctx.inp
     il = inp.tables["issues_log"]
     ws = ctx.wb.create_sheet("Issues")
     w = Writer(ws)
     w.title("Issues - risk issue register, validation findings and interim controls",
             "Source: docs/issues_log.csv, the Model Validation Summary Report and docs/interim_controls.csv.",
-            "Material Risk Issue MRI-01 is OPEN and blocks production sign-off until the validation code base is structurally separated.")
+            f"Internal finding {FINDING_ID} is OPEN and blocks production sign-off until the validation code base is structurally separated.")
     r = 5
-    w.section(r, f"OPEN MATERIAL RISK ISSUE {registers.MRI_ID}: {registers.MRI_TITLE}", 8)
+    w.put(r, 1, SIGN_OFF_BANNER, "warn", wrap=True)
+    ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=8)
+    ws.row_dimensions[r].height = 30
+    r += 2
+    w.section(r, f"OPEN INTERNAL FINDING {FINDING_ID}: {FINDING_TITLE}", 8)
     r += 1
-    w.put(r, 1, registers.MRI_TEXT + " Status: OPEN - requires structural separation before production sign-off.", "warn", wrap=True)
+    w.put(r, 1, FINDING_TEXT + " Status: OPEN - requires structural separation before production sign-off.", "warn", wrap=True)
     ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=8)
     ws.row_dimensions[r].height = 36
     ctx.refs["issues_mri"] = A("Issues", "A", r)
@@ -900,9 +1070,13 @@ def sheet_validation(ctx: Ctx) -> None:
     ws = ctx.wb.create_sheet("Validation")
     w = Writer(ws)
     w.title(f"Validation - Model Validation Summary (report date {inp.validation_date or 'n/a'})",
-            "Independent (2LoD) challenge produced by liquidity_ews.validation: checks, sensitivities, outcomes, findings, limitations. NOT INDEPENDENT: see MRI-01.",
+            "Independent (2LoD) challenge produced by liquidity_ews.validation: checks, sensitivities, outcomes, findings, limitations. NOT INDEPENDENT: see internal finding FND-01.",
             "Engine output (data/reports/validation/<date>/). Sensitivities re-run the engines with shocked parameters.")
     r = 5
+    w.put(r, 1, SIGN_OFF_BANNER, "warn", wrap=True)
+    ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=8)
+    ws.row_dimensions[r].height = 30
+    r += 2
     if not V:
         w.put(r, 1, "No validation report available: run `python -m liquidity_ews validate-model`.", "warn")
     for key, title, fm in (("checks", "1. Checks", {"value": "0.0000E+00"}), ("sensitivities", "2. Sensitivities", {"lcr": F_PCT, "d_lcr": F_PCT, "nsfr": F_PCT, "d_nsfr": F_PCT}),
@@ -949,11 +1123,25 @@ def sheet_audit(ctx: Ctx) -> None:
     for rec in inp.audit_records:
         if rec.get("event_type") == "EXPLANATION_DRAFT" and rec.get("as_of_date") != inp.as_of:
             continue
-        summ = {k: rec.get(k) for k in ("metric", "value", "governed_value", "decision", "item_id", "indicator_id", "override_target", "computed_status") if rec.get(k) not in (None, "")}
-        rows.append({"seq": rec.get("seq"), "timestamp_utc": rec.get("timestamp_utc"), "event_type": rec.get("event_type"), "actor": rec.get("actor"),
-                     "as_of_date": rec.get("as_of_date"), "summary": json.dumps(summ, default=str)[:300], "record_hash": rec.get("record_hash"), "prev_hash": rec.get("prev_hash")})
+        # The record's own summary sentence first, then the key fields it carries
+        # (an empty "{}" is never shown).
+        keys = {k: rec.get(k) for k in ("metric", "value", "governed_value", "decision", "item_id", "indicator_id", "override_target", "computed_status") if rec.get(k) not in (None, "")}
+        text = " | ".join(t for t in (str(rec.get("summary") or "").strip(), json.dumps(keys, default=str) if keys else "") if t)
+        actor = rec.get("actor")
+        rows.append({"seq": rec.get("seq"), "timestamp_utc": rec.get("timestamp_utc"), "event_type": rec.get("event_type"),
+                     "actor": actor if actor not in (None, "", "unknown") else "unknown (system run, no actor set; D-129)",
+                     "as_of_date": rec.get("as_of_date"), "summary": text[:500], "record_hash": rec.get("record_hash"), "prev_hash": rec.get("prev_hash")})
+    n_unknown = sum(1 for x in rows if str(x["actor"]).startswith("unknown"))
+    if n_unknown:
+        # Records are never edited (the log is append-only and hash-chained), so
+        # older system-run records keep their "unknown" actor; say so plainly.
+        w.put(r, 1, f"{n_unknown} records were written by system runs before an actor was required (D-129). The log is append-only, so they keep "
+                    "their original actor; new system runs record LIQUIDITY_EWS_ACTOR or 'system:liquidity_ews'.", "warn", wrap=True)
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=8)
+        ws.row_dimensions[r].height = 30
+        r += 1
     df_table(w, r, 1, pd.DataFrame(rows), wrap_cols=("summary",))
-    w.widths([8, 26, 22, 18, 12, 70, 66, 66])
+    w.widths([8, 26, 22, 30, 12, 70, 66, 66])
     ws.freeze_panes = "A5"
     print_setup(ws)
     protect(ws)
@@ -1061,7 +1249,10 @@ def sheet_readme(ctx: Ctx) -> None:
     for t in ["1. Dashboard LCR -> named range LCR -> LCR tab (row 'Liquidity coverage ratio') -> HQLA and TNCO lines above it.",
               "2. Each LCR line is SUMIFS over LCR_Data (weighted = USD amount x rate). The rate comes from Rules by rate key; FX from Config.",
               "3. LCR_Data column A (row number) links to the FR 2052a record (column B) on the FR2052a tab. Section 7 of the LCR tab totals every rule line.",
-              "4. Reconciliation shows each Excel line beside the engine value at $0.01. Use Formulas > Trace Precedents in Excel to walk the chain.",
+              "4. Below the record: every FR2052a cell is a formula over Source_Rows (amounts by SUMIFS, fields from the record's first source row). "
+              "On Source_Rows the FR 2052a fields are mapped from front-office codes on Source_Mappings, and buckets come from the dates. "
+              "Record_Checks (same row as FR2052a) tests the fields against Appendix_Lists and against the stored file.",
+              "5. Reconciliation shows each Excel line beside the engine value at $0.01. Use Formulas > Trace Precedents in Excel to walk the chain.",
               "What-if: change a yellow input (Config category, a Rules rate) and watch LCR / NSFR move; the engine is not changed. See docs/workbook_guide.md."]:
         w.put(r, 1, t, wrap=True)
         ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=4)
@@ -1070,9 +1261,15 @@ def sheet_readme(ctx: Ctx) -> None:
     r += 1
     w.section(r, "Tabs", 4)
     r += 1
-    for name, desc in SHEET_GUIDE:
-        c = w.put(r, 1, name, "label_b")
-        c.hyperlink = Hyperlink(ref=c.coordinate, location=f"{name}!A1", display=name)
+    # The guide lists the tabs in the workbook's tab order under their numbered
+    # display names (D-128); the hyperlink uses the internal name, which
+    # tab_names.rename_tabs rewrites when the finished file is renamed.
+    guide = dict(SHEET_GUIDE)
+    for name in [n for n in SHEET_ORDER if n in guide]:
+        desc = guide[name]
+        shown = DISPLAY_NAMES.get(name, name)
+        c = w.put(r, 1, shown, "label_b")
+        c.hyperlink = Hyperlink(ref=c.coordinate, location=f"{name}!A1", display=shown)
         w.put(r, 2, desc, wrap=True)
         ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=4)
         ws.row_dimensions[r].height = 26

@@ -1,0 +1,39 @@
+asset_type,description,is_security,collateral_class,mapping_note
+CASH-COLL,Cash collateral posted or received,N,A-0-Q,Cash is A-0-Q (App. III)
+CASH-DUE,Cash and balances due from banks,N,A-0-Q,Cash is A-0-Q (App. III)
+UST-BILL,U.S. Treasury bill,Y,A-1-Q,Debt issued by the U.S. Treasury
+UST-NOTE,U.S. Treasury note,Y,A-1-Q,Debt issued by the U.S. Treasury
+UST-BOND,U.S. Treasury bond,Y,A-1-Q,Debt issued by the U.S. Treasury
+UST-FRN,U.S. Treasury floating rate note,Y,A-1-Q,Debt issued by the U.S. Treasury
+UST-TIPS,U.S. Treasury inflation-protected security,Y,A-1-Q,Debt issued by the U.S. Treasury
+GNMA-MBS,Ginnie Mae guaranteed pass-through MBS,Y,A-3-Q,U.S. Government Agency guaranteed vanilla debt
+SBA-POOL,SBA guaranteed loan pool certificate,Y,A-3-Q,U.S. Government Agency guaranteed vanilla debt
+GSE-DEB,GSE senior debenture (Fannie Mae / Freddie Mac / FHLB),Y,G-1-Q,Senior debt issued by a U.S. GSE
+GSE-DN,GSE discount note,Y,G-1-Q,Senior debt issued by a U.S. GSE
+UMBS-FN,Fannie Mae UMBS pass-through,Y,G-2-Q,Vanilla pass-through MBS guaranteed by a U.S. GSE
+UMBS-FH,Freddie Mac UMBS pass-through,Y,G-2-Q,Vanilla pass-through MBS guaranteed by a U.S. GSE
+CORP-IG-FIX,Investment grade corporate bond (fixed coupon),Y,IG-1-Q,Investment grade corporate debt
+CORP-IG-FRN,Investment grade corporate floating rate note,Y,IG-1-Q,Investment grade corporate debt
+MUNI-GO-IG,Investment grade municipal general obligation bond,Y,IG-2-Q,Investment grade municipal obligation
+MUNI-REV-IG,Investment grade municipal revenue bond,Y,IG-2-Q,Investment grade municipal obligation
+ABS-AUTO-IG,Investment grade auto loan ABS,Y,IG-3,Investment grade vanilla ABS
+ABS-CARD-IG,Investment grade credit card ABS,Y,IG-3,Investment grade vanilla ABS
+CMBS-IG,Investment grade private label CMBS pass-through,Y,IG-5,Investment grade private label pass-through CMBS / RMBS
+RMBS-IG,Investment grade private label RMBS pass-through,Y,IG-5,Investment grade private label pass-through CMBS / RMBS
+SOV-0RW-BOND,Non-U.S. sovereign bond (0% risk weight issuer),Y,S-1-Q,Non-U.S. sovereign debt with a 0% risk weight
+SOV-0RW-BILL,Non-U.S. sovereign bill (0% risk weight issuer),Y,S-1-Q,Non-U.S. sovereign debt with a 0% risk weight
+MUNI-NIG,Non-investment grade municipal or PSE bond,Y,N-8,Non-investment grade municipal / PSE obligation
+EQ-LARGE,Common stock of a Russell 1000 constituent,Y,E-1-Q,U.S. equities in the Russell 1000
+EQ-SMALL,Other U.S.-listed common stock (outside the Russell 1000),Y,E-3,All other U.S.-listed common equity
+RESI-1ST,Residential property (first lien),N,P-1,Residential property
+RESI-JR,Residential property (junior lien / home equity),N,P-1,Residential property
+CRE-OFFICE,Commercial real estate: office,N,P-2,All other physical property
+CRE-INDUST,Commercial real estate: industrial and warehouse,N,P-2,All other physical property
+EQUIP,Equipment and vehicles,N,P-2,All other physical property
+MTG-CONF,Conforming residential mortgage loan (GSE eligible),N,L-1,GSE-eligible conforming residential mortgage
+LN-CARD,Credit card receivables,N,L-6,Credit card loans
+LN-AUTO,Auto loan or lease,N,L-7,Auto loans and leases
+LN-CONS,Other consumer loan,N,L-8,Other consumer loans and leases
+LN-CI,Commercial and industrial loan (bilateral),N,L-10,Commercial and industrial loans
+LN-CI-SYND,Commercial and industrial loan (syndicated),N,L-10,Commercial and industrial loans
+OTH-ASSET,Other assets (premises; receivables; other),N,Z-1,All other assets

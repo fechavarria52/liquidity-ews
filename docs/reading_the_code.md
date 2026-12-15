@@ -73,6 +73,8 @@ the place to start reading; the docstring there gives the paragraph-level detail
 | Lineage (Decision D-95) | `src/liquidity_ews/controls/lineage.py` | `trace` |
 | Independent validation, sensitivities (Decisions D-96, D-97) | `src/liquidity_ews/validation/` | `run_validation`, `run_sensitivities` |
 | Workbook as independent check (Decisions D-109 to D-115) | `src/liquidity_ews/workbook/` | `build.generate`, `recon_sheet.sheet_reconciliation` |
+| Traceability below the record: source rows and Appendix I to IV checks (Decisions D-116 to D-118) | `src/liquidity_ews/sources.py`, `src/liquidity_ews/workbook/trace_sheets.py` | `rebuild_source_rows`, `tie_out`, `sheet_record_checks` |
+| Front-office masters, codes and the EUC mapping tables (Decisions D-122 to D-127) | `src/liquidity_ews/source_codes.py`, `src/liquidity_ews/workbook/trace_sheets.py` | `front_office_frame`, `derive_fields`, `sheet_source_mappings`, `sheet_source_rows` |
 
 ## 3. Glossary of Python and data terms
 
@@ -234,7 +236,9 @@ owner to decide.
   code with their cites.
 - `docs/decisions.md` D-58 described STWF item 1.d as brokered sweep deposits, while
   `stwf.py`, `stwf_mapping.csv` (STWF-09) and spec 03 §13 describe it as firm short
-  positions involving Level 2B or non-HQLA. Corrected in D-58 (register Q-011, D-153).
+  positions involving Level 2B or non-HQLA. Corrected in D-58 on both branches that were
+  later combined (D-129 on the workbook branch; register Q-011, D-153 on the counsel
+  branch); the merged entry keeps the workbook branch's wording.
 - `validation/sensitivity.py` cited "D-95" for the sensitivity conventions; the
   conventions are D-96 (D-95 is lineage). The docstring now says so.
 - The comment on `synth.FX_RATES_USD` says the rates are used for rough ratio checks
