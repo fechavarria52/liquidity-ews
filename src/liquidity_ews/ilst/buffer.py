@@ -63,6 +63,13 @@ Implementation:
   is reported beside it (``surplus_discounted_value``). Optionally, pledged HQLA
   that supports central-bank payment-services access is left out
   (``exclude_payment_services_collateral``, D-141);
+* concentration (252.35(b)(3)(v)): the non-exempt part is tested by asset class
+  (``concentration_limit``, a warning only) and, in ``ilst/concentration.py``,
+  by issuer group, sector, region and currency (Decision D-159). With the
+  treatment ``exclude_excess`` an amount above an approved limit is taken off
+  the governing buffer (``buffer_before_concentration`` and
+  ``concentration_excluded`` are reported); without issuer data the tests
+  report NOT TESTED and the buffer is unchanged;
 * binding scenario = the one with the smallest surplus (buffer - need).
 
     Decisions D-84 (text), D-140 (peak need measure), D-141 (governing buffer), D-85 (IHC variant), D-80 (all
@@ -82,6 +89,7 @@ import numpy as np
 import pandas as pd
 
 from ..common import Finding
+from . import concentration as CONC
 from .engine import PRE, run_scenario
 from .inputs import IlstInputs
 from .schema import IlstConfig
@@ -153,18 +161,24 @@ def _need(cum: np.ndarray) -> tuple[float, float, int]:
     return day30, peak, int(np.argmin(w))
 
 
-def buffer_requirement(inputs: IlstInputs, cfg: IlstConfig, runs: dict[str, Any] | None = None) -> dict[str, Any]:
+def buffer_requirement(inputs: IlstInputs, cfg: IlstConfig, runs: dict[str, Any] | None = None,
+                       concentration: dict[str, Any] | None = None) -> dict[str, Any]:
     """Need, buffer, surplus per scenario and the binding scenario (PRE-action, as the rule requires).
 
     ``need_measure`` ("peak" by default, or "day30") and ``concentration_limit``
-    come from ``config/ilst/settings.yaml`` (Decisions D-84, D-140).
+    come from ``config/ilst/settings.yaml`` (Decisions D-84, D-140). The issuer,
+    sector, region and currency tests come from ``concentration`` (the
+    ``buffer_concentration`` settings; None = ``config/limits.yaml``, Decision
+    D-159): with the treatment ``exclude_excess`` the amount above an approved
+    limit is taken off the governing buffer; with no issuer data nothing is
+    taken off and a NOT TESTED warning is raised.
     Example: cumulative path -50 on day 12 and -30 on day 30: the peak measure
     gives need 50, the day-30 measure 30; both are reported.
     """
     st = cfg.settings.data["buffer"]
     measure = st["need_measure"]
     rg = regime(inputs)
-    rows, assets, findings = [], [], []
+    rows, assets, findings, conc_rows = [], [], [], []
     p = inputs.pieces
     for sid in cfg.scenario_ids():
         run = runs[sid] if runs and sid in runs else run_scenario(inputs, cfg, sid, PRE)
@@ -202,10 +216,26 @@ def buffer_requirement(inputs: IlstInputs, cfg: IlstConfig, runs: dict[str, Any]
         disc = float(ba["buffer_value"].sum())
         mon30 = float(ba["monetisable_30d"].sum())
         buf, basis = governing_buffer(disc, mon30, st)
+        # Step 2b: issuer, sector, region and currency concentration of the non-exempt part
+        # (252.35(b)(3)(v), Decision D-159). Only an approved excess with the treatment
+        # exclude_excess changes the buffer; the subtraction is skipped when nothing is excluded.
+        ct = CONC.for_scenario(inputs, scen, concentration, sid)
+        conc_rows.append(ct["rows"])
+        buf_before, excl = buf, float(ct["excluded_total"])
+        if excl > 0:
+            buf = buf_before - excl
         rows.append({"scenario": sid, "regime": rg, "need_measure": measure, "net_stressed_need_day30": n30, "net_stressed_need_peak": npk,
                      "peak_day": peak_day, "external_need": external, "internal_need": internal, "need": need, "buffer": buf,
                      "buffer_monetisable_30d": mon30, "surplus": buf - need, "status": "SURPLUS" if buf >= need else "SHORTFALL",
-                     "buffer_discounted_value": disc, "surplus_discounted_value": disc - need, "buffer_basis": basis})
+                     "buffer_discounted_value": disc, "surplus_discounted_value": disc - need, "buffer_basis": basis,
+                     "buffer_before_concentration": buf_before, "concentration_excluded": excl})
+        if not ct["tested"]:
+            findings.append(Finding("warning", "BUFFER_CONCENTRATION_NOT_TESTED", f"{sid}: {CONC.NOT_TESTED}: issuer, sector, region and currency concentration of the "
+                                    f"non-exempt buffer ({float(ct['rows']['non_exempt_value'].iloc[0]):,.1f}) is not tested; no security attribute file is set in "
+                                    "config/limits.yaml buffer_concentration (D-159)", float(ct["rows"]["non_exempt_value"].iloc[0]), "12 CFR 252.35(b)(3)(v)"))
+        for r in ct["rows"][ct["rows"]["status"] == "BREACH"].itertuples(index=False):
+            findings.append(Finding("warning", "BUFFER_CONCENTRATION_LIMIT", f"{sid}: {r.limit_id} {r.dimension} {r.group} is {r.share_of_buffer:.1%} of the buffer (limit "
+                                    f"{r.limit_value:.1%}); excess {r.excess:,.1f} {'excluded from the buffer' if r.excluded > 0 else 'flagged only'} (D-159)", r.excess, "12 CFR 252.35(b)(3)(v)"))
         # Step 3: warnings: peak need above day-30 need; buffer not monetisable in time; concentration (252.35(b)(3)(v)).
         if npk > n30 + 1e-6:
             findings.append(Finding("warning", "BUFFER_PEAK_ABOVE_DAY30", f"{sid}: peak 30-day need {npk:,.1f} (day {peak_day}) exceeds the day-30 need {n30:,.1f}", npk - n30, "12 CFR 252.35(b)(2)"))
@@ -223,8 +253,12 @@ def buffer_requirement(inputs: IlstInputs, cfg: IlstConfig, runs: dict[str, Any]
     t = pd.DataFrame(rows)
     b = t.loc[t["surplus"].idxmin()]
     findings.append(Finding("info", "BUFFER_DIVERSIFICATION", "cash and securities issued or guaranteed by the U.S., a U.S. agency or a U.S. GSE (Appendix III A-1-Q..A-5-Q, G-1-Q..G-3-Q) "
-                            "are exempt from the concentration test (252.35(b)(3)(v)); the test is by asset class on the non-exempt part and does not test single-issuer concentration", None, "12 CFR 252.35(b)(3)(v)"))
+                            "are exempt from the concentration tests (252.35(b)(3)(v)); the non-exempt part is tested by asset class (settings.yaml) and by issuer group, "
+                            "sector, region and currency (config/limits.yaml buffer_concentration, D-159)", None, "12 CFR 252.35(b)(3)(v)"))
+    findings.append(Finding("info", "BUFFER_CB1Q_NON_EXEMPT", "CB-1-Q (covered bonds) is treated as NON-EXEMPT in the concentration tests, pending counsel's "
+                            "confirmation (counsel register Q-058, option 3, D-159)", None, "12 CFR 252.35(b)(3)(v)"))
     findings.append(Finding("info", "BUFFER_NO_LINES_OF_CREDIT", "committed lines purchased (I.O.4) have no value within 30 days in every scenario; management actions are not buffer assets", None, "12 CFR 252.35(a)(5)(iii)"))
     return {"regime": rg, "by_scenario": t, "assets": pd.concat(assets, ignore_index=True), "binding_scenario": str(b["scenario"]),
             "need": float(b["need"]), "buffer": float(b["buffer"]), "surplus": float(b["surplus"]),
-            "status": "SURPLUS" if b["surplus"] >= 0 else "SHORTFALL", "findings": findings}
+            "status": "SURPLUS" if b["surplus"] >= 0 else "SHORTFALL", "findings": findings,
+            "concentration": pd.concat(conc_rows, ignore_index=True).assign(as_of=inputs.as_of)}

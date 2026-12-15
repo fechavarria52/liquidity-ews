@@ -129,3 +129,62 @@ limits:
     escalation: ""
     citation: "12 CFR 252.34(g)(2)(iii): off-balance sheet exposures and other exposures that could create funding needs during liquidity stress events (as recorded in counsel register Q-064)"
     related_ewis: [EWI-23]
+
+# ---------------------------------------------------------------------------------------------------------------
+# Reg YY buffer CONCENTRATION limits (12 CFR 252.35(b)(3)(v)): counsel register Q-058, owner option 3, Decision D-159.
+# The rule bars significant concentrations of buffer assets by issuer, business sector, region or other factor,
+# except cash and securities issued or guaranteed by the U.S., a U.S. agency or a U.S. GSE (cash and Appendix III
+# A-1-Q to A-5-Q, G-1-Q to G-3-Q; the exemption is per collateral class, ilst/inputs.py US_EXEMPT_COLLATERAL). CB-1-Q is
+# treated as NON-EXEMPT, pending counsel's confirmation. Each test is the share of the (discounted) buffer held in
+# non-exempt assets of one group: one issuer group (connected issuers grouped through `issuer_group`; `issuer` when
+# blank), one sector, one region or one currency.
+#
+# The security attributes come from the firm's securities master, joined to the buffer holdings (FR 2052a I.A
+# records) through a link table. Until both files are given, every test reports "NOT TESTED: no issuer data" as a
+# visible finding, never a pass. Input layouts:
+#   security_attributes_file: security_id, issuer, issuer_group, sector, region, currency
+#   holding_link_file:        record_id, security_id[, as_of_date]   (record_id of the I.A record; as_of_date YYYY-MM-DD
+#                             when the file covers several dates, because FR 2052a record ids are per snapshot)
+# Paths are relative to the repository root. The 25% asset-class limit of config/ilst/settings.yaml is illustrative
+# (register Q-058) and is not one of these limits.
+buffer_concentration:
+  treatment: exclude_excess   # exclude_excess: the amount above a limit is left out of the buffer | flag_only: reported, buffer unchanged
+  security_attributes_file: ""   # USER-ENTERED path (blank = no issuer data)
+  holding_link_file: ""          # USER-ENTERED path (blank = no issuer data)
+  limits:
+    - id: BCL-01
+      label: "Buffer concentration by issuer group"
+      dimension: issuer_group
+      unit: share                # share of the discounted buffer of each scenario
+      value:                     # USER-ENTERED: blank = PLACEHOLDER: not approved
+      owner: ""                  # USER-ENTERED
+      approval_date: ""          # USER-ENTERED, YYYY-MM-DD
+      escalation: ""             # USER-ENTERED
+      citation: "12 CFR 252.35(b)(3)(v): no significant concentrations by issuer (as recorded in counsel register Q-058)"
+    - id: BCL-02
+      label: "Buffer concentration by business sector"
+      dimension: sector
+      unit: share
+      value:
+      owner: ""
+      approval_date: ""
+      escalation: ""
+      citation: "12 CFR 252.35(b)(3)(v): no significant concentrations by business sector (as recorded in counsel register Q-058)"
+    - id: BCL-03
+      label: "Buffer concentration by region"
+      dimension: region
+      unit: share
+      value:
+      owner: ""
+      approval_date: ""
+      escalation: ""
+      citation: "12 CFR 252.35(b)(3)(v): no significant concentrations by region (as recorded in counsel register Q-058)"
+    - id: BCL-04
+      label: "Buffer concentration by currency"
+      dimension: currency
+      unit: share
+      value:
+      owner: ""
+      approval_date: ""
+      escalation: ""
+      citation: "12 CFR 252.35(b)(3)(v): no significant concentrations by other factor, here currency (counsel register Q-058 recommends a currency test)"

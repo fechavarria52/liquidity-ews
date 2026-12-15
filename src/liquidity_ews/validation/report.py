@@ -198,6 +198,15 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
     # Decision D-156): the subsidiary limits of 249.22(b)(3) / 249.109(a) are assumed not to bind.
     add("HIGH", "F-ENTITY-SCOPE", REG.ENTITY_FINDING_TITLE, f"Raised as internal finding {REG.ENTITY_FINDING_ID} (OPEN): {REG.ENTITY_FINDING_TEXT}",
         "Q-001; D-156; " + REG.ENTITY_FINDING_ID)
+    # Buffer concentration by issuer, sector, region and currency (counsel register Q-058, option 3,
+    # Decision D-159): without a security attribute file the test is NOT TESTED, which is a finding, not a pass.
+    from ..ilst import concentration as CONC
+    cst = CONC.default_settings()
+    if not cst["security_attributes_file"] or not cst["holding_link_file"]:
+        add("MEDIUM", "F-BUFFER-CONC", f"Buffer concentration by issuer, sector, region and currency: {CONC.NOT_TESTED}",
+            "FR 2052a has no issuer field and no security attribute file is set (config/limits.yaml buffer_concentration), so the "
+            "252.35(b)(3)(v) test on non-exempt buffer assets cannot run; CB-1-Q is treated as non-exempt pending counsel's confirmation.",
+            "Q-058; D-159")
     add("LOW", "F-SYNTH", "All evidence is on synthetic data", "Outcomes and stability results describe the generator, not a real balance sheet.", "D-20..D-29")
     if not lims.empty:
         add("INFO", "F-LIMITS", f"{len(lims)} documented limitations / open assumptions in decisions.md", "See the limitations table.", "decisions.md")

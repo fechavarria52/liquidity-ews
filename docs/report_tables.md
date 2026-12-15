@@ -19,7 +19,7 @@ Shapes below are for as-of 2026-12-10 on the shipped synthetic data (250 dates).
 
 | Table | Grain | Rows x cols (2026-12-10) | Description | Source |
 | --- | --- | --- | --- | --- |
-| `table_index` | table | 30 x 7 | This index: every table, its grain, description, source and shape | - |
+| `table_index` | table | 31 x 7 | This index: every table, its grain, description, source and shape | - |
 | `run_info` | key | 21 x 2 | Run identity for the as-of date: run ids, threshold-set version / hash / calibration status, band parameterisation, audit head, disclaimers | results/ews/ews_run.json, config, audit log |
 | `ews_dashboard` | indicator | 29 x 30 | As-of status per indicator: computed status, governed status (beside it), value, prior, rule fired, top driver, explanation and review state | results/ews + explanations + review |
 | `ews_overall_history` | date | 250 x 17 | Overall EWS state, escalation tier, notification / authority (B.3.6), counts by status, reasons; CFP stage is never declared by the system | results/ews/ews_overall.csv |
@@ -42,6 +42,7 @@ Shapes below are for as-of 2026-12-10 on the shipped synthetic data (250 dates).
 | `forecast_projection_summary` | scenario x day | 4 x 16 | Forecast roll-forward summary for the as-of date | results/forecast/2026-12-10/projection_summary.csv |
 | `ilst_headline` | scenario x layer | 3 x 9 | ILST survival horizon / headline for the as-of date | results/ilst/2026-12-10/ilst_headline.csv |
 | `ilst_buffer` | scenario | 3 x 15 | ILST liquidity buffer requirement and surplus for the as-of date | results/ilst/2026-12-10/ilst_buffer.csv |
+| `ilst_buffer_concentration` | scenario x dimension x group | 12 x 17 after the next `ilst` run (not in the stored results yet) | Reg YY buffer concentration by issuer group, sector, region and currency (NOT TESTED without issuer data, PLACEHOLDER when the limit is blank, D-159) | results/ilst/2026-12-10/ilst_buffer_concentration.csv |
 | `daily_run_gates` | gate | 9 x 5 | Gate results of the daily run for the as-of date (input, reconciliation, ratios, forecast, ILST, indicators, attribution, explanations, review queue) | results/daily/2026-12-10/daily_run_gates.json |
 | `limits_asof` | limit | 8 x 20 | 252.34(g) limits for the as-of date: metric, limit value, utilisation, headroom, status (PLACEHOLDER when blank), approval state, escalation (D-157) | results/daily/<as_of>/limits.csv (else results/limits/<as_of>/limits.csv) |
 | `limits_ewi_map` | indicator x limit | 12 x 5 | Which early-warning indicator monitors which 252.34(g) limit (config/limits.yaml, D-157) | config/limits.yaml |
@@ -75,7 +76,8 @@ Shapes below are for as-of 2026-12-10 on the shipped synthetic data (250 dates).
 - `backtest_metrics`: `segment`, `horizon`, `n_forecasts`, `mape`, `bias`, `n_banded`, `coverage`, `coverage_target`, `exceed_below_lower`, `exceed_rate`, `kupiec_lr`, `kupiec_pvalue`, `kupiec_reject_5pct`, `escalate`, `sample`
 - `forecast_projection_summary`: `scenario`, `horizon_days`, `lcr_day0`, `min_lcr`, `day_of_min`, `date_of_min`, `internal_target`, `first_day_below_target`, `first_day_below_100pct`, `lcr_end`, `nsfr_end`, `nsfr_end_day`, `first_day_shortfall`, `min_nsfr`, `nsfr_target`, `first_day_nsfr_below_target`
 - `ilst_headline`: `as_of`, `scenario`, `survival_pre`, `survival_post`, `net_stressed_need_30d`, `buffer`, `surplus`, `status`, `binding`
-- `ilst_buffer`: `scenario`, `regime`, `need_measure`, `net_stressed_need_day30`, `net_stressed_need_peak`, `peak_day`, `external_need`, `internal_need`, `need`, `buffer` (governing figure, D-141), `buffer_monetisable_30d`, `surplus`, `status`, `buffer_discounted_value`, `surplus_discounted_value`, `buffer_basis`, `as_of`, `binding`
+- `ilst_buffer`: `scenario`, `regime`, `need_measure`, `net_stressed_need_day30`, `net_stressed_need_peak`, `peak_day`, `external_need`, `internal_need`, `need`, `buffer` (governing figure, D-141), `buffer_monetisable_30d`, `surplus`, `status`, `buffer_discounted_value`, `surplus_discounted_value`, `buffer_basis`, `buffer_before_concentration`, `concentration_excluded` (D-159; these two appear after the next `ilst` run), `as_of`, `binding`
+- `ilst_buffer_concentration`: `scenario`, `limit_id`, `dimension`, `group`, `non_exempt_value`, `buffer_total`, `share_of_buffer`, `limit_value`, `utilisation`, `excess`, `excluded`, `status`, `approval_state`, `treatment`, `escalation`, `citation`, `as_of`
 - `daily_run_gates`: `date`, `gate`, `status`, `seconds`, `detail`
 - `limits_asof`: `date`, `limit_id`, `label`, `dimension`, `metric`, `metric_definition`, `direction`, `unit`, `metric_value`, `limit_value`, `utilisation`, `headroom`, `status`, `approval_state`, `owner`, `approval_date`, `escalation`, `citation`, `related_ewis`, `note`
 - `limits_ewi_map`: `indicator_id`, `limit_id`, `limit_label`, `dimension`, `metric`

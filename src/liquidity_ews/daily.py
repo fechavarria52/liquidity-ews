@@ -194,8 +194,11 @@ def daily_run(data: Path, firm: FirmConfig, date: str | None, audit: AuditLog, *
         res = run_ilst(storage.read_snapshot(data, date), history.firm_for_date(firm, date), IS.load_config(), layers=(PRE,), detail=False, as_of=date)
         log_run(res, audit, actor)
         b = res.buffer
+        # The buffer concentration tests (Decision D-159): status counts, so a NOT TESTED result is visible in the gate.
+        conc = b.get("concentration") if isinstance(b, dict) else None
         return "PASS", {"binding_scenario": b.get("binding_scenario") if isinstance(b, dict) else None,
-                        "buffer_surplus_usd": float(b.get("surplus")) if isinstance(b, dict) and b.get("surplus") is not None else None}
+                        "buffer_surplus_usd": float(b.get("surplus")) if isinstance(b, dict) and b.get("surplus") is not None else None,
+                        "buffer_concentration": conc["status"].value_counts().to_dict() if conc is not None else None}
 
     # Gate 6 (indicators): the EWS for the date and the 5 business days before it
     # (needed for the 1- and 5-day attribution), reusing stored history for trends.

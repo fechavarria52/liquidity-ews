@@ -157,6 +157,10 @@ def load(path: str | Path | None = None) -> LimitSet:
     for e in data.get("limits") or []:
         check_entry(e, f"{p.name} {e.get('id')}")
     _check_date(data.get("framework_approval_date"), f"{p.name} framework")
+    # The buffer concentration section (Decision D-159) is checked by its own module; imported here, not at
+    # the top, because that module imports this one.
+    from .ilst.concentration import check_section
+    check_section(data.get("buffer_concentration") or {}, f"{p.name} buffer_concentration")
     return LimitSet(p, data, hashlib.sha256(raw).hexdigest())
 
 

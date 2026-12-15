@@ -35,6 +35,7 @@ are the CSV outputs (and step-4 workbook tables):
   -> closing position (sums exactly to the closing position);
 * ``ilst_daily`` - the daily cumulative waterfall, day 0..365;
 * ``ilst_buffer`` / ``ilst_buffer_assets`` - Reg YY buffer requirement;
+* ``ilst_buffer_concentration`` - issuer group, sector, region and currency concentration tests of the buffer (Decision D-159);
 * ``ilst_reverse_stress`` - breaking-point multipliers (when requested);
 * ``ilst_contributions`` - per record and module, cumulative flows through each
   horizon (lineage from a waterfall line back to records);
@@ -129,6 +130,7 @@ class IlstRunResult:
             "ilst_daily": daily,
             "ilst_buffer": self.buffer["by_scenario"].assign(as_of=self.as_of, binding=lambda d: d["scenario"] == self.buffer["binding_scenario"]),
             "ilst_buffer_assets": self.buffer["assets"],
+            "ilst_buffer_concentration": self.buffer["concentration"],
             "ilst_monetisation": mon,
             "ilst_record_map": self.record_map(),
             "ilst_findings": findings_frame(self.findings),

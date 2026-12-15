@@ -57,6 +57,7 @@ TABLES: dict[str, tuple[str, str]] = {
     "forecast_projection_summary": ("scenario x day", "Forecast roll-forward summary for the as-of date"),
     "ilst_headline": ("scenario x layer", "ILST survival horizon / headline for the as-of date"),
     "ilst_buffer": ("scenario", "ILST liquidity buffer requirement and surplus for the as-of date"),
+    "ilst_buffer_concentration": ("scenario x dimension x group", "Reg YY buffer concentration by issuer group, sector, region and currency (NOT TESTED without issuer data, PLACEHOLDER when the limit is blank, D-159)"),
     "daily_run_gates": ("gate", "Gate results of the daily run for the as-of date (input, reconciliation, ratios, forecast, ILST, indicators, attribution, explanations, review queue)"),
     "limits_asof": ("limit", "252.34(g) limits for the as-of date: metric, limit value, utilisation, headroom, status (PLACEHOLDER when blank), approval state, escalation (D-157)"),
     "limits_ewi_map": ("indicator x limit", "Which early-warning indicator monitors which 252.34(g) limit (config/limits.yaml, D-157)"),
@@ -192,6 +193,7 @@ def build_report_tables(as_of: str | dt.date, data_dir: str | Path | None = None
     put("forecast_projection_summary", _csv(res / "forecast" / as_of / "projection_summary.csv"), f"results/forecast/{as_of}/projection_summary.csv")
     put("ilst_headline", _csv(res / "ilst" / as_of / "ilst_headline.csv"), f"results/ilst/{as_of}/ilst_headline.csv")
     put("ilst_buffer", _csv(res / "ilst" / as_of / "ilst_buffer.csv"), f"results/ilst/{as_of}/ilst_buffer.csv")
+    put("ilst_buffer_concentration", _csv(res / "ilst" / as_of / "ilst_buffer_concentration.csv"), f"results/ilst/{as_of}/ilst_buffer_concentration.csv")
     gp = res / "daily" / as_of / "daily_run_gates.json"
     gates = None
     if gp.exists():

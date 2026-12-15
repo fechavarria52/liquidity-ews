@@ -275,7 +275,7 @@ Headline on 2026-12-10:
 - **Organisational step.** Naming an independent validator and a 252.34(d) reviewer outside both development and funding execution is a step the firm must take (counsel register Q-067); the engine cannot do it, and FND-01 stays OPEN.
 - **Internal finding FND-02 (OPEN, standing).** Reporting-entity scope: see section 12 and Decision D-156.
 
-## 16. Liquidity risk limits (12 CFR 252.34(g)) — `liquidity_ews.limits`
+## 16. Liquidity risk limits (12 CFR 252.34(g)): `liquidity_ews.limits`
 
 Counsel register Q-064, owner option 2, Decision D-157. Limits are a separate control from the early-warning thresholds: senior management establishes them within the board-approved tolerance and reviews compliance at least quarterly (252.34(c)(5), (g)(1)); the thresholds of `config/thresholds.yaml` stay monitoring triggers.
 
@@ -295,3 +295,14 @@ Counsel register Q-064, owner option 2, Decision D-157. Limits are a separate co
 | LIM-08 | (iii) other exposures | contingent derivatives collateral (`EWI-23|contingent_collateral_usd`) | EWI-23 |
 
 - **Planned later step (Q-064 option 3).** Monitoring within and across significant legal entities, currencies and business lines (252.34(h)(2)) and the enumerated intraday elements (252.34(h)(3)) need a legal-entity dimension and actual intraday payment and settlement data; EWI-25 stays an intraday proxy and these remain open gaps, not compliant controls.
+
+## 17. Buffer concentration by issuer group, sector, region and currency (12 CFR 252.35(b)(3)(v)): `liquidity_ews.ilst.concentration`
+
+Counsel register Q-058, owner option 3, Decision D-159.
+
+- **Scope.** Non-exempt buffer assets only. Exempt: cash and Appendix III A-1-Q to A-5-Q, G-1-Q to G-3-Q. CB-1-Q is non-exempt pending counsel's confirmation.
+- **Measure.** For each scenario and dimension: share = discounted value of the group's non-exempt holdings / whole discounted buffer (cash included). Issuer groups come from `issuer_group` (blank: `issuer`).
+- **Inputs.** `config/limits.yaml` `buffer_concentration`: `security_attributes_file` (`security_id, issuer, issuer_group, sector, region, currency`) and `holding_link_file` (`record_id, security_id[, as_of_date]`). Both blank as shipped: every test reports `NOT TESTED: no issuer data`.
+- **Limits.** BCL-01 issuer group, BCL-02 sector, BCL-03 region, BCL-04 currency, all blank (`PLACEHOLDER: not approved`) until entered on the workbook Config sheet.
+- **Excess.** Excess = group value - limit x buffer. `treatment: exclude_excess` (default) takes it off the governing buffer, pro rata to the group's holdings and at most once per holding; `flag_only` reports it only. Example: buffer 1,000, issuer group 300, limit 25%: excess 50, buffer 950.
+- **Outputs.** `ilst_buffer_concentration` (ILST output and report table), `buffer_before_concentration` and `concentration_excluded` in `ilst_buffer`, findings `BUFFER_CONCENTRATION_NOT_TESTED`, `BUFFER_CONCENTRATION_LIMIT`, `BUFFER_CB1Q_NON_EXEMPT`, validation finding `F-BUFFER-CONC`, the daily-run ILST gate detail.
