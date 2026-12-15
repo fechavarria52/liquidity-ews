@@ -75,7 +75,7 @@ SHEET_GUIDE = [
     ("Ratio_History", "LCR / NSFR / wSTWF history (engine) with the 100% line and internal targets; feeds the Dashboard charts."),
     ("Review", "Review queue, explanations (AI-drafted / template label state, checks), decisions, overrides, approvals, IC-01 sign-off, blank sign-off block."),
     ("Model_Inventory", "Model inventory: SR 26-2 / SR 10-6 mapping, AI scope (footnote 3), interim compensating control IC-01."),
-    ("Issues", "Risk issue register incl. the open Material Risk Issue MRI-01, validation findings, interim controls."),
+    ("Issues", "Risk issue register incl. the open internal finding FND-01, validation findings, interim controls."),
     ("Validation", "Model Validation Summary: checks, sensitivities, outcomes, findings, limitations."),
     ("Reconciliation", "Every Excel calculation line vs the Python engine at $0.01; record counts and completeness; overall PASS / FAIL."),
     ("Audit", "Audit-log extract, hash-chain verification and head hash."),
@@ -801,6 +801,14 @@ def sheet_indicator_history(ctx: Ctx) -> None:
 
 
 # ============================================================================ Review
+# The open internal finding (shared 1LoD / 2LoD code base). Felix renamed it from
+# "Material Risk Issue MRI-01" to "internal finding FND-01" (2026-12-15). The
+# registers module carries the wording; the getattr fallbacks keep this file
+# working before and after the registers rename lands (remove them after the merge).
+FINDING_ID = getattr(registers, "FND_ID", "FND-01")
+FINDING_TITLE = getattr(registers, "FND_TITLE", getattr(registers, "MRI_TITLE", ""))
+FINDING_TEXT = getattr(registers, "FND_TEXT", getattr(registers, "MRI_TEXT", ""))
+
 SIGN_OFF_BANNER = ("NOT SIGNED OFF. Nothing on the governance tabs has a real sign-off: every owner, validator and target date is a placeholder, "
                    "and the validation findings have no owner or due date. The firm must name them and record real decisions (D-129). "
                    "Any approval shown is a SYNTHETIC EXAMPLE.")
@@ -1005,22 +1013,22 @@ def sheet_model_inventory(ctx: Ctx) -> None:
 
 
 def sheet_issues(ctx: Ctx) -> None:
-    """Write the Issues tab: issues log, the open MRI and the interim compensating controls."""
+    """Write the Issues tab: issues log, the open internal finding FND-01 and the interim compensating controls."""
     inp = ctx.inp
     il = inp.tables["issues_log"]
     ws = ctx.wb.create_sheet("Issues")
     w = Writer(ws)
     w.title("Issues - risk issue register, validation findings and interim controls",
             "Source: docs/issues_log.csv, the Model Validation Summary Report and docs/interim_controls.csv.",
-            "Material Risk Issue MRI-01 is OPEN and blocks production sign-off until the validation code base is structurally separated.")
+            f"Internal finding {FINDING_ID} is OPEN and blocks production sign-off until the validation code base is structurally separated.")
     r = 5
     w.put(r, 1, SIGN_OFF_BANNER, "warn", wrap=True)
     ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=8)
     ws.row_dimensions[r].height = 30
     r += 2
-    w.section(r, f"OPEN MATERIAL RISK ISSUE {registers.MRI_ID}: {registers.MRI_TITLE}", 8)
+    w.section(r, f"OPEN INTERNAL FINDING {FINDING_ID}: {FINDING_TITLE}", 8)
     r += 1
-    w.put(r, 1, registers.MRI_TEXT + " Status: OPEN - requires structural separation before production sign-off.", "warn", wrap=True)
+    w.put(r, 1, FINDING_TEXT + " Status: OPEN - requires structural separation before production sign-off.", "warn", wrap=True)
     ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=8)
     ws.row_dimensions[r].height = 36
     ctx.refs["issues_mri"] = A("Issues", "A", r)
@@ -1062,7 +1070,7 @@ def sheet_validation(ctx: Ctx) -> None:
     ws = ctx.wb.create_sheet("Validation")
     w = Writer(ws)
     w.title(f"Validation - Model Validation Summary (report date {inp.validation_date or 'n/a'})",
-            "Independent (2LoD) challenge produced by liquidity_ews.validation: checks, sensitivities, outcomes, findings, limitations. NOT INDEPENDENT: see MRI-01.",
+            "Independent (2LoD) challenge produced by liquidity_ews.validation: checks, sensitivities, outcomes, findings, limitations. NOT INDEPENDENT: see internal finding FND-01.",
             "Engine output (data/reports/validation/<date>/). Sensitivities re-run the engines with shocked parameters.")
     r = 5
     w.put(r, 1, SIGN_OFF_BANNER, "warn", wrap=True)

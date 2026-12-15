@@ -377,7 +377,8 @@ def sheet_masters(ctx: Ctx) -> None:
     _master(ctx, SECM, f"Securities_Master - {len(fo.securities):,} securities held or received as collateral on {as_of}",
             (note, "Asset type maps to the Appendix III collateral class on Source_Mappings (reference/fo_asset_types.csv)."),
             fo.securities, {"security_id": "Security id", "security_name": "Security name", "asset_type": "Asset type", "issuer": "Issuer",
-                            "maturity_date": "Maturity date", "rating": "Rating"})
+                            "maturity_date": "Maturity date", "rating": "Rating", "issuer_group": "Issuer group", "sector": "Sector",
+                            "region": "Region", "currency": "Currency"})
     sec_id, sec_at = ctx.ranges[f"{SECM}:security_id"], ctx.ranges[f"{SECM}:asset_type"]
     _master(ctx, COLM, f"Collateral_Master - {len(fo.collateral):,} collateral items behind the positions of {as_of}",
             (note, "A security item takes its asset type from Securities_Master; other items (loans, property, cash) carry it directly. "

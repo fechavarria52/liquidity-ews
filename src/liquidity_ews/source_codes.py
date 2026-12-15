@@ -290,6 +290,14 @@ def front_office_frame(sources: pd.DataFrame, as_of: str) -> FrontOffice:
             cc_count[cc] = cc_count.get(cc, 0) + 1
     srows, pool = [], {}
     rating = {"A": "AA+", "G": "AA+", "S": "AA", "I": "A", "N": "BB", "E": ""}
+    # Issuer sector by the first letter of the Appendix III collateral class, and
+    # region by currency. SYNTHETIC reference data for the concentration test of
+    # counsel item Q-058 (issuer, issuer group, sector, region, currency); a bank
+    # takes these from its securities master. Decision D-130.
+    sector = {"A": "Sovereign and central bank", "G": "Government-sponsored enterprise", "S": "Sovereign and public sector",
+              "I": "Corporate", "N": "Corporate", "E": "Corporate (equity)"}
+    region = {"USD": "North America", "EUR": "Europe", "GBP": "Europe", "JPY": "Asia Pacific"}
+    ccys = ["USD", "USD", "EUR", "GBP", "JPY"]
     for cc in sorted(cc_count):
         n = min(8, max(2, cc_count[cc] // 15))
         ids = []
@@ -299,10 +307,14 @@ def front_office_frame(sources: pd.DataFrame, as_of: str) -> FrontOffice:
             srows.append({"security_id": sid, "security_name": f"Synthetic {at_desc[t]} {i + 1}", "asset_type": t,
                           "issuer": f"Synthetic issuer {cc}-{i % 3 + 1}",
                           "maturity_date": None if cc.startswith("E") else d0 + dt.timedelta(days=365 * (1 + i % 10)),
-                          "rating": rating.get(cc[0], "")})
+                          "rating": rating.get(cc[0], ""),
+                          "issuer_group": f"Synthetic group {cc[0]}-{1 if i % 3 < 2 else 2}", "sector": sector.get(cc[0], "Other"),
+                          "currency": "USD" if cc[0] in "AG" else ccys[i % len(ccys)]})
+            srows[-1]["region"] = region[srows[-1]["currency"]]
             ids.append(sid)
         pool[cc] = ids
-    securities = pd.DataFrame(srows, columns=["security_id", "security_name", "asset_type", "issuer", "maturity_date", "rating"])
+    securities = pd.DataFrame(srows, columns=["security_id", "security_name", "asset_type", "issuer", "maturity_date", "rating",
+                                              "issuer_group", "sector", "region", "currency"])
 
     # Step 5: collateral master, one item per source row that has collateral or encumbrance data.
     col_of, lrows = [], []

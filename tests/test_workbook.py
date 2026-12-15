@@ -189,7 +189,7 @@ def test_owner_required_texts(asof_formulas):
     assert "SR 10-6" in mi and "para 15" in mi and "Meets the SR 26-2 model definition" in mi
     assert "interim compensating control / conservative parameterization pending empirical backtesting" in mi
     issues = text("Issues")
-    assert "MRI-01" in issues and "structural separation before production sign-off" in issues and "OPEN" in issues
+    assert "FND-01" in issues and "structural separation before production sign-off" in issues and "OPEN" in issues
     readme = text("README")
     assert "SYNTHETIC DATA" in readme and "UNCALIBRATED" in readme and "NOT FOR REGULATORY REPORTING" in readme
 

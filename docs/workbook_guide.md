@@ -64,7 +64,7 @@ The tabs are numbered in the delivered file (Decision D-128), for example `16 So
 | Ratio_History | LCR / NSFR / wSTWF / HQLA / TNCO per date from the history run, the 100% line and the targets; chart source. | |
 | Review | A: interim compensating control IC-01 (deposit band widening) with its sign-off status; B: review queue; C: explanations with label state ("AI-drafted; not reviewed" / template), drafter, model id, check result, hashes; D: decisions, overrides (governed status beside computed status), approvals with timestamps and record hashes; E: blank sign-off block for the reviewer and the 2LoD approver. | Decisions in the stress window are synthetic examples. |
 | Model_Inventory | SR 26-2 mapping of the quantitative components with the SR 10-6 pairing; the SR 26-2 footnote 3 AI scope statement; IC-01; the full inventory. | |
-| Issues | The open Material Risk Issue MRI-01 (shared 1LoD / 2LoD code base), the issue register, validation findings, interim controls. | |
+| Issues | The open internal finding FND-01 (shared 1LoD / 2LoD code base), the issue register, validation findings, interim controls. | |
 | Validation | Model Validation Summary: checks, sensitivities, outcomes, findings, limitations. | |
 | Reconciliation | Every LCR / NSFR / wSTWF calculation line, every rule line, the add-on table, forecast and ILST figures, record counts and completeness: Excel vs engine, absolute difference, tolerance, PASS / FAIL; overall status at the top. | Must be PASS before any figure is used. |
 | Audit | Hash-chain verification, head hash, record counts by event type, record extract. | |
