@@ -19,7 +19,7 @@ Shapes below are for as-of 2026-12-10 on the shipped synthetic data (250 dates).
 
 | Table | Grain | Rows x cols (2026-12-10) | Description | Source |
 | --- | --- | --- | --- | --- |
-| `table_index` | table | 28 x 7 | This index: every table, its grain, description, source and shape | - |
+| `table_index` | table | 30 x 7 | This index: every table, its grain, description, source and shape | - |
 | `run_info` | key | 20 x 2 | Run identity for the as-of date: run ids, threshold-set version / hash / calibration status, band parameterisation, audit head, disclaimers | results/ews/ews_run.json, config, audit log |
 | `ews_dashboard` | indicator | 29 x 30 | As-of status per indicator: computed status, governed status (beside it), value, prior, rule fired, top driver, explanation and review state | results/ews + explanations + review |
 | `ews_overall_history` | date | 250 x 17 | Overall EWS state, escalation tier, notification / authority (B.3.6), counts by status, reasons; CFP stage is never declared by the system | results/ews/ews_overall.csv |
@@ -43,6 +43,8 @@ Shapes below are for as-of 2026-12-10 on the shipped synthetic data (250 dates).
 | `ilst_headline` | scenario x layer | 3 x 9 | ILST survival horizon / headline for the as-of date | results/ilst/2026-12-10/ilst_headline.csv |
 | `ilst_buffer` | scenario | 3 x 15 | ILST liquidity buffer requirement and surplus for the as-of date | results/ilst/2026-12-10/ilst_buffer.csv |
 | `daily_run_gates` | gate | 9 x 5 | Gate results of the daily run for the as-of date (input, reconciliation, ratios, forecast, ILST, indicators, attribution, explanations, review queue) | results/daily/2026-12-10/daily_run_gates.json |
+| `limits_asof` | limit | 8 x 20 | 252.34(g) limits for the as-of date: metric, limit value, utilisation, headroom, status (PLACEHOLDER when blank), approval state, escalation (D-157) | results/daily/<as_of>/limits.csv (else results/limits/<as_of>/limits.csv) |
+| `limits_ewi_map` | indicator x limit | 12 x 5 | Which early-warning indicator monitors which 252.34(g) limit (config/limits.yaml, D-157) | config/limits.yaml |
 | `audit_summary` | event type | 11 x 3 | Audit-log record counts by event type and the hash-chain verification result | audit log |
 | `model_inventory` | component | 16 x 12 | Model inventory (docs/model_inventory.csv): classification, SR 26-2 mapping, owner / validator placeholders, limitations, compensating controls | docs/model_inventory.csv |
 | `issues_log` | issue | 11 x 12 | Risk issue register (docs/issues_log.csv) incl. the open internal findings and interim compensating controls | docs/issues_log.csv |
@@ -75,6 +77,8 @@ Shapes below are for as-of 2026-12-10 on the shipped synthetic data (250 dates).
 - `ilst_headline`: `as_of`, `scenario`, `survival_pre`, `survival_post`, `net_stressed_need_30d`, `buffer`, `surplus`, `status`, `binding`
 - `ilst_buffer`: `scenario`, `regime`, `need_measure`, `net_stressed_need_day30`, `net_stressed_need_peak`, `peak_day`, `external_need`, `internal_need`, `need`, `buffer` (governing figure, D-141), `buffer_monetisable_30d`, `surplus`, `status`, `buffer_discounted_value`, `surplus_discounted_value`, `buffer_basis`, `as_of`, `binding`
 - `daily_run_gates`: `date`, `gate`, `status`, `seconds`, `detail`
+- `limits_asof`: `date`, `limit_id`, `label`, `dimension`, `metric`, `metric_definition`, `direction`, `unit`, `metric_value`, `limit_value`, `utilisation`, `headroom`, `status`, `approval_state`, `owner`, `approval_date`, `escalation`, `citation`, `related_ewis`, `note`
+- `limits_ewi_map`: `indicator_id`, `limit_id`, `limit_label`, `dimension`, `metric`
 - `audit_summary`: `event_type`, `n_records`, `chain_verification`
 - `model_inventory`: `inventory_id`, `component`, `module`, `classification`, `sr26_2_mapping`, `sr10_6_anchor`, `owner`, `validator`, `status`, `limitations`, `compensating_controls`, `linked_issues`
 - `issues_log`: `issue_id`, `type`, `severity`, `title`, `description`, `source`, `status`, `owner`, `remediation_plan`, `target_date`, `compensating_controls`, `linked_inventory`

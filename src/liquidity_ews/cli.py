@@ -748,6 +748,10 @@ def build_parser() -> argparse.ArgumentParser:
     from . import cli_step4
 
     cli_step4.add_parsers(sub, _common)
+    # Owner decisions on the counsel items (limits, deposit-baseline use limit; Decisions D-157, D-158).
+    from . import cli_owner
+
+    cli_owner.add_parsers(sub, _common)
     from .workbook import cli as workbook_cli
 
     workbook_cli.add_parser(sub, _common)

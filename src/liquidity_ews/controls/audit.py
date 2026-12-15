@@ -79,6 +79,10 @@ Event types (:data:`EVENT_TYPES`) and when they are written automatically:
   rejection of an override or a red flag (:mod:`liquidity_ews.review`);
 * ``EXPLANATION_DRAFT`` - an explanation draft (AI or template) with model id, prompt template
   version, payload and output hashes and the C3 check results (:mod:`liquidity_ews.explain`);
+* ``LIMIT_BREACH`` - a 252.34(g) limit of ``config/limits.yaml`` is breached (value, limit, escalation route;
+  :mod:`liquidity_ews.limits`, Decision D-157);
+* ``USE_LIMIT_APPLIED`` / ``MODEL_USE_DECISION`` - a status capped by the deposit-baseline use limit, with
+  the raw and the capped status, and the human decision to keep or lift that limit (Decision D-158);
 * ``EWS_RUN`` is not a separate type: an EWS run is an ``ENGINE_RUN`` with engine ``ews``.
 
 :meth:`AuditLog.append_many` appends a batch under one lock (one chain, same record format).
@@ -106,7 +110,10 @@ LOG_NAME = "audit_log.jsonl"
 HEAD_NAME = "audit_head.json"
 
 EVENT_TYPES = ("ENGINE_RUN", "ASSUMPTION_REGISTERED", "ASSUMPTION_CHANGE", "OVERRIDE", "OVERRIDE_REVOKED", "THRESHOLD_BREACH",
-               "RECONCILIATION", "PUBLICATION", "VALIDATION_RUN", "REVIEW_DECISION", "REVIEW_APPROVAL", "EXPLANATION_DRAFT")
+               "RECONCILIATION", "PUBLICATION", "VALIDATION_RUN", "REVIEW_DECISION", "REVIEW_APPROVAL", "EXPLANATION_DRAFT",
+               # Owner decisions on the counsel items: a 252.34(g) limit breach (D-157), a status capped by the
+               # deposit-baseline use limit (D-158) and the human decision to keep or lift that limit (D-158).
+               "LIMIT_BREACH", "USE_LIMIT_APPLIED", "MODEL_USE_DECISION")
 REASON_CODES = ("DATA_ERROR", "TIMING_ONE_OFF", "KNOWN_EVENT", "THRESHOLD_CALIBRATION", "OTHER")  # spec 04 B.3.4
 
 #: Every record has all of these keys (``None`` when not applicable). Spec 04 B.3.5 fields included for step 4.

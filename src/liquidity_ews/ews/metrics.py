@@ -581,6 +581,13 @@ def compute_date_metrics(inp: DateInputs, cfg: Mapping[str, Any] | None = None) 
         M[("EWI-15", "top1_share")] = float(fund.groupby("counterparty_id")["usd"].sum().max() / tot_f)
         M[("EWI-15", "top10_share")] = float(fund.groupby("counterparty_id")["usd"].sum().nlargest(10).sum() / tot_f)
     M[("EWI-15", "secured_share")] = _ratio(float(fund.loc[fund["table"] == "O.S", "usd"].sum()), tot_f)
+    # Limit metrics for the 252.34(g)(2)(i) funding-concentration limits (counsel register
+    # Q-064, Decision D-157): the largest counterparty-type share and the largest
+    # instrument-type (FR 2052a product) share of the same funding base. Example: products
+    # O.W.1 60, O.S.1 40 give a largest instrument-type share of 0.60.
+    M[("EWI-15", "max_counterparty_type_share")] = float(shares.max()) if tot_f and len(shares) else np.nan
+    by_pid = fund.groupby(fund["product"].fillna(NA))["usd"].sum()
+    M[("EWI-15", "max_instrument_type_share")] = float(by_pid.max() / tot_f) if tot_f and len(by_pid) else np.nan
 
     # EWI-16 wholesale maturing within 30 days: share of O.W (unsecured) + O.S
     # (secured) funding in maturity buckets up to 30 days (buckets.is_le30), plus the
@@ -654,6 +661,8 @@ def compute_date_metrics(inp: DateInputs, cfg: Mapping[str, Any] | None = None) 
     M[("EWI-23", "netcall_ratio")] = _ratio(max(0.0, netcall), hq)
     M[("EWI-23", "downgrade3_ratio")] = _ratio(down3, hq)
     M[("EWI-23", "contingent_collateral_ratio")] = _ratio(netcall + down3, hq)
+    # In USD for the 252.34(g)(2)(iii) off-balance-sheet limit (Decision D-157).
+    M[("EWI-23", "contingent_collateral_usd")] = netcall + down3
     M[("EWI-23", "disputes_usd")] = float(sdc.loc[sdc["product"] == "S.DC.13", "usd"].sum())
     M[("EWI-23", "disputes_ratio")] = _ratio(M[("EWI-23", "disputes_usd")], hq)
     M[("EWI-23", "vm_net_posted_usd")] = float(sdc.loc[sdc["product"].isin(["S.DC.8", "S.DC.9"]), "usd"].sum() - sdc.loc[sdc["product"] == "S.DC.10", "usd"].sum())

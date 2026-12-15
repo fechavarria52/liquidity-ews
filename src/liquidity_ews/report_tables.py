@@ -58,6 +58,8 @@ TABLES: dict[str, tuple[str, str]] = {
     "ilst_headline": ("scenario x layer", "ILST survival horizon / headline for the as-of date"),
     "ilst_buffer": ("scenario", "ILST liquidity buffer requirement and surplus for the as-of date"),
     "daily_run_gates": ("gate", "Gate results of the daily run for the as-of date (input, reconciliation, ratios, forecast, ILST, indicators, attribution, explanations, review queue)"),
+    "limits_asof": ("limit", "252.34(g) limits for the as-of date: metric, limit value, utilisation, headroom, status (PLACEHOLDER when blank), approval state, escalation (D-157)"),
+    "limits_ewi_map": ("indicator x limit", "Which early-warning indicator monitors which 252.34(g) limit (config/limits.yaml, D-157)"),
     "audit_summary": ("event type", "Audit-log record counts by event type and the hash-chain verification result"),
     "model_inventory": ("component", "Model inventory (docs/model_inventory.csv): classification, SR 26-2 mapping, owner / validator placeholders, limitations, compensating controls"),
     "issues_log": ("issue", "Risk issue register (docs/issues_log.csv) incl. the open internal findings and interim compensating controls"),
@@ -189,6 +191,13 @@ def build_report_tables(as_of: str | dt.date, data_dir: str | Path | None = None
         gates = pd.DataFrame([{"date": rep["date"], "gate": g["name"], "status": g["status"], "seconds": g["seconds"], "detail": json.dumps(g["detail"], default=str)}
                               for g in rep["gates"]])
     put("daily_run_gates", gates, f"results/daily/{as_of}/daily_run_gates.json")
+
+    # 252.34(g) limits (Decision D-157): the daily run's evaluation, else the ``limits`` command's.
+    lim_src = next((p for p in (res / "daily" / as_of / "limits.csv", res / "limits" / as_of / "limits.csv") if p.exists()), None)
+    put("limits_asof", _csv(lim_src, dtype={"date": str}) if lim_src else None, str(lim_src.relative_to(data)) if lim_src else f"results/daily/{as_of}/limits.csv")
+    from . import limits as LIM
+
+    put("limits_ewi_map", LIM.ewi_map(LIM.load()), "config/limits.yaml")
 
     recs = audit.records()
     chain = audit.verify_chain()

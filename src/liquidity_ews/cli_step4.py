@@ -253,7 +253,7 @@ def add_parsers(sub, common) -> None:
     rs.add_parser("seed", help="write the SYNTHETIC example decisions for the stress window")
     r.set_defaults(func=cmd_review)
 
-    d = sub.add_parser("daily-run", help="gated daily pipeline: input -> reconciliation -> ratios -> forecast -> ILST -> indicators -> attribution -> explanations -> review queue")
+    d = sub.add_parser("daily-run", help="gated daily pipeline: input -> reconciliation -> ratios -> forecast -> ILST -> indicators -> limits -> attribution -> explanations -> review queue")
     common(d)
     d.add_argument("--date")
     d.add_argument("--thresholds", type=Path, default=None)
