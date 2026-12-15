@@ -493,6 +493,10 @@ def governed_status_table(status: pd.DataFrame, audit: AuditLog) -> pd.DataFrame
     out["override_reason_code"] = reason
     out["override_note"] = note
     out["cfp_trigger"] = out["computed_status"] == "BREACH"
+    # A status driven only by the deposit-baseline band rules is excluded from
+    # CFP-trigger logic while the use limit is on (Decision D-158).
+    if "cfp_trigger_excluded" in status.columns:
+        out["cfp_trigger"] &= ~status["cfp_trigger_excluded"].astype(str).str.lower().eq("true").to_numpy()
     return out
 
 

@@ -293,7 +293,8 @@ def load_prior_metrics(out_dir: Path) -> pd.DataFrame | None:
 def log_run(res: EwsResult, audit: Any, snapshot_hashes: dict[str, str] | None = None, actor: str | None = None,
             reason: str | None = None, breach_dates: Sequence[str] | None = None) -> dict[str, Any]:
     """Audit records of an EWS run: threshold-set registration (ASSUMPTION_REGISTERED / _CHANGE with diff),
-    one ENGINE_RUN (engine ``ews``) and one THRESHOLD_BREACH per RED / BREACH indicator-date on ``breach_dates``
+    one ENGINE_RUN (engine ``ews``), one THRESHOLD_BREACH per RED / BREACH indicator-date and one
+    USE_LIMIT_APPLIED per status capped by the deposit-baseline use limit (D-158), on ``breach_dates``
     (default: every computed date).
 
     Why: control. The audit log (hash-chained, see controls/audit.py) proves which
@@ -322,5 +323,19 @@ def log_run(res: EwsResult, audit: Any, snapshot_hashes: dict[str, str] | None =
                        "as_of_date": r.date, "run_id": res.run_id, "threshold_set_version": ts.version, "attribution_ref": r.attribution_ref,
                        "snapshot_hash": (snapshot_hashes or {}).get(r.date), "entity_scope": "consolidated",
                        "details": {"source": "ews", "rules_fired": r.rules_fired, "top_driver": r.top_driver}}))
+    # Decision D-158: every status capped by the deposit-baseline use limit is logged with
+    # the raw and the capped status, so the cap is visible in the audit chain.
+    capped = res.status[res.status["use_limit_applied"].astype(bool)] if "use_limit_applied" in res.status else res.status.iloc[0:0]
+    if breach_dates is not None:
+        capped = capped[capped["date"].isin(list(breach_dates))]
+    ul = ST.use_limit_settings(ts.settings)
+    n_breach = len(items)
+    for r in capped.itertuples(index=False):
+        items.append(("USE_LIMIT_APPLIED", f"{r.indicator_id} on {r.date}: computed {r.status_raw}, capped at {r.status} by the deposit-baseline use limit (D-158)",
+                      {"indicator_id": r.indicator_id, "value": None if pd.isna(r.value) else float(r.value), "computed_status": r.status_raw,
+                       "governed_status": r.status, "rule_fired": r.rule_fired, "thresholds_applied": {"rules": r.thresholds_applied}, "as_of_date": r.date,
+                       "run_id": res.run_id, "threshold_set_version": ts.version, "snapshot_hash": (snapshot_hashes or {}).get(r.date), "entity_scope": "consolidated",
+                       "details": {"source": "ews", "control": "deposit-baseline use limit (D-158)", "raw_status": r.status_raw, "capped_status": r.status,
+                                   "cap": ul["cap"], "excluded_from_cfp_trigger": bool(r.cfp_trigger_excluded), "remediation_date": ul["remediation_date"]}}))
     audit.append_many(items)
-    return {"run": run, "n_breach_records": len(items)}
+    return {"run": run, "n_breach_records": n_breach, "n_use_limit_records": len(items) - n_breach}

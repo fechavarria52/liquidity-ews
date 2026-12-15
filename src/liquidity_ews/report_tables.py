@@ -93,6 +93,13 @@ def _bool(df: pd.DataFrame, cols: tuple[str, ...]) -> pd.DataFrame:
     return df
 
 
+def _use_limit_setting() -> dict[str, Any]:
+    """The deposit-baseline use-limit setting in force (config/thresholds.yaml, Decision D-158), for the run-info table."""
+    from .ews import status as ST, thresholds as TH
+
+    return ST.use_limit_settings(TH.load().settings)
+
+
 def build_report_tables(as_of: str | dt.date, data_dir: str | Path | None = None, audit_dir: str | Path | None = None,
                         docs_dir: str | Path | None = None) -> dict[str, pd.DataFrame]:
     """All workbook tables for ``as_of`` (see :data:`TABLES`).
@@ -120,7 +127,7 @@ def build_report_tables(as_of: str | dt.date, data_dir: str | Path | None = None
 
     status = _csv(ews / "ews_status.csv", dtype=dt_str)
     if status is not None:
-        status = _bool(status, ("flagged", "status_changed"))
+        status = _bool(status, ("flagged", "status_changed", "use_limit_applied", "cfp_trigger_excluded"))
     overall = _csv(ews / "ews_overall.csv", dtype=dt_str)
     att = _csv(ews / "ews_attribution.csv", dtype={**dt_str, "group": str})
     meta = json.loads((ews / "ews_run.json").read_text()) if (ews / "ews_run.json").exists() else {}
@@ -170,7 +177,8 @@ def build_report_tables(as_of: str | dt.date, data_dir: str | Path | None = None
                 s = s.merge(expl[expl["date"] == as_of][["indicator_id", "explanation_state", "label", "explanation_text"]], on="indicator_id", how="left")
             if queue is not None and len(queue):
                 s = s.merge(queue[queue["date"] == as_of][["indicator_id", "item_id", "review_state", "sla_due", "sla_met"]], on="indicator_id", how="left")
-            cols = [c for c in ["date", "indicator_id", "name", "category", "main_category", "source", "computed_status", "governed_status", "override_active",
+            cols = [c for c in ["date", "indicator_id", "name", "category", "main_category", "source", "computed_status", "status_raw", "use_limit_applied",
+                                "cfp_trigger_excluded", "governed_status", "override_active",
                                 "override_expiry", "override_reason_code", "prior_status", "status_changed", "primary_metric", "display", "value", "prior_value",
                                 "rule_fired", "rules_fired", "notes", "top_driver", "top_driver_contribution", "attribution_ref", "explanation_state", "label",
                                 "explanation_text", "item_id", "review_state", "sla_due", "sla_met"] if c in s.columns]
@@ -219,6 +227,7 @@ def build_report_tables(as_of: str | dt.date, data_dir: str | Path | None = None
             ("stress_window_start", meta.get("stress_start")), ("overall_state", ov.get("overall_state")), ("escalation_tier", ov.get("escalation_tier")),
             ("cfp_stage_declared_by_system", "none - the system never declares a CFP stage"),
             ("band_inflation", b.get("band_inflation")), ("band_parameterisation_version", b.get("band_parameterisation_version")),
+            ("baseline_use_limit", json.dumps(_use_limit_setting(), default=str)),
             ("band_parameterisation_status", "interim compensating control / conservative parameterization pending empirical backtesting against actual deposit outflow data"),
             ("audit_head", str(chain)), ("generated_at_utc", dt.datetime.now(dt.timezone.utc).isoformat())]
     info += [(f"disclaimer_{i + 1}", t) for i, t in enumerate(DISCLAIMERS)]

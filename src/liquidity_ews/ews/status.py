@@ -40,6 +40,12 @@ Details:
   Indicators that are N/A or NOT_PROVIDED are counted and listed, never treated as GREEN.
 * The escalation tier says who is notified; the system **never declares a CFP stage** - the
   ``cfp_stage_*`` fields are only filled from human review records (:mod:`liquidity_ews.review`).
+* **Deposit-baseline use limit** (Decision D-158, counsel register Q-067): while the setting
+  ``baseline_use_limit.enabled`` is on, a status that only the deposit-baseline band rules drive
+  (EWI-09 / EWI-11) is capped (default AMBER), unless the optional corroboration rule keeps a RED;
+  ``status_raw`` keeps the uncapped status beside it, ``use_limit_applied`` marks a capped row, and
+  ``cfp_trigger_excluded`` marks a baseline-driven row that does not count towards CFP-trigger
+  logic (the 3-ambers RED rule and the ``cfp_trigger`` flag of the review workflow).
 """
 
 from __future__ import annotations
@@ -86,6 +92,25 @@ BREACH_NOTIFY = {
 }
 # The four manual market indicators (see manual.py).
 MARKET_IDS = ("EWI-X1", "EWI-X2", "EWI-X3", "EWI-X4")
+
+
+def use_limit_settings(settings: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The deposit-baseline use-limit settings (``settings.baseline_use_limit`` of config/thresholds.yaml), with defaults.
+
+    Why: Decision D-158 (counsel register Q-067, owner option 3). The use limit is a
+    user setting, not a fixed rule; a threshold file without the section has it off.
+    Example: ``{"enabled": True, "cap": "AMBER"}`` gives enabled, cap AMBER, no
+    corroboration rule, excluded from CFP-trigger logic, indicators EWI-09 / EWI-11.
+    """
+    u = dict((settings or {}).get("baseline_use_limit") or {})
+    return {"enabled": bool(u.get("enabled", False)), "cap": str(u.get("cap", "AMBER")),
+            "require_corroboration_for_red": bool(u.get("require_corroboration_for_red", False)),
+            "corroborating_indicators": list(u.get("corroborating_indicators") or []),
+            "corroboration_min_status": str(u.get("corroboration_min_status", "AMBER")),
+            "exclude_from_cfp_trigger": bool(u.get("exclude_from_cfp_trigger", True)),
+            "indicators": list(u.get("indicators") or ["EWI-09", "EWI-11"]),
+            "rule_metrics": list(u.get("rule_metrics") or ["band_flag", "band_breach_low", "band_breach_extreme"]),
+            "remediation_date": u.get("remediation_date")}
 
 
 def catalogue() -> pd.DataFrame:
@@ -156,6 +181,18 @@ def evaluate_indicator(ts: ThresholdSet, ind: str, row: Mapping[str, float]) -> 
     else:
         status = NOT_PROVIDED if manual else NOT_AVAILABLE
         rule_fired = "manual input not provided" if manual else "insufficient history for every rule"
+    # Step 3a (Decision D-158): the status this indicator would have without its
+    # deposit-baseline band rules, so the use limit can tell a baseline-driven status
+    # from one that other rules also support. Equal to ``status`` for other indicators.
+    ul = use_limit_settings(ts.settings)
+    status_wo = status
+    if ind in ul["indicators"]:
+        other = [(s_, r) for s_, r in fired if r.metric not in ul["rule_metrics"]]
+        if other:
+            w = max(SEVERITY[s_] for s_, _ in other)
+            status_wo = next(s_ for s_, _ in other if SEVERITY[s_] == w)
+        elif fired:
+            status_wo = "GREEN"
     pm = spec.get("primary_metric")
     # Step 4 (Decision D-143): for a BREACH, say whether it is actual or projected. An actual
     # rule that fired wins; a projection is "stress" unless the projection scenario is BAU.
@@ -165,7 +202,7 @@ def evaluate_indicator(ts: ThresholdSet, ind: str, row: Mapping[str, float]) -> 
         scen = str((ts.settings.get("projection") or {}).get("scenario", "BAU")).upper()
         breach_type = ACTUAL_BREACH if actual else (PROJECTED_BREACH if scen == "BAU" else PROJECTED_BREACH_STRESS)
     return {"indicator_id": ind, "status": status, "rule_fired": rule_fired, "breach_type": breach_type,
-            "rules_fired": ",".join(r.rule_id for _, r in fired), "notes": "; ".join(notes),
+            "rules_fired": ",".join(r.rule_id for _, r in fired), "notes": "; ".join(notes), "status_without_baseline": status_wo,
             "primary_metric": pm, "value": row.get(col(ind, pm), np.nan) if pm else np.nan,
             "display": spec.get("display", "ratio"), "source": "manual input" if manual else "computed (FR 2052a / engines)",
             "thresholds_applied": json.dumps(ts.applied(ind), sort_keys=True)}
@@ -193,6 +230,7 @@ def evaluate(W: pd.DataFrame, ts: ThresholdSet) -> pd.DataFrame:
             rows.append(e)
     out = pd.DataFrame(rows)
     out["main_category"] = out["category"].map(main_category)
+    out = apply_use_limit(out, use_limit_settings(ts.settings))
     out = out.sort_values(["indicator_id", "date"]).reset_index(drop=True)
     g = out.groupby("indicator_id")
     out["prior_status"] = g["status"].shift(1)
@@ -209,8 +247,64 @@ def evaluate(W: pd.DataFrame, ts: ThresholdSet) -> pd.DataFrame:
     out.loc[plan, "notes"] = out.loc[plan, "notes"].map(lambda n: (n + "; " if n else "") + "LCR below the minimum for 3 or more consecutive business days: plan to the Board (249.40(b)(2))")
     cols = ["date", "indicator_id", "name", "category", "main_category", "source", "status", "prior_status", "status_changed", "flagged",
             "primary_metric", "display", "value", "prior_value", "rule_fired", "rules_fired", "notes", "thresholds_applied", "breach_type",
-            "consecutive_actual_breach_days"]
+            "consecutive_actual_breach_days", "status_raw", "use_limit_applied", "cfp_trigger_excluded"]
     return out[cols].sort_values(["date", "indicator_id"]).reset_index(drop=True)
+
+
+def apply_use_limit(st: pd.DataFrame, ul: Mapping[str, Any]) -> pd.DataFrame:
+    """Cap statuses that only the deposit-baseline band rules drive, keeping the raw status beside the capped one.
+
+    Why: counsel register Q-067 (owner option 3, Decision D-158; counsel's recommended
+    reading of non-binding SR 26-2 guidance, not settled law): while the baseline
+    backtest fails Kupiec, band widening (IC-01) is an incomplete control and needs a
+    real use limit, for example band breaches capped at AMBER or needing
+    corroboration by another indicator before RED, and excluded from CFP-trigger logic.
+    Inputs: the status table (one row per date and indicator, with
+    ``status_without_baseline``) and the settings of :func:`use_limit_settings`.
+    Output: the table with ``status`` capped, and ``status_raw``,
+    ``use_limit_applied`` and ``cfp_trigger_excluded`` added.
+    Example: EWI-09 RED only from rule R3 (below the 1% band), cap AMBER: status
+    AMBER, status_raw RED, use_limit_applied True. EWI-09 RED from R1 (deposits down
+    5% in 5 days) as well: no cap, because another rule supports RED.
+    """
+    st = st.copy()
+    st["status_raw"] = st["status"]
+    st["use_limit_applied"] = False
+    st["cfp_trigger_excluded"] = False
+    if not ul["enabled"] or st.empty:
+        return st
+    sev = st["status"].map(SEVERITY)
+    wo = st["status_without_baseline"].map(SEVERITY)
+    # Step 1: rows whose status comes from the baseline band rules alone.
+    driven = st["indicator_id"].isin(ul["indicators"]) & (sev > wo)
+    cap_sev = SEVERITY[ul["cap"]]
+    # Step 2: the optional corroboration rule. A baseline-driven RED stays RED when another
+    # listed indicator has at least the minimum status on the same date from its own,
+    # non-baseline rules (``status_without_baseline``).
+    corroborated = pd.Series(False, index=st.index)
+    if ul["require_corroboration_for_red"]:
+        min_sev = SEVERITY[ul["corroboration_min_status"]]
+        ok = st["indicator_id"].isin(ul["corroborating_indicators"]) & (wo >= min_sev)
+        for d, g in st[driven & (sev >= SEVERITY["RED"])].groupby("date"):
+            others = st.loc[(st["date"] == d) & ok, "indicator_id"]
+            for i in g.index:
+                corroborated.loc[i] = bool((others != st.at[i, "indicator_id"]).any())
+    # Step 3: cap, but never below what the other rules give.
+    # Reading tip: ``np.maximum`` / ``np.minimum`` work element by element on whole columns.
+    new_sev = np.where(driven & ~corroborated, np.maximum(wo, np.minimum(sev, cap_sev)), sev)
+    by_sev = {v: k for k, v in SEVERITY.items() if k in ("GREEN", "AMBER", "RED", "BREACH")}
+    capped = pd.Series(new_sev, index=st.index).map(by_sev).where(driven, st["status"])
+    applied = driven & (capped != st["status"])
+    st.loc[applied, "notes"] = [
+        (n + "; " if n else "") + f"deposit-baseline use limit (D-158): computed {raw} from the baseline band rule(s) only, capped at {c} "
+        f"while the baseline backtest fails Kupiec; excluded from CFP-trigger logic"
+        for n, raw, c in zip(st.loc[applied, "notes"], st.loc[applied, "status"], capped[applied])]
+    st.loc[driven & corroborated, "notes"] = [(n + "; " if n else "") + "deposit-baseline use limit (D-158): RED kept, corroborated by another indicator"
+                                             for n in st.loc[driven & corroborated, "notes"]]
+    st["status"] = capped
+    st["use_limit_applied"] = applied
+    st["cfp_trigger_excluded"] = driven & ~corroborated & bool(ul["exclude_from_cfp_trigger"])
+    return st
 
 
 def overall(status: pd.DataFrame, three_amber_rule: bool = True) -> pd.DataFrame:
@@ -229,7 +323,10 @@ def overall(status: pd.DataFrame, three_amber_rule: bool = True) -> pd.DataFrame
     for d, g in status.groupby("date"):
         cnt = g["status"].value_counts().to_dict()
         reasons = []
-        amb = g[g["status"] == "AMBER"].groupby("main_category").size()
+        # A baseline-driven AMBER under the use limit does not count towards the
+        # "3 ambers make RED" rule (CFP-trigger logic, Decision D-158).
+        excl = g["cfp_trigger_excluded"].astype(bool) if "cfp_trigger_excluded" in g else pd.Series(False, index=g.index)
+        amb = g[(g["status"] == "AMBER") & ~excl].groupby("main_category").size()
         cat3 = [c for c, n in amb.items() if n >= 3]
         btype = None
         if cnt.get("BREACH"):

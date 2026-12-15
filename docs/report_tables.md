@@ -20,7 +20,7 @@ Shapes below are for as-of 2026-12-10 on the shipped synthetic data (250 dates).
 | Table | Grain | Rows x cols (2026-12-10) | Description | Source |
 | --- | --- | --- | --- | --- |
 | `table_index` | table | 30 x 7 | This index: every table, its grain, description, source and shape | - |
-| `run_info` | key | 20 x 2 | Run identity for the as-of date: run ids, threshold-set version / hash / calibration status, band parameterisation, audit head, disclaimers | results/ews/ews_run.json, config, audit log |
+| `run_info` | key | 21 x 2 | Run identity for the as-of date: run ids, threshold-set version / hash / calibration status, band parameterisation, audit head, disclaimers | results/ews/ews_run.json, config, audit log |
 | `ews_dashboard` | indicator | 29 x 30 | As-of status per indicator: computed status, governed status (beside it), value, prior, rule fired, top driver, explanation and review state | results/ews + explanations + review |
 | `ews_overall_history` | date | 250 x 17 | Overall EWS state, escalation tier, notification / authority (B.3.6), counts by status, reasons; CFP stage is never declared by the system | results/ews/ews_overall.csv |
 | `ews_status_history` | date x indicator | 7250 x 22 | Tidy indicator status history (computed status, value, prior value, rule fired, top driver) | results/ews/ews_status.csv |
@@ -55,9 +55,9 @@ Shapes below are for as-of 2026-12-10 on the shipped synthetic data (250 dates).
 
 - `table_index`: `table`, `grain`, `description`, `source`, `available`, `rows`, `columns`
 - `run_info`: `key`, `value`
-- `ews_dashboard`: `date`, `indicator_id`, `name`, `category`, `main_category`, `source`, `computed_status`, `governed_status`, `override_active`, `override_expiry`, `override_reason_code`, `prior_status`, `status_changed`, `primary_metric`, `display`, `value`, `prior_value`, `rule_fired`, `rules_fired`, `notes`, `breach_type`, `consecutive_actual_breach_days` (D-143), `top_driver`, `top_driver_contribution`, `attribution_ref`, `explanation_state`, `label`, `explanation_text`, `item_id`, `review_state`, `sla_due`, `sla_met`
+- `ews_dashboard`: `date`, `indicator_id`, `name`, `category`, `main_category`, `source`, `computed_status`, `status_raw`, `use_limit_applied`, `cfp_trigger_excluded`, `governed_status`, `override_active`, `override_expiry`, `override_reason_code`, `prior_status`, `status_changed`, `primary_metric`, `display`, `value`, `prior_value`, `rule_fired`, `rules_fired`, `notes`, `breach_type`, `consecutive_actual_breach_days` (D-143), `top_driver`, `top_driver_contribution`, `attribution_ref`, `explanation_state`, `label`, `explanation_text`, `item_id`, `review_state`, `sla_due`, `sla_met`
 - `ews_overall_history`: `date`, `overall_state`, `breach_type` (D-143), `escalation_tier`, `notify`, `authority`, `sla_hours`, `n_green`, `n_amber`, `n_red`, `n_breach`, `n_not_available`, `n_not_provided`, `not_green_not_computed`, `reasons`, `cfp_stage_declared`, `cfp_stage_note`
-- `ews_status_history`: `date`, `indicator_id`, `name`, `category`, `main_category`, `source`, `status`, `prior_status`, `status_changed`, `flagged`, `primary_metric`, `display`, `value`, `prior_value`, `rule_fired`, `rules_fired`, `notes`, `top_driver`, `top_driver_contribution`, `attribution_ref`
+- `ews_status_history`: `date`, `indicator_id`, `name`, `category`, `main_category`, `source`, `status`, `prior_status`, `status_changed`, `flagged`, `primary_metric`, `display`, `value`, `prior_value`, `rule_fired`, `rules_fired`, `notes`, `status_raw`, `use_limit_applied`, `cfp_trigger_excluded`, `top_driver`, `top_driver_contribution`, `attribution_ref`
 - `ews_metrics_history`: `date`, `indicator_id`, `metric`, `value`
 - `ews_timeline`: `indicator_id`, `name`, `category`, `first_amber`, `first_red`, `first_breach`, `days_amber_or_worse`, `days_red_or_worse`, `status_last`, `window`
 - `ews_attribution_asof`: `date`, `compare_date`, `lag`, `indicator_id`, `kind`, `dimension`, `group`, `rank`, `delta_numerator`, `delta_denominator`, `contribution`, `share_of_change`, `base_value`, `prior_base_value`, `total_change`

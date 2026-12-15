@@ -17,7 +17,7 @@
 # "TUNED" below were moved, and only where the synthetic BAU distribution sat inside the catalogue's amber /
 # red band; the data were not changed. Tuned values are placed just outside the observed BAU range - a fit to
 # synthetic data, NOT a calibration to the firm's risk tolerance.
-version: "EWS-2026.12-v1"
+version: "EWS-2026.12-v2"
 owner: "Liquidity Risk Management (synthetic placeholder owner)"
 approval_status: "DRAFT - not approved"
 calibration_status: "ILLUSTRATIVE - UNCALIBRATED"
@@ -30,6 +30,22 @@ settings:
   fx_include_reporting_currency: false  # EWI-22: USD coverage is the LCR (EWI-01); kept as information only (D-102)
   ewi19_exclude_non_maturity_deposits: true   # EWI-19: Open-maturity O.D excluded (monitored by EWI-09..12), D-101
   three_amber_same_category_is_red: true      # B.3.6
+  # Deposit-baseline USE LIMIT (counsel register Q-067, owner option 3, Decision D-158). USER SETTING (workbook Config
+  # sheet). While the deposit-baseline backtest fails Kupiec, a status that only the baseline band rules drive is
+  # capped (default AMBER, counsel's first example) and does not count towards CFP-trigger logic (the 3-ambers RED
+  # rule and the cfp_trigger flag). The raw status stays beside the capped one (status_raw) and every capped status
+  # is logged (USE_LIMIT_APPLIED). Lifting the limit is a human decision recorded in the audit chain
+  # (`baseline-use-limit decide`), after `baseline-recalibrate` shows the backtest passes; the engine never lifts it.
+  baseline_use_limit:
+    enabled: true                         # true | false
+    cap: AMBER                            # AMBER | RED: the highest status the baseline band rules alone may give
+    require_corroboration_for_red: false  # true: a baseline-driven RED stays RED when another indicator corroborates it
+    corroborating_indicators: [EWI-09, EWI-10, EWI-11, EWI-12]   # used only when require_corroboration_for_red is true
+    corroboration_min_status: AMBER       # AMBER | RED: status (from non-baseline rules) the other indicator must have
+    exclude_from_cfp_trigger: true        # true | false
+    indicators: [EWI-09, EWI-11]          # indicators with deposit-baseline band rules (B.2.4)
+    rule_metrics: [band_flag, band_breach_low, band_breach_extreme]   # the baseline band metrics (ews/trend.py)
+    remediation_date: "placeholder: 2027-03-31"   # ISS-04 target; set by the model owner and the validator
   disputes_materiality_ratio: 0.001 # EWI-23: rising disputes count only when disputes >= 0.1% of HQLA (TUNED, D-103)
   peak_doubling_min_ratio: 0.01      # EWI-21: the doubling rule needs a peak of at least 1% of HQLA (TUNED, D-103)
   projection:

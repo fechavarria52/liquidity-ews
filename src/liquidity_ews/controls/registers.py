@@ -70,6 +70,13 @@ INTERIM_CONTROL_ID = "IC-01"
 INTERIM_CONTROL_TEXT = (f"Deposit-baseline band widening (forecast.yaml baseline.band_inflation = 1.25, parameterisation BL-2026.12-v2-conservative): "
                         f"{INTERIM_CONTROL_LABEL}.")
 
+# Interim control IC-02: the deposit-baseline use limit (counsel register Q-067, owner option 3,
+# Decision D-158), a limit on model use while the backtest fails, beside the IC-01 band widening.
+USE_LIMIT_CONTROL_ID = "IC-02"
+USE_LIMIT_CONTROL_TEXT = ("Deposit-baseline use limit (config/thresholds.yaml settings.baseline_use_limit, user setting, default enabled, cap AMBER): "
+                          "a status driven only by the baseline band rules of EWI-09 / EWI-11 is capped and excluded from CFP-trigger logic while "
+                          "the Kupiec backtest rejects; raw and capped statuses are both shown and logged (USE_LIMIT_APPLIED).")
+
 OWNER = "[owner - to be assigned]"
 VALIDATOR = "[independent validator - to be assigned]"
 
@@ -106,7 +113,7 @@ INVENTORY: list[dict[str, str]] = [
      "classification": "model", "sr26_2_mapping": SR26_MODEL,
      "sr10_6_anchor": "para 15 (behavioural deposit assumptions documented and periodically approved); para 35 (early-warning indicators)",
      "status": "IN USE with interim compensating control IC-01", "limitations": "Bands fitted in-sample on synthetic history; Kupiec still rejects at 1/5/20 days, now in the conservative direction (too few exceedances)",
-     "compensating_controls": f"{INTERIM_CONTROL_ID}: {INTERIM_CONTROL_TEXT}", "linked_issues": "ISS-04"},
+     "compensating_controls": f"{INTERIM_CONTROL_ID}: {INTERIM_CONTROL_TEXT} {USE_LIMIT_CONTROL_ID}: {USE_LIMIT_CONTROL_TEXT}", "linked_issues": "ISS-04"},
     {"inventory_id": "MI-07", "component": "ILST behavioural shock modules, monetisation and management actions (Reg YY 252.35)", "module": "liquidity_ews.ilst",
      "classification": "model", "sr26_2_mapping": SR26_MODEL,
      "sr10_6_anchor": "para 12 (target amounts of unencumbered liquid asset reserves); para 17 (horizons intraday to beyond one year); stress-testing paragraphs of SR 10-6 not recorded in spec 04 - UNVERIFIED",
@@ -153,7 +160,9 @@ ISSUE_COLUMNS = ["issue_id", "type", "severity", "title", "description", "source
 ISSUES: list[dict[str, str]] = [
     {"issue_id": FINDING_ID, "type": FINDING_TYPE, "severity": "HIGH", "title": FINDING_TITLE, "description": FINDING_TEXT,
      "source": "Validation finding F-INDEP / limitation V-LIM-01; owner requirement (step 4)", "status": "OPEN",
-     "remediation_plan": ("1) Move the validation module to a separate repository owned by Model Risk / 2nd line with its own access rights; "
+     "remediation_plan": ("0) Organisational step for the firm (counsel register Q-067, D-158): name an independent validator and a 252.34(d) reviewer "
+                          "outside both the development line and the funding-execution functions, and document the review scope under 252.34(d)(2); "
+                          "1) Move the validation module to a separate repository owned by Model Risk / 2nd line with its own access rights; "
                           "2) independent re-implementation of the benchmark and backtest code by a validator who did not write the engines; "
                           "3) independent code and design review of the first-line engines; 4) close only on 2nd-line evidence."),
      "target_date": "before production sign-off (placeholder: 2027-03-31)", "compensating_controls": "Validation uses a separate Decimal re-aggregation path and reads no first-line outputs (partial mitigation only)",
@@ -180,7 +189,7 @@ ISSUES: list[dict[str, str]] = [
      "description": "Step-3 backtest: pre-stress 5-95% band coverage 84-88% vs 90% target; Kupiec lower-tail test rejects (F-OA-pre-stress).",
      "source": "F-OA-pre-stress; F-OA-all", "status": "OPEN - interim compensating control in place",
      "remediation_plan": "Empirical backtesting against actual deposit outflow data; re-estimate quantiles / window; remove the inflation multiplier when outcomes support it.",
-     "target_date": "placeholder: 2027-03-31", "compensating_controls": f"{INTERIM_CONTROL_ID}: {INTERIM_CONTROL_TEXT}", "linked_inventory": "MI-06"},
+     "target_date": "placeholder: 2027-03-31", "compensating_controls": f"{INTERIM_CONTROL_ID}: {INTERIM_CONTROL_TEXT} {USE_LIMIT_CONTROL_ID}: {USE_LIMIT_CONTROL_TEXT}", "linked_inventory": "MI-06"},
     {"issue_id": "ISS-05", "type": "Validation finding / control gap", "severity": "MEDIUM", "title": "Audit log tamper-evident, not tamper-proof",
      "description": "A user able to rewrite the whole log file and the head anchor together is not detected (D-90).", "source": "D-90; control matrix gap 4",
      "status": "OPEN", "remediation_plan": "WORM storage or database without UPDATE / DELETE grants; publish the head hash outside the system daily.",
@@ -213,7 +222,13 @@ INTERIM_CONTROLS = pd.DataFrame([{
     "control_id": INTERIM_CONTROL_ID, "label": INTERIM_CONTROL_LABEL, "description": INTERIM_CONTROL_TEXT, "linked_issue": "ISS-04", "linked_inventory": "MI-06",
     "parameter": "baseline.band_inflation = 1.25 (extreme_q 0.01)", "evidence": "results/backtest/band_comparison.csv; audit ASSUMPTION_CHANGE (control_id IC-01) + reviewer sign-off",
     "sr26_2_basis": "SR 26-2: where a model is used before validation is complete, \"placing limits on model use or more closely monitoring its performance\" (spec 04 A.4.1)",
-    "exit_criterion": "empirical backtesting against actual deposit outflow data", "status": "IN FORCE (interim)"}])
+    "exit_criterion": "empirical backtesting against actual deposit outflow data", "status": "IN FORCE (interim)"}, {
+    "control_id": USE_LIMIT_CONTROL_ID, "label": "limit on model use pending a passing backtest on actual deposit outflow data", "description": USE_LIMIT_CONTROL_TEXT,
+    "linked_issue": "ISS-04", "linked_inventory": "MI-06", "parameter": "thresholds.yaml settings.baseline_use_limit (enabled true, cap AMBER, corroboration off)",
+    "evidence": "results/ews/ews_status.csv (status_raw beside status); audit USE_LIMIT_APPLIED records; docs/evidence/use_limit_status_changes.csv",
+    "sr26_2_basis": "SR 26-2: where a model is used before validation is complete, \"placing limits on model use or more closely monitoring its performance\" (spec 04 A.4.1); counsel register Q-067",
+    "exit_criterion": "baseline-recalibrate on actual deposit data says MAY BE LIFTED, and a human LIFT decision is recorded (MODEL_USE_DECISION)",
+    "status": "IN FORCE (interim)"}])
 
 
 def inventory() -> pd.DataFrame:

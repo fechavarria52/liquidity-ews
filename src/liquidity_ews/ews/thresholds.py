@@ -151,6 +151,19 @@ def load(path: str | Path | None = None) -> ThresholdSet:
         raise ThresholdError(f"{p}: " + "; ".join(probs))
     if "UNCALIBRATED" not in str(doc["calibration_status"]).upper() and "APPROVED" not in str(doc["approval_status"]).upper():
         raise ThresholdError(f"{p}: a threshold set that is not approved must be labelled UNCALIBRATED (calibration_status)")
+    # Step 1a: the deposit-baseline use limit is a user setting (Decision D-158); refuse
+    # values the status logic does not know, so a typo cannot switch the limit off.
+    ul = (doc.get("settings") or {}).get("baseline_use_limit")
+    if ul is not None:
+        if not isinstance(ul, dict):
+            probs.append("settings.baseline_use_limit must be a mapping")
+        else:
+            for k in ("enabled", "require_corroboration_for_red", "exclude_from_cfp_trigger"):
+                if k in ul and not isinstance(ul[k], bool):
+                    probs.append(f"settings.baseline_use_limit.{k} must be true or false")
+            for k in ("cap", "corroboration_min_status"):
+                if k in ul and ul[k] not in ("AMBER", "RED"):
+                    probs.append(f"settings.baseline_use_limit.{k} {ul[k]!r} not in AMBER/RED")
     # Step 2: check each rule. Rules under "breach" get status BREACH; rules under
     # "rules" carry their own AMBER / RED status.
     rules: list[Rule] = []

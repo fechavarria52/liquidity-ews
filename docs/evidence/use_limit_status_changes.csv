@@ -1,0 +1,4 @@
+date,indicator_id,status_branch_start,status_use_limit,status_raw,rules_fired_use_limit,value_use_limit,overall_state_branch_start,overall_state_use_limit
+2026-09-01,EWI-11,RED,AMBER,RED,EWI-11.R3,0.004944593051609436,RED,AMBER
+2026-10-19,EWI-09,RED,AMBER,RED,EWI-09.R3,-0.0053174283037720205,RED,RED
+2026-12-01,EWI-11,RED,AMBER,RED,EWI-11.R3,-0.04347407503350398,RED,RED

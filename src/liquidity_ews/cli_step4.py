@@ -83,7 +83,7 @@ def cmd_ews(args: argparse.Namespace) -> int:
         R.write(res, target)
     ov = res.overall
     print(f"EWS {len(dates)} date(s) in {time.time() - t0:.1f}s -> {target}; threshold set {res.thresholds.version} ({res.thresholds.data.get('calibration_status')}); "
-          f"{rec['n_breach_records']} THRESHOLD_BREACH audit records")
+          f"{rec['n_breach_records']} THRESHOLD_BREACH and {rec['n_use_limit_records']} USE_LIMIT_APPLIED audit records")
     if args.all:
         with pd.option_context("display.width", 220, "display.max_colwidth", 60):
             print(res.timeline().query("window != 'full history'")[["indicator_id", "name", "first_amber", "first_red", "first_breach"]].to_string(index=False))

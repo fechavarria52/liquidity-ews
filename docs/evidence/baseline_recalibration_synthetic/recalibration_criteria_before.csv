@@ -1,0 +1,5 @@
+sample,horizon,n_banded,coverage,exceed_rate,kupiec_pvalue,coverage_ok,kupiec_ok,passes,criterion
+pre-stress,1,4752,0.9444444444444444,0.02904040404040404,7.453578274594667e-13,True,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05"
+pre-stress,5,4488,0.9311497326203209,0.03542780748663102,2.4075513568118974e-06,True,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05"
+pre-stress,20,3498,0.9150943396226415,0.040022870211549454,0.00509585497849589,True,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05"
+pre-stress,30,2838,0.9097956307258633,0.050387596899224806,0.9246120635186407,True,True,True,"coverage in [0.80, 0.98] and Kupiec p >= 0.05"
