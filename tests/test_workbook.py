@@ -43,7 +43,7 @@ def _shipped(date: str) -> bool:
 
 needs_shipped = pytest.mark.skipif(not _shipped(AS_OF), reason="shipped data/ not populated (run generate, ratios --all, ews --all, ... see docs/report_tables.md)")
 
-EXPECTED_SHEETS = ["README", "Dashboard", "Config", "FR2052a", "Product_Map", "Record_Checks", "Source_Rows", "Source_Mappings", "Customer_Master", "Securities_Master", "Collateral_Master", "Appendix_Lists", "LCR_Data", "NSFR_Data", "Deriv_Data", "STWF_Data", "Rules", "LCR", "NSFR", "wSTWF",
+EXPECTED_SHEETS = ["README", "Dashboard", "Config", "FR2052a", "Product_Map", "Record_Checks", "Source_Rows", "Source_Mappings", "Positions", "Customer_Master", "Securities_Master", "Collateral_Master", "Appendix_Lists", "LCR_Data", "NSFR_Data", "Deriv_Data", "STWF_Data", "Rules", "LCR", "NSFR", "wSTWF",
                    "Forecast", "ILST", "ILST_Daily", "Indicators", "Indicator_History", "Ratio_History", "Review", "Model_Inventory", "Issues", "Validation",
                    "Reconciliation", "Audit", "Metadata"]
 KEY_NAMES = ("LCR", "NSFR", "HQLA", "TNCO", "ASF", "RSF", "OAP")
@@ -124,7 +124,8 @@ def test_sheets_names_and_euc_controls(asof_book, asof_formulas):
         names = z.namelist()
     assert not any("externalLink" in n or n.endswith(".bin") or "vbaProject" in n for n in names)
     assert any(n.startswith("xl/charts/chart") for n in names), "dashboard charts missing"
-    assert asof_book["size_bytes"] < 8_000_000
+    # Size budget: about 9 MB since the Positions tab, the masters and the code-style formula layout (D-124 to D-127).
+    assert asof_book["size_bytes"] < 12_000_000
 
 
 @needs_shipped

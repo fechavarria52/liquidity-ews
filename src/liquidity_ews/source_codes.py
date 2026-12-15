@@ -324,8 +324,10 @@ def front_office_frame(sources: pd.DataFrame, as_of: str) -> FrontOffice:
 
     # Step 6: the source rows: ids, codes, dates and plain facts.
     out = []
-    for r, k, cust, col in zip(recs, keys, cust_of, col_of):
-        row = {c: r.get(c) for c in ("record_id", "source_id", "source_kind", "segment")}
+    for i, (r, k, cust, col) in enumerate(zip(recs, keys, cust_of, col_of)):
+        # line_id: a unique key per row of the booking extract (a position id alone is not unique:
+        # a matched-book position gives two rows).
+        row = {"record_id": r.get("record_id"), "line_id": f"LN-{i + 1:06d}", **{c: r.get(c) for c in ("source_id", "source_kind", "segment")}}
         row["product_code"] = pcode[(r["segment"], k["product"], k.get("sub_product"))]
         row["reference_product_code"] = pcode[("reference", k["product_reference"], k.get("sub_product_reference"))] if k.get("product_reference") else None
         row["customer_id"] = cust

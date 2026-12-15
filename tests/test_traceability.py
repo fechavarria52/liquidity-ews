@@ -133,16 +133,18 @@ def test_record_checks_tab_passes_and_flags_breaks(generated, tmp_path):
     # its record's fields no longer match the stored file and the row no longer matches its record (D-122).
     wb3 = openpyxl.load_workbook(path)
     ws = wb3["Source_Rows"]
-    col = ctx.refs["srcc_col:product_code"]
+    pos = wb3["Positions"]  # the raw booking extract, in the same row order as Source_Rows (D-127)
+    pcol = next(c.column_letter for c in pos[5] if c.value == "Product code (product catalogue)")
     rid3 = ws["B6"].value
-    ws[f"{col}6"] = "PRD-9999"  # the record's first source row: the record itself changes
+    pos[f"{pcol}6"] = "PRD-9999"  # the record's first source row: the record itself changes
     # A later row of a record with several rows: the record keeps its fields, the row no longer matches them.
     k = next(r for r in range(8, ws.max_row + 1) if ws[f"B{r}"].value == ws[f"B{r - 1}"].value)
-    ws[f"{col}{k}"] = "PRD-9999"
+    pos[f"{pcol}{k}"] = "PRD-9999"
     path3 = tmp_path / "unmapped.xlsx"
     wb3.save(path3)
     v3 = recalc.read_values(recalc.recalculate(path3, tmp_path / "rc3"))
-    assert v3["Source_Rows"][f"{ctx.refs['srcf_col:product']}6"] == "UNMAPPED"
+    # The unknown code maps to no table, so the row's table shows UNMAPPED (its other fields then return blank).
+    assert v3["Source_Rows"][f"{ctx.refs['srcf_col:table']}6"] == "UNMAPPED"
     r3 = 6 + int(recs.index[recs["record_id"] == rid3][0])
     assert v3["Record_Checks"][f"T{r3}"] == "FAIL"
     assert v3["Source_Rows"][f"{ctx.refs['srck_col:key_ok']}{k}"] == "FAIL"
@@ -167,3 +169,29 @@ def test_front_office_mappings_reproduce_every_stored_field(generated):
         got = der[f]
         bad = [i for i, (a, b) in enumerate(zip(exp, got)) if (None if sc._blank(a) else a) != (None if sc._blank(b) else b)]
         assert not bad, (f, bad[:3])
+
+
+@pytest.mark.skipif(not HAVE_SOFFICE, reason="LibreOffice (soffice) not installed: recalculation tests skipped")
+def test_every_formula_column_holds_one_formula(generated, tmp_path):
+    """Proves that in the record-level tabs each column is all values or one formula (row numbers aside), with no bare ="" cells (D-126)."""
+    import re
+
+    import openpyxl
+
+    data, _ = generated
+    d = storage.list_dates(data)[-1]
+    path, _ = build.write(collect(d, data_dir=data), tmp_path / "cols.xlsx", with_reports=False)
+    wb = openpyxl.load_workbook(path)
+    for sheet in ("FR2052a", "Source_Rows", "Record_Checks", "LCR_Data", "NSFR_Data", "Deriv_Data", "STWF_Data", "Collateral_Master"):
+        ws = wb[sheet]
+        for c in range(1, ws.max_column + 1):
+            forms, values = set(), 0
+            for r in range(6, ws.max_row + 1):
+                v = ws.cell(r, c).value
+                if isinstance(v, str) and v.startswith("="):
+                    assert v != '=""', (sheet, c, r)
+                    # Row-relative references (A6 in row 6) become A#; the sheet name FR2052a is protected first.
+                    forms.add(re.sub(rf"(?<![A-Za-z0-9_])(\$?[A-Z]{{1,3}}){r}(?!\d)", r"\1#", v.replace("FR2052a!", "FRTAB!")))
+                elif v is not None:
+                    values += 1
+            assert not (forms and values) and len(forms) <= 1, (sheet, ws.cell(5, c).value, len(forms), values)

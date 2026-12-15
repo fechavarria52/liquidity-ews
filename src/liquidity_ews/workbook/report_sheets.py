@@ -50,6 +50,7 @@ SHEET_GUIDE = [
     ("Record_Checks", "Traceability of every record: Appendix I to IV checks of its fields (live formulas) and tie-out of its amounts to its source rows."),
     ("Source_Rows", "The front-office rows (synthetic positions and derived rows) behind each FR 2052a record: codes, dates and facts as booking and settlement "
                     "systems hold them, the FR 2052a fields mapped from them by formula, and the unrounded amounts, linked to the record."),
+    ("Positions", "The booking and settlement system extract (raw input): one line per position with ids, codes, dates, trade facts and amounts."),
     ("Customer_Master", "Synthetic customer master: customers and retail pools with their front-office customer type (also a CSV file)."),
     ("Securities_Master", "Synthetic securities master: securities with their front-office asset type, issuer, maturity and rating (also a CSV file)."),
     ("Collateral_Master", "Synthetic collateral master: the collateral item behind each position, its security or asset type, pledge purpose and end date."),

@@ -230,6 +230,7 @@ def record_amount_formula(ctx: Ctx, amount_field: str, rid: str, rows: dict[str,
 
 
 MAPS = "Source_Mappings"
+POSN = "Positions"
 CUST = "Customer_Master"
 SECM = "Securities_Master"
 COLM = "Collateral_Master"
@@ -238,7 +239,8 @@ COLM = "Collateral_Master"
 #: product and desk codes first, then one-to-one codes, dates and facts. Decisions D-122, D-124.
 def _fo_columns() -> list[tuple[str, str]]:
     """The front-office (input) columns of Source_Rows, in order: (key, header)."""
-    cols = [("product_code", "Product code (product catalogue)"), ("reference_product_code", "Reference product code (S.B adjustments)"),
+    cols = [("source_id", "Source id (position)"), ("source_kind", "How the row was made"), ("segment", "Segment (book)"),
+            ("product_code", "Product code (product catalogue)"), ("reference_product_code", "Reference product code (S.B adjustments)"),
             ("customer_id", "Customer id (Customer_Master)"), ("collateral_id", "Collateral id (Collateral_Master)"),
             ("desk_code", "Booking desk code")]
     cols += [(f"code:{f}", f"{sys_} code") for f, (_, sys_) in sc.CODED_FIELDS.items() if f in sc.ROW_CODED]
@@ -274,19 +276,25 @@ def _src_layout(ctx: Ctx) -> None:
     r0, r1 = 6, 6 + max(len(fo), 1) - 1
     ctx.refs["src_r0"], ctx.refs["src_r1"] = str(r0), str(r1)
     ctx.ranges["src_rid"] = rng(SOURCES, "B", r0, r1)
-    layout: list[tuple[str, str, str]] = [("fo", k, h) for k, h in _fo_columns()]
+    layout: list[tuple[str, str, str]] = [("fo", k, f"{h} (from Positions)") for k, h in _fo_columns()]
     layout += [("lookup", k, h) for k, h, *_ in _LOOKUPS]
     layout += [("derived", f, f"{f} (FR 2052a, mapped)") for f in _DERIVED]
     layout += [("keycheck", "fields_key", "FR 2052a fields of this row (joined)"), ("keycheck", "key_ok", "Same fields as its record")]
     fo_keys = {k for k, _ in _fo_columns()}
-    layout += [("amount", a, a) for a in fo.columns if a not in ("record_id", "source_id", "source_kind", "segment") and a not in fo_keys]
+    layout += [("amount", a, f"{a} (from Positions)") for a in _amount_cols(ctx)]
     ctx.src_layout = []
-    for c, (kind, k, h) in enumerate(layout, start=6):
+    for c, (kind, k, h) in enumerate(layout, start=5):
         letter = get_column_letter(c)
         ctx.src_layout.append((kind, k, h, letter))
         key = {"fo": "srcc", "lookup": "srcl", "derived": "srcf", "keycheck": "srck", "amount": "src"}[kind]
         ctx.ranges[f"{key}:{k}"] = rng(SOURCES, letter, r0, r1)
         ctx.refs[f"{key}_col:{k}"] = letter
+
+
+def _amount_cols(ctx: Ctx) -> list[str]:
+    """The amount columns of the booking extract, in a fixed order."""
+    keys = {k for k, _ in _fo_columns()}
+    return [a for a in ctx.fo.rows.columns if a not in ("record_id", "line_id") and a not in keys]
 
 
 def field_source_col(ctx: Ctx, f: str) -> str | None:
@@ -352,6 +360,14 @@ def sheet_masters(ctx: Ctx) -> None:
     mapping tables on Source_Mappings. All entries are synthetic.
     """
     fo, as_of = ctx.fo, ctx.inp.as_of
+    # The booking-system extract: one line per position (or derived row), raw input (Felix, 2026-12-15; D-127).
+    pos = fo.rows.drop(columns=["record_id"])
+    hdrs = {"line_id": "Line id"} | {k: h for k, h in _fo_columns()} | {a: a for a in _amount_cols(ctx)}
+    _master(ctx, POSN, f"Positions - booking and settlement system extract of {as_of}: {len(pos):,} lines (synthetic)",
+            ("Raw front-office input: ids into the masters, product and desk codes, dates, trade facts and amounts (native-currency millions, "
+             "unrounded). No liquidity classification. Source_Rows reads every column from here by line id. Also saved as a CSV file.",
+             "Line id is unique per line; a matched-book position gives two lines with the same position id. D-127."),
+            pos, hdrs)
     note = "Synthetic front-office reference data (source_codes.py, D-124). Blue = master data; black = formulas. Also saved as a CSV file next to the workbook."
     _master(ctx, CUST, f"Customer_Master - {len(fo.customers):,} customers and retail pools of {as_of}",
             (note, "Customer type maps to the FR 2052a counterparty on Source_Mappings (reference/fo_customer_types.csv). "
@@ -464,7 +480,7 @@ def _master_value(ctx: Ctx, sheet: str, col: str, id_cell: str) -> str:
     return f'=IF({id_cell}="","",IFERROR(IF({v}="","",{v}),"UNKNOWN ID"))'
 
 
-_ID_COL = {CUST: "customer_id", SECM: "security_id", COLM: "collateral_id"}
+_ID_COL = {CUST: "customer_id", SECM: "security_id", COLM: "collateral_id", POSN: "line_id"}
 
 
 def _derived_formula(ctx: Ctx, f: str, r: int) -> str:
@@ -529,7 +545,7 @@ def source_amount_formula(ctx: Ctx, column: str, r: int) -> str | None:
     if key not in ctx.ranges:
         return None
     col, rid = ctx.ranges[key], ctx.ranges["src_rid"]
-    return f'=IF(NOT({applies(ctx, f"$A{r}", column)}),"",IF(COUNTIFS({rid},$B{r},{col},"<>")=0,"",ROUND(SUMIFS({col},{rid},$B{r}),2)))'
+    return f'=IF(NOT({applies(ctx, f"$A{r}", column)}),"",IF(COUNTIFS({rid},$B{r},{col},">-9.9E+307")=0,"",ROUND(SUMIFS({col},{rid},$B{r}),2)))'
 
 
 def record_field_formula(ctx: Ctx, f: str, r: int, first_row_cell: str) -> str | None:
@@ -553,22 +569,23 @@ def sheet_source_rows(ctx: Ctx, rows: dict[str, int]) -> None:
     """Write the Source_Rows tab: front-office data of every row behind a record, the FR 2052a fields derived by formula, and the amounts.
 
     Why: amount and classification lineage below the record (Decisions D-116,
-    D-122). Front-office columns are inputs (blue): codes, dates and plain facts
-    as a booking or settlement system holds them, with no liquidity
-    classification. The FR 2052a fields are formulas over Source_Mappings.
-    A field the row's table does not have is ``=""`` (blank by formula, D-123).
+    D-122, D-127). Every column is a formula: front-office columns are pulled
+    from the Positions tab by line id, customer and collateral details from the
+    masters, and the FR 2052a fields are mapped on Source_Mappings. Each
+    formula returns "" itself when the row's table lacks the field (D-126).
+    Column B (the record the row aggregates into) is the engine's result.
     """
     fo = ctx.fo.rows
     ws = ctx.wb.create_sheet(SOURCES)
     w = Writer(ws)
     w.title(f"Source_Rows - the {len(fo):,} front-office rows behind the FR 2052a records of {ctx.inp.as_of} (synthetic positions)",
-            "Blue = front-office data (ids into the masters, codes, dates, facts; no liquidity classification). Black = formulas: values looked up "
+            "All formulas. Green = pulled from the Positions tab by line id (ids, codes, dates, facts, amounts). Black = values looked up "
             "on Customer_Master and Collateral_Master, FR 2052a fields mapped on Source_Mappings, "
             "maturity buckets from the dates (days after the as-of date, Appendix IV-a). Amounts in native-currency millions, unrounded.",
             "Column A links to the record on FR2052a; each record = the sum of its rows, rounded to 0.01. 'Same fields as its record' proves every row "
             "of a record maps to the same FR 2052a fields. The rebuilt snapshot's hash equals the manifest's (Decision D-116).")
     hr = 5
-    hdr = ["#", "Record id", "Source id", "How the row was made", "Segment"] + [h for _, _, h, _ in ctx.src_layout]
+    hdr = ["#", "Record id (aggregation)", "Line id (Positions)", "Positions row (MATCH)"] + [h for _, _, h, _ in ctx.src_layout]
     w.header(hr, 1, hdr)
     r0 = hr + 1
     rec_cols = {t: set(schema.table_columns(t)) for t in vocab.tables()}
@@ -578,15 +595,17 @@ def sheet_source_rows(ctx: Ctx, rows: dict[str, int]) -> None:
         r = r0 + i
         w.put(r, 1, i + 1, "label", F_INT)
         _link(ws, r, 1, d["record_id"], rows)
-        for c, k in enumerate(("record_id", "source_id", "source_kind", "segment"), start=2):
-            w.put(r, c, d[k], "engine")
+        w.put(r, 2, d["record_id"], "engine")
+        w.put(r, 3, d["line_id"], "label")
+        w.put(r, 4, f"=MATCH($C{r},{ctx.ranges[POSN + ':line_id']},0)", "formula", F_INT)
         cols = rec_cols[tab_of[d["record_id"]]] | {"table"}
         for kind, k, _, letter in ctx.src_layout:
             c = column_index_from_string(letter)
-            if kind == "fo":
-                v = d.get(k)
-                fmt = F_DATE if k.endswith("_date") else None
-                w.put(r, c, None if sc._blank(v) else v, "input", fmt)  # noqa: SLF001
+            if kind in ("fo", "amount"):
+                # Pulled from the Positions tab by the row's position there (column D), blank stays blank (D-127).
+                v = f"INDEX({ctx.ranges[POSN + ':' + k]},$D{r})"
+                fmt = F_DATE if k.endswith("_date") else (F_USD if kind == "amount" else None)
+                w.put(r, c, f'=IF({v}="","",{v})', "link", fmt)
             elif kind == "lookup":
                 _, _, sheet, col, idk = next(x for x in _LOOKUPS if x[0] == k)
                 w.put(r, c, _master_value(ctx, sheet, col, f"${ctx.refs['srcc_col:' + idk]}{r}"), "formula", F_DATE if k.endswith("_date") else None)
@@ -601,14 +620,11 @@ def sheet_source_rows(ctx: Ctx, rows: dict[str, int]) -> None:
             elif k == "key_ok":
                 kc = ctx.refs["srck_col:fields_key"]
                 w.put(r, c, f'=IF(${kc}{r}=INDEX({keyrng},MATCH($B{r},{ctx.ranges["rec_id"]},0)),"PASS","FAIL")', "check")
-            else:
-                v = d.get(k)
-                w.put(r, c, None if v is None or pd.isna(v) else float(v), "engine", F_USD)
     r1 = r0 + max(len(fo), 1) - 1
     last = ctx.src_layout[-1][3]
     pass_fail(ws, f"{ctx.refs['srck_col:key_ok']}{r0}:{ctx.refs['srck_col:key_ok']}{r1}")
     ws.auto_filter.ref = f"A{hr}:{last}{r1}"
-    w.widths([7, 14, 22, 30, 16] + [14] * len(ctx.src_layout))
+    w.widths([7, 14, 12, 9] + [14] * len(ctx.src_layout))
     ws.freeze_panes = f"D{r0}"
     print_setup(ws)
     protect(ws)

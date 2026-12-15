@@ -25,7 +25,7 @@ from .inputs import WorkbookInputs
 from .recon_sheet import add_count_checks, sheet_reconciliation
 
 #: Final tab order (reviewer-friendly; README first, Metadata last).
-SHEET_ORDER = ["README", "Dashboard", "Config", "FR2052a", "Product_Map", "Record_Checks", "Source_Rows", "Source_Mappings", "Customer_Master", "Securities_Master", "Collateral_Master", "Appendix_Lists", "LCR_Data", "NSFR_Data", "Deriv_Data", "STWF_Data", "Rules", "LCR", "NSFR", "wSTWF",
+SHEET_ORDER = ["README", "Dashboard", "Config", "FR2052a", "Product_Map", "Record_Checks", "Source_Rows", "Source_Mappings", "Positions", "Customer_Master", "Securities_Master", "Collateral_Master", "Appendix_Lists", "LCR_Data", "NSFR_Data", "Deriv_Data", "STWF_Data", "Rules", "LCR", "NSFR", "wSTWF",
                "Forecast", "ILST", "ILST_Daily", "Indicators", "Indicator_History", "Ratio_History", "Review", "Model_Inventory", "Issues", "Validation",
                "Reconciliation", "Audit", "Metadata"]
 
@@ -108,7 +108,7 @@ def export_masters(ctx: cs.Ctx, out: Path) -> list[Path]:
     folder.mkdir(parents=True, exist_ok=True)
     files = []
     for name, df in (("customer_master", fo.customers), ("securities_master", fo.securities), ("collateral_master", fo.collateral),
-                     ("product_catalogue", fo.products), ("booking_desks", fo.desks), ("source_rows_front_office", fo.rows)):
+                     ("product_catalogue", fo.products), ("booking_desks", fo.desks), ("positions", fo.rows.drop(columns=["record_id"]))):
         path = folder / f"{name}.csv"
         df.to_csv(path, index=False)
         files.append(path)
