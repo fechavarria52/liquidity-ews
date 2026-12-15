@@ -133,7 +133,7 @@ net cash outflows), MMA (maturity mismatch add-on), ASF / RSF (available / requi
 funding), L1 / L2A / L2B (HQLA Level 1, 2A, 2B), PID (FR 2052a product id, such as
 `O.D.6`), wSTWF (weighted short-term wholesale funding), ILST (internal liquidity stress
 test), ULA (unencumbered liquid assets), EWI (early-warning indicator), CFP (contingency
-funding plan), MRI (Material Risk Issue).
+funding plan), FND (internal finding: an issue the firm raised itself; MRA and MRIA are examiner terms and are not used for it, Decision D-155).
 
 ## 4. Run one calculation and trace one number
 

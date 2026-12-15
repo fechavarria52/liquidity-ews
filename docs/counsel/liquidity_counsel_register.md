@@ -1,5 +1,7 @@
 # Liquidity rules: open questions, counsel's suggestions and 2LOD audit
 
+> **Note added 2026-12-15 (Decision D-155).** This register is an issued, audited record and its text is kept unchanged. Where it says "MRI-01" (Material Risk Issue), read **FND-01**, an internal finding. The owner pointed out that there is no such thing as an MRI: MRA and MRIA are examiner terms, so they are not used for an issue the firm identified itself. The engine, the issues log and the other documents now use FND-01.
+
 Combined register of 69 regulatory questions that arose while building a prototype liquidity early-warning system on synthetic data for a fictional Category III U.S. bank holding company (Board-regulated, 12 CFR part 249, average weighted short-term wholesale funding about $60bn). Answers were drafted under a liquidity counsel protocol (every claim tied to retrieved official text; rule text kept separate from FR 2052a reporting treatment; recommended readings labelled as such), audited by separate agents that re-retrieved their own evidence (liquidity 2LOD auditor), revised once by counsel and re-checked by the auditor.
 
 **As of:** sources as of 2026-12-12; 12 CFR part 249 text up to date as of 12/09/2026; FR 2052a instructions dated 2025-02-26.

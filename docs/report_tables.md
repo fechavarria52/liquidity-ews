@@ -45,7 +45,7 @@ Shapes below are for as-of 2026-12-10 on the shipped synthetic data (250 dates).
 | `daily_run_gates` | gate | 9 x 5 | Gate results of the daily run for the as-of date (input, reconciliation, ratios, forecast, ILST, indicators, attribution, explanations, review queue) | results/daily/2026-12-10/daily_run_gates.json |
 | `audit_summary` | event type | 11 x 3 | Audit-log record counts by event type and the hash-chain verification result | audit log |
 | `model_inventory` | component | 16 x 12 | Model inventory (docs/model_inventory.csv): classification, SR 26-2 mapping, owner / validator placeholders, limitations, compensating controls | docs/model_inventory.csv |
-| `issues_log` | issue | 10 x 12 | Risk issue register (docs/issues_log.csv) incl. the open MRI and interim compensating controls | docs/issues_log.csv |
+| `issues_log` | issue | 10 x 12 | Risk issue register (docs/issues_log.csv) incl. the open internal findings and interim compensating controls | docs/issues_log.csv |
 | `interim_controls` | control | 1 x 10 | Interim compensating controls (docs/interim_controls.csv): IC-01 deposit-baseline band widening | docs/interim_controls.csv |
 | `control_matrix` | control | 30 x 9 | Control matrix (docs/control_matrix.csv) | docs/control_matrix.csv |
 

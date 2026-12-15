@@ -108,8 +108,8 @@ data, which the synthetic FR 2052a data does not contain.
 
 ## Q-067: independent validation and use limits on the deposit baseline (materiality High)
 
-**What counsel recommends.** Counsel's recommended reading (not settled law): treat MRI-01
-as a production blocker and assign validation and the 252.34(d) review to people outside
+**What counsel recommends.** Counsel's recommended reading (not settled law): treat FND-01
+(then named FND-01) as a production blocker and assign validation and the 252.34(d) review to people outside
 both the development line and the funding-execution functions (a separate repository is
 optional; a separate author and owner is recommended). For the deposit baseline, whose
 backtest fails Kupiec, keep the widened bands (IC-01) but add a real use limitation, for
@@ -128,7 +128,7 @@ validator's agreement. Better backtesting needs actual deposit outflow data.
 
 1. *Organisational fix only.* Name an independent validator and 252.34(d) reviewer (second
    line or internal audit), document the scope under 252.34(d)(2), and keep the code as is.
-   Effort: small for the engine, organisational for the firm. Effect: closes MRI-01 on
+   Effort: small for the engine, organisational for the firm. Effect: closes FND-01 on
    counsel's reading; the baseline still drives RED statuses.
 2. *Option 1 plus a use limit in code.* Add a configurable cap so that a status driven only
    by the deposit-baseline band is at most AMBER (or needs a second indicator before RED)

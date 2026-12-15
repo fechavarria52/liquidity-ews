@@ -60,7 +60,7 @@ TABLES: dict[str, tuple[str, str]] = {
     "daily_run_gates": ("gate", "Gate results of the daily run for the as-of date (input, reconciliation, ratios, forecast, ILST, indicators, attribution, explanations, review queue)"),
     "audit_summary": ("event type", "Audit-log record counts by event type and the hash-chain verification result"),
     "model_inventory": ("component", "Model inventory (docs/model_inventory.csv): classification, SR 26-2 mapping, owner / validator placeholders, limitations, compensating controls"),
-    "issues_log": ("issue", "Risk issue register (docs/issues_log.csv) incl. the open MRI and interim compensating controls"),
+    "issues_log": ("issue", "Risk issue register (docs/issues_log.csv) incl. the open internal findings and interim compensating controls"),
     "interim_controls": ("control", "Interim compensating controls (docs/interim_controls.csv): IC-01 deposit-baseline band widening"),
     "control_matrix": ("control", "Control matrix (docs/control_matrix.csv)"),
 }

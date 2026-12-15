@@ -1,17 +1,18 @@
-"""Hold the governance registers (step 4): model inventory, risk issue register (incl. the open MRI) and interim compensating controls.
+"""Hold the governance registers (step 4): model inventory, risk issue register (incl. the open internal findings) and interim compensating controls.
 
 Plain-English summary:
     The registers are tables of governance facts (which components are
     models, which issues are open, which interim controls apply). They are
     kept here, in one place, and written out to ``docs/`` and the workbook,
-    so the wording is identical everywhere. MRI = material risk issue; IC =
-    interim (compensating) control.
+    so the wording is identical everywhere. FND = internal finding (an issue
+    the firm identified itself; MRA and MRIA are examiner terms and are not
+    used for it, Decision D-155); IC = interim (compensating) control.
 
 How it fits:
     Read by the validation report, the workbook tables and the ``registers``
     output; ``write_csvs`` produces the CSV copies in ``docs/``.
 
-Background: model inventory, risk issue register (incl. the open MRI) and interim
+Background: model inventory, risk issue register (incl. the open internal findings) and interim
 compensating controls - one source for docs/model_inventory.{md,csv}, docs/issues_log.{md,csv}, the
 validation report and the workbook tables, so the statements are worded identically everywhere.
 
@@ -41,10 +42,16 @@ AI_SCOPE_CAVEAT = (
     "counterparty-level data."
 )
 
-MRI_ID = "MRI-01"
-MRI_TITLE = "Shared 1LoD / 2LoD code base"
-MRI_TEXT = ("The validation module (2nd line) and the first-line engines share one repository, one code base and one author; this "
-            "requires structural separation before production sign-off.")
+# Internal finding FND-01 (formerly "MRI-01"; renamed by Decision D-155 because MRA and MRIA
+# are examiner terms, not labels for an issue the firm raised itself).
+FINDING_ID = "FND-01"
+FINDING_TYPE = "Internal finding"
+FINDING_TITLE = "Shared 1LoD / 2LoD code base"
+FINDING_TEXT = ("The validation module (2nd line) and the first-line engines share one repository, one code base and one author; this "
+                "requires structural separation before production sign-off.")
+# Legacy aliases for the workbook branch, which still reads these names; remove them once
+# that branch is merged and renamed (docs/counsel/config_tab_handoff.md lists the leftovers).
+MRI_ID, MRI_TITLE, MRI_TEXT = FINDING_ID, FINDING_TITLE, FINDING_TEXT
 
 INTERIM_CONTROL_ID = "IC-01"
 INTERIM_CONTROL_TEXT = (f"Deposit-baseline band widening (forecast.yaml baseline.band_inflation = 1.25, parameterisation BL-2026.12-v2-conservative): "
@@ -118,8 +125,8 @@ INVENTORY: list[dict[str, str]] = [
     {"inventory_id": "MI-14", "component": "Daily-run orchestration, CLI, report tables", "module": "liquidity_ews.daily; cli; report_tables", "classification": "tool", "sr26_2_mapping": SR26_TOOL,
      "sr10_6_anchor": "para 13 (reporting frequency)", "status": "IN USE", "limitations": "No scheduler", "compensating_controls": "Gates stop the run; gate report logged", "linked_issues": ""},
     {"inventory_id": "MI-15", "component": "Model validation module (2LoD challenge)", "module": "liquidity_ews.validation", "classification": "tool (validation)", "sr26_2_mapping": SR26_TOOL,
-     "sr10_6_anchor": "para 42 (independent party regularly reviews)", "status": "IN USE - NOT INDEPENDENT", "limitations": MRI_TEXT,
-     "compensating_controls": "Separate Decimal re-aggregation path; reads no first-line outputs", "linked_issues": "MRI-01"},
+     "sr10_6_anchor": "para 42 (independent party regularly reviews)", "status": "IN USE - NOT INDEPENDENT", "limitations": FINDING_TEXT,
+     "compensating_controls": "Separate Decimal re-aggregation path; reads no first-line outputs", "linked_issues": FINDING_ID},
     {"inventory_id": "MI-16", "component": "Synthetic data generator", "module": "liquidity_ews.synth", "classification": "tool", "sr26_2_mapping": SR26_TOOL, "sr10_6_anchor": "-",
      "status": "TEST ONLY", "limitations": "All evidence is synthetic", "compensating_controls": "-", "linked_issues": "ISS-08"},
 ]
@@ -131,7 +138,7 @@ ISSUE_COLUMNS = ["issue_id", "type", "severity", "title", "description", "source
                  "linked_inventory"]
 
 ISSUES: list[dict[str, str]] = [
-    {"issue_id": MRI_ID, "type": "Material Risk Issue (MRI)", "severity": "HIGH", "title": MRI_TITLE, "description": MRI_TEXT,
+    {"issue_id": FINDING_ID, "type": FINDING_TYPE, "severity": "HIGH", "title": FINDING_TITLE, "description": FINDING_TEXT,
      "source": "Validation finding F-INDEP / limitation V-LIM-01; owner requirement (step 4)", "status": "OPEN",
      "remediation_plan": ("1) Move the validation module to a separate repository owned by Model Risk / 2nd line with its own access rights; "
                           "2) independent re-implementation of the benchmark and backtest code by a validator who did not write the engines; "

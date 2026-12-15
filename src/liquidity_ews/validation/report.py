@@ -29,8 +29,8 @@ Regulatory basis:
 
 How it fits:
     Uses :mod:`.sensitivity`, :mod:`.checks` and :mod:`.limitations`; the registers in
-    :mod:`liquidity_ews.controls.registers` supply the MRI (Material Risk Issue) and
-    interim control text. The CLI command ``validate-model`` and the workbook builder
+    :mod:`liquidity_ews.controls.registers` supply the internal findings (FND-01 and on,
+    issues the firm raised itself; Decision D-155) and the interim control text. The CLI command ``validate-model`` and the workbook builder
     call it.
 
 Run it:
@@ -187,13 +187,13 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
     if len(nsf):
         add("MEDIUM", "F-SENS-NSFR-100", "NSFR falls below 100% under single sensitivities", ", ".join(f"{a} {b:.1%}" for a, b in zip(nsf["sensitivity"], nsf["nsfr"])), "§249.100")
     # Step 6: standing findings that always apply: uncalibrated ILST parameters
-    # (Decision D-80), the shared code base (V-LIM-01, raised as an MRI), synthetic
+    # (Decision D-80), the shared code base (V-LIM-01, raised as internal finding FND-01), synthetic
     # data (Decisions D-20 to D-29) and a pointer to the limitations table.
     add("HIGH", "F-ILST-CAL", "ILST shock parameters, haircuts, daily caps and action capacities are illustrative and uncalibrated",
         "No empirical calibration or outcomes analysis exists for the behavioural modules; results are not fit for a buffer decision until the firm calibrates and approves them.", "D-80")
     add("MEDIUM", "F-INDEP", "Validation shares the code base and data pipeline with the first line",
         "Independent re-aggregation is a separate code path but written by the same developer; a code review by an independent validator is still required. "
-        f"Raised as Material Risk Issue {REG.MRI_ID} (OPEN): {REG.MRI_TEXT}", "V-LIM-01; " + REG.MRI_ID)
+        f"Raised as internal finding {REG.FINDING_ID} (OPEN): {REG.FINDING_TEXT}", "V-LIM-01; " + REG.FINDING_ID)
     add("LOW", "F-SYNTH", "All evidence is on synthetic data", "Outcomes and stability results describe the generator, not a real balance sheet.", "D-20..D-29")
     if not lims.empty:
         add("INFO", "F-LIMITS", f"{len(lims)} documented limitations / open assumptions in decisions.md", "See the limitations table.", "decisions.md")
@@ -221,8 +221,8 @@ def run_validation(data_dir: str | Path, firm: FirmConfig, date: str | None = No
     latest snapshot), an optional ILST settings file, the stability sampling step,
     the number of parallel workers and an optional validator name for the sign-off
     block. Output: a dict holding the scope, tolerances, base metrics, inventory,
-    checks, sensitivities, outcomes, stability series, findings, limitations, MRIs,
-    interim controls and a blank sign-off block.
+    checks, sensitivities, outcomes, stability series, findings, limitations, internal
+    findings, interim controls and a blank sign-off block.
 
     Reading tip: in the signature, ``str | Path | None`` is a type hint (a label for
     the expected kind of value) meaning "a string, a Path, or nothing".
@@ -283,7 +283,7 @@ def run_validation(data_dir: str | Path, firm: FirmConfig, date: str | None = No
                     "findings_by_severity": fnd["severity"].value_counts().to_dict()},
         "sign_off": {"validator_name": validator or "", "validator_role": "", "date": "", "opinion": "", "conditions": "", "signature": ""},
         "band_comparison": band_cmp,
-        "mri": REG.issues()[REG.issues()["type"].str.startswith("Material Risk Issue")].reset_index(drop=True),
+        "internal_findings": REG.issues()[REG.issues()["type"].str.startswith(REG.FINDING_TYPE)].reset_index(drop=True),
         "interim_controls": REG.INTERIM_CONTROLS.copy(),
         "issues_log": REG.issues(),
         "ai_scope_caveat": REG.AI_SCOPE_CAVEAT,
@@ -341,9 +341,9 @@ def to_markdown(rep: dict[str, Any]) -> str:
         "survival in days (366 = beyond 365). Changes are vs base.", "",
         _md_table(sens, scols, "{:,.1f}"),
         "## 5. Findings", "", _md_table(rep["findings"], ["finding_id", "severity", "title", "detail", "reference", "status"]),
-        "## 5a. Material Risk Issues (MRI) and interim compensating controls", "",
-        "Open MRIs (from docs/issues_log.csv):", "",
-        _md_table(rep["mri"], ["issue_id", "severity", "title", "description", "status", "owner", "remediation_plan", "target_date"]),
+        "## 5a. Internal findings and interim compensating controls", "",
+        "Open internal findings (from docs/issues_log.csv):", "",
+        _md_table(rep["internal_findings"], ["issue_id", "severity", "title", "description", "status", "owner", "remediation_plan", "target_date"]),
         "Interim compensating controls (from docs/issues_log.md):", "",
         _md_table(rep["interim_controls"], ["control_id", "description", "linked_issue", "parameter", "sr26_2_basis", "exit_criterion", "status"]),
         "Before / after band widening (recomputed by the validator; validation criteria unchanged):", "",
@@ -372,7 +372,7 @@ def write_report(rep: dict[str, Any], out_dir: str | Path) -> list[Path]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     paths = []
-    for k in ("inventory", "checks", "sensitivities", "outcomes", "stability_series", "findings", "limitations", "mri", "interim_controls", "band_comparison"):
+    for k in ("inventory", "checks", "sensitivities", "outcomes", "stability_series", "findings", "limitations", "internal_findings", "interim_controls", "band_comparison"):
         if k not in rep:
             continue
         p = out / f"validation_{k}.csv"
