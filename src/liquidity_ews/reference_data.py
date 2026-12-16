@@ -49,6 +49,7 @@ REFERENCE_FILES: dict[str, str] = {
     "nsfr_mapping": "nsfr_mapping.csv",
     "stwf_mapping": "stwf_mapping.csv",
     "indicators": "indicators.csv",
+    "indicator_plain_words": "indicator_plain_words.csv",
     "supplementary_rules": "supplementary_rules.csv",
 }
 
@@ -62,6 +63,7 @@ EXPECTED_ROWS: dict[str, int] = {
     "nsfr_mapping": 121,
     "stwf_mapping": 125,
     "indicators": 25,
+    "indicator_plain_words": 29,
 }
 
 

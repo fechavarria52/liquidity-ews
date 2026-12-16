@@ -71,8 +71,20 @@ LEGEND = [
     ("check", "PASS", "Control formula returning PASS / FAIL (green / red)."),
 ]
 
-PASS_FILL = PatternFill("solid", fgColor="C6EFCE")
-FAIL_FILL = PatternFill("solid", fgColor="FFC7CE")
+def cf_fill(colour: str) -> PatternFill:
+    """A solid fill for a conditional format, with the colour set as both foreground and background.
+
+    Why: in a conditional format Excel paints a solid fill with its background
+    colour, while LibreOffice uses the foreground colour. Setting only the
+    foreground left Excel showing the cell's own fill (for example the light
+    purple engine fill) under the status font, so white BREACH text could not be
+    read (Felix, 2026-12-16; Decision D-132). Setting both works in both programs.
+    """
+    return PatternFill(fill_type="solid", start_color=colour, end_color=colour)
+
+
+PASS_FILL = cf_fill("C6EFCE")
+FAIL_FILL = cf_fill("FFC7CE")
 STATUS_FILLS = {
     "GREEN": ("C6EFCE", "006100"), "AMBER": ("FFEB9C", "9C5700"), "RED": ("FFC7CE", "9C0006"), "BREACH": ("7F0000", "FFFFFF"),
     "N/A": ("D9D9D9", "404040"), "NOT_PROVIDED": ("D9D9D9", "404040"), "SURPLUS": ("C6EFCE", "006100"), "SHORTFALL": ("FFC7CE", "9C0006"),
@@ -316,7 +328,7 @@ def protect(ws: Worksheet) -> None:
 def status_colours(ws: Worksheet, rng: str) -> None:
     """Conditional fills for EWS status words and PASS / FAIL in a range."""
     for word, (bg, fg) in STATUS_FILLS.items():
-        ws.conditional_formatting.add(rng, CellIsRule(operator="equal", formula=[f'"{word}"'], fill=PatternFill("solid", fgColor=bg),
+        ws.conditional_formatting.add(rng, CellIsRule(operator="equal", formula=[f'"{word}"'], fill=cf_fill(bg),
                                                       font=Font(name=FONT, color=fg, bold=True)))
     pass_fail(ws, rng)
 
@@ -343,4 +355,4 @@ def print_setup(ws: Worksheet, landscape: bool = True, title_rows: str | None = 
         ws.print_title_rows = title_rows
 
 
-__all__ = ["Writer", "df_table", "protect", "status_colours", "pass_fail", "print_setup", "LEGEND", "KINDS", "FormulaRule", "get_column_letter"]
+__all__ = ["Writer", "df_table", "protect", "status_colours", "pass_fail", "cf_fill", "print_setup", "LEGEND", "KINDS", "FormulaRule", "get_column_letter"]

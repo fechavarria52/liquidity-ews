@@ -26,10 +26,11 @@ from openpyxl.chart import LineChart, Reference
 from openpyxl.styles import Alignment
 from openpyxl.worksheet.hyperlink import Hyperlink
 
+from .. import reference_data
 from ..controls import registers
 from .tab_names import DISPLAY_NAMES, SHEET_ORDER  # numbered tab names and tab order (D-128)
 from .calc_sheets import A, Ctx, rng
-from .styles import (F_INT, F_PCT, F_SCI, F_USD, LEGEND, Writer, df_table, get_column_letter, pass_fail, print_setup, protect,
+from .styles import (cf_fill, F_INT, F_PCT, F_SCI, F_USD, LEGEND, Writer, df_table, get_column_letter, pass_fail, print_setup, protect,
                      status_colours)
 
 DISCLAIMERS = [
@@ -623,7 +624,7 @@ def sheet_indicators(ctx: Ctx) -> None:
     w = Writer(ws)
     w.title(f"Indicators - early-warning catalogue, thresholds, values and attribution, as of {inp.as_of}",
             f"Threshold set {inp.meta['threshold_set_version']} - ILLUSTRATIVE - UNCALIBRATED (sha256 {inp.meta['threshold_set_sha256'][:16]}...).",
-            "Status by formula (column S) recomputes each status from the metrics (section 3) and the rules (section 2); column T checks it against the engine, "
+            "Status by formula (column T) recomputes each status from the metrics (section 3) and the rules (section 2); column U checks it against the engine, "
             "and the Reconciliation tab repeats the check. Governed status is the engine's (an approved override can differ).")
     dash = T["ews_dashboard"]
     cat = inp.indicators.set_index("id")
@@ -632,6 +633,10 @@ def sheet_indicators(ctx: Ctx) -> None:
     mh = T["ews_metrics_history"]
     met = mh[mh["date"] == inp.as_of][["indicator_id", "metric", "value"]].reset_index(drop=True)
     at = T["ews_attribution_asof"].reset_index(drop=True)
+    # Plain-words explanation of each indicator's formula (Felix, 2026-12-16; D-131),
+    # kept in the reference CSV so the CSV stays the single source of the text.
+    pe = reference_data.load("indicator_plain_words")
+    plain = dict(zip(pe["id"], pe["plain_words"]))
     S = "Indicators"
     # Step 1: fix every section's rows first, so formulas can point forward.
     r0 = 7
@@ -647,7 +652,7 @@ def sheet_indicators(ctx: Ctx) -> None:
     c0, c1 = c_h + 1, c_h + max(len(groups), 1)
     m_ind, m_met, m_val, m_use = rng(S, "A", m0, m1), rng(S, "B", m0, m1), rng(S, "E", m0, m1), rng(S, "G", m0, m1)
     t_ind, t_met, t_sev = rng(S, "A", th0, th1), rng(S, "E", th0, th1), rng(S, "O", th0, th1)
-    i_ind, i_avail = rng(S, "A", r0, r1), rng(S, "V", r0, r1)
+    i_ind, i_avail = rng(S, "A", r0, r1), rng(S, "W", r0, r1)
 
     def metric_lookup(ind: str, metric: str, missing: str = '""') -> str:
         """Formula text: the section 3 value of one indicator metric, or ``missing`` when it has no number."""
@@ -655,8 +660,8 @@ def sheet_indicators(ctx: Ctx) -> None:
                 f'SUMIFS({m_val}, {m_ind}, {ind}, {m_met}, {metric}))')
 
     # ---- 1. indicators
-    w.section(5, "1. Catalogue and as-of status (status recomputed by formula in column S)", 22)
-    hdr = ["Indicator", "Name", "Category", "Formula (catalogue)", "Primary metric", "Value", "Prior value", "Computed status (engine)", "Governed status",
+    w.section(5, "1. Catalog and as-of status (status recomputed by formula in column T)", 23)
+    hdr = ["Indicator", "Name", "Category", "Formula (catalog)", "Formula in plain words", "Primary metric", "Value", "Prior value", "Computed status (engine)", "Governed status",
            "Rule fired", "Top driver", "Green rule (catalogue)", "Amber rule", "Red rule", "Regulatory hook", "Source", "Metrics available",
            "Worst fired severity", "Status by formula", "Status check", "Value (engine)", "Extra availability metrics (config)"]
     w.header(6, 1, hdr)
@@ -668,33 +673,34 @@ def sheet_indicators(ctx: Ctx) -> None:
         fmt = DISPLAY_FMT.get(d.get("display"), "0.0000")
         for j, v in enumerate([ind, d["name"], d["category"], None if c is None else c["formula"]]):
             w.put(rr, 1 + j, v, wrap=j == 3)
-        w.put(rr, 5, spec.get("primary_metric") or "")
-        w.put(rr, 6, f'=IF($E{rr}="", "", {metric_lookup(f"$A{rr}", f"$E{rr}")})', "formula", fmt)
-        w.put(rr, 7, _f(d["prior_value"]), "engine", fmt)
-        w.put(rr, 8, d["computed_status"], "engine")
-        w.put(rr, 9, d["governed_status"], "engine")
-        w.put(rr, 10, _f(d["rule_fired"]), "engine", wrap=True)
-        w.put(rr, 11, _f(d["top_driver"]), "engine")
+        w.put(rr, 5, plain.get(ind, ""), wrap=True)
+        w.put(rr, 6, spec.get("primary_metric") or "")
+        w.put(rr, 7, f'=IF($F{rr}="", "", {metric_lookup(f"$A{rr}", f"$F{rr}")})', "formula", fmt)
+        w.put(rr, 8, _f(d["prior_value"]), "engine", fmt)
+        w.put(rr, 9, d["computed_status"], "engine")
+        w.put(rr, 10, d["governed_status"], "engine")
+        w.put(rr, 11, _f(d["rule_fired"]), "engine", wrap=True)
+        w.put(rr, 12, _f(d["top_driver"]), "engine")
         for j, k in enumerate(["green_rule", "amber_rule", "red_rule", "regulatory_hook"]):
-            w.put(rr, 12 + j, None if c is None else _f(c[k]), wrap=True)
-        w.put(rr, 16, "manual" if spec.get("source") == "manual" else "computed")
+            w.put(rr, 13 + j, None if c is None else _f(c[k]), wrap=True)
+        w.put(rr, 17, "manual" if spec.get("source") == "manual" else "computed")
         # Only metrics that a rule tests or that the threshold set lists as
         # available_metrics count (section 3 column G), as in the engine.
-        w.put(rr, 17, f'=COUNTIFS({m_ind}, $A{rr}, {m_val}, ">-9.9E+307", {m_use}, "?*")', "formula", F_INT)
+        w.put(rr, 18, f'=COUNTIFS({m_ind}, $A{rr}, {m_val}, ">-9.9E+307", {m_use}, "?*")', "formula", F_INT)
         # Reading tip: SUMPRODUCT(MAX(...)) takes the largest value of an array
         # calculation without Ctrl+Shift+Enter; rows of other indicators give 0.
-        w.put(rr, 18, f"=SUMPRODUCT(MAX(({t_ind}=$A{rr})*({t_sev}+1)))-1", "formula", F_INT)
-        w.put(rr, 19, f'=IF($R{rr}>=0, CHOOSE($R{rr}+1, "GREEN", "AMBER", "RED", "BREACH"), '
-                      f'IF($Q{rr}>0, "GREEN", IF($P{rr}="manual", "NOT_PROVIDED", "N/A")))', "formula")
-        w.put(rr, 20, f'=IF($S{rr}=$H{rr}, "PASS", "FAIL")', "check")
-        w.put(rr, 21, _f(d["value"]), "engine", fmt)
-        w.put(rr, 22, "|".join(spec.get("available_metrics") or []))
-        ctx.rec("Indicators", f"{ind} status recomputed from its metrics and thresholds", "D-99", A(S, "S", rr), d["computed_status"], "text")
+        w.put(rr, 19, f"=SUMPRODUCT(MAX(({t_ind}=$A{rr})*({t_sev}+1)))-1", "formula", F_INT)
+        w.put(rr, 20, f'=IF($S{rr}>=0, CHOOSE($S{rr}+1, "GREEN", "AMBER", "RED", "BREACH"), '
+                      f'IF($R{rr}>0, "GREEN", IF($Q{rr}="manual", "NOT_PROVIDED", "N/A")))', "formula")
+        w.put(rr, 21, f'=IF($T{rr}=$I{rr}, "PASS", "FAIL")', "check")
+        w.put(rr, 22, _f(d["value"]), "engine", fmt)
+        w.put(rr, 23, "|".join(spec.get("available_metrics") or []))
+        ctx.rec("Indicators", f"{ind} status recomputed from its metrics and thresholds", "D-99", A(S, "T", rr), d["computed_status"], "text")
         if spec.get("primary_metric") in ("lcr", "nsfr"):
-            ctx.rec("Indicators", f"{ind} value ({spec['primary_metric'].upper()}, linked to its formula tab)", "D-129", A(S, "F", rr), float(d["value"]), "ratio")
-    status_colours(ws, f"H{r0}:I{r1}")
-    status_colours(ws, f"S{r0}:S{r1}")
-    pass_fail(ws, f"T{r0}:T{r1}")
+            ctx.rec("Indicators", f"{ind} value ({spec['primary_metric'].upper()}, linked to its formula tab)", "D-129", A(S, "G", rr), float(d["value"]), "ratio")
+    status_colours(ws, f"I{r0}:J{r1}")
+    status_colours(ws, f"T{r0}:T{r1}")
+    pass_fail(ws, f"U{r0}:U{r1}")
     # ---- 2. threshold rules
     w.section(th_h - 1, "2. Threshold rules (ILLUSTRATIVE - UNCALIBRATED): metric value, fires?, status if fired", 15)
     w.header(th_h, 1, ["Indicator", "Rule", "Status", "Kind", "Metric", "Op", "Threshold", "Requires", "Text", "Calibration", "Metric value", "Requires value",
@@ -759,10 +765,10 @@ def sheet_indicators(ctx: Ctx) -> None:
                 f'COUNTIF({rng(S, "G", c0, c1)}, "FAIL")', 0, "count")
     ctx.rec("Indicators", "Indicator statuses that differ from the engine", "D-99", f'COUNTIF({rng(S, "T", r0, r1)}, "FAIL")', 0, "count")
     ctx.rec("Indicators", "Metric values that differ from the engine", "D-129", f'COUNTIF({rng(S, "F", m0, m1)}, "FAIL")', 0, "count")
-    w.widths([10, 30, 18, 44, 18, 12, 12, 13, 13, 36, 22, 26, 26, 26, 26, 11, 11, 11, 14, 10, 12, 24])
+    w.widths([10, 30, 18, 44, 50, 18, 12, 12, 13, 13, 36, 22, 26, 26, 26, 26, 11, 11, 11, 14, 10, 12, 24])
     ws.freeze_panes = "B7"
     print_setup(ws)
-    ws.print_area = f"A1:V{ws.max_row}"
+    ws.print_area = f"A1:W{ws.max_row}"
     protect(ws)
 
 
@@ -1060,7 +1066,7 @@ def _open_rule():
     from openpyxl.formatting.rule import CellIsRule
     from openpyxl.styles import Font, PatternFill
 
-    return CellIsRule(operator="equal", formula=['"OPEN"'], fill=PatternFill("solid", fgColor="FFC7CE"), font=Font(name="Arial", bold=True, color="9C0006"))
+    return CellIsRule(operator="equal", formula=['"OPEN"'], fill=cf_fill("FFC7CE"), font=Font(name="Arial", bold=True, color="9C0006"))
 
 
 def sheet_validation(ctx: Ctx) -> None:
@@ -1414,7 +1420,7 @@ def _word_rule(word: str, bg: str, fg: str):
     from openpyxl.formatting.rule import CellIsRule
     from openpyxl.styles import Font, PatternFill
 
-    return CellIsRule(operator="equal", formula=[f'"{word}"'], fill=PatternFill("solid", fgColor=bg), font=Font(name="Arial", bold=True, color=fg))
+    return CellIsRule(operator="equal", formula=[f'"{word}"'], fill=cf_fill(bg), font=Font(name="Arial", bold=True, color=fg))
 
 
 def build_reports(ctx: Ctx) -> None:
