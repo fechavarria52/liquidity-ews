@@ -98,17 +98,25 @@ def cmd_baseline_recalibrate(args: argparse.Namespace) -> int:
     else:
         raise RuntimeError("give --history <csv> (layout: date, segment, balance[, label]) or --from-snapshots")
     panel, label = RC.load_history(src)
-    res = RC.recalibrate(panel, label, stress_start=stress)
-    out = Path(args.out_dir) if args.out_dir else data / "results" / "baseline_recalibration" / label.lower()
-    paths = RC.write_report(res, out)
+    # The held-out mode (owner decision 6b, Decision D-173) estimates on the first days and tests on the rest.
+    if args.holdout:
+        res = RC.holdout(panel, label, estimation_days=args.estimation_days or RC.HOLDOUT_ESTIMATION_DAYS, stress_start=stress)
+        out = Path(args.out_dir) if args.out_dir else data / "results" / "baseline_recalibration" / f"{label.lower()}_holdout"
+        RC.write_holdout_report(res, out)
+    else:
+        res = RC.recalibrate(panel, label, stress_start=stress)
+        out = Path(args.out_dir) if args.out_dir else data / "results" / "baseline_recalibration" / label.lower()
+        RC.write_report(res, out)
     audit = c._audit(args, data)
     audit.record_engine_run("baseline-recalibrate", res["last_date"], None, {"deposit_history": sha256_text(src.read_bytes())}, sha256_text((out / "recalibration_summary.json").read_bytes()),
                             actor=args.actor, details={"label": label, "history_file": str(src), "band_inflation_before": res["band_inflation_before"],
                                                         "band_inflation_after": res["band_inflation_after"], "passes_after": res["passes_after"],
-                                                        "may_lift": res["may_lift"], "report": str(out / "recalibration_report.md")})
+                                                        "may_lift": res["may_lift"], "mode": res.get("mode", "in-sample"),
+                                                        "report": str(out / ("holdout_report.md" if args.holdout else "recalibration_report.md"))})
     print(f"baseline recalibration on {label} history ({res['n_dates']} dates, {res['n_segments']} segments) -> {out}")
     with pd.option_context("display.width", 200):
-        print(res["criteria_after"][["horizon", "coverage", "exceed_rate", "kupiec_pvalue", "passes"]].to_string(index=False))
+        tab = res["criteria_held_out"] if args.holdout else res["criteria_after"]
+        print(tab[[c for c in ("sample", "horizon", "n_banded", "exceed_below_lower", "coverage", "exceed_rate", "kupiec_pvalue", "passes") if c in tab.columns]].to_string(index=False))
     print(res["conclusion"])
     return 0
 
@@ -168,7 +176,9 @@ def add_parsers(sub, common) -> None:
     br.add_argument("--from-snapshots", action="store_true", help="build the history from the stored (synthetic) snapshots, labeled SYNTHETIC")
     br.add_argument("--write-history", type=Path, default=None, help="where --from-snapshots writes the history CSV (default <data>/deposit_history_synthetic.csv)")
     br.add_argument("--stress-start", default=None, help="first date of a stress window to leave out of the evaluation sample (default: the manifest's, with --from-snapshots)")
-    br.add_argument("--out-dir", type=Path, default=None, help="default <data>/results/baseline_recalibration/<label>")
+    br.add_argument("--holdout", action="store_true", help="held-out mode (D-173): estimate the band on the first days, backtest only on the rest")
+    br.add_argument("--estimation-days", type=int, default=None, help="with --holdout: business days in the estimation window (default 150, RC.HOLDOUT_ESTIMATION_DAYS)")
+    br.add_argument("--out-dir", type=Path, default=None, help="default <data>/results/baseline_recalibration/<label>[_holdout]")
     br.set_defaults(func=cmd_baseline_recalibrate)
 
     bu = sub.add_parser("baseline-use-limit", help="deposit-baseline use limit: show the setting, or record the human decision to keep or lift it")
