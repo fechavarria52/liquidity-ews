@@ -121,13 +121,115 @@ def test_check_section_rejects_unknown_treatment_and_dimension():
 
 
 def test_shipped_settings_carry_the_owner_limits_and_exclude_excess():
-    """Proves that the shipped config/limits.yaml has the owner's four BCL limits of 2026-12-16 (10%, 15%, 25%, 25%), no attribute files and treatment exclude_excess (D-165)."""
+    """Proves that the shipped config/limits.yaml has the owner's six BCL limits of 2026-12-16 (10%, 15%, 25% and 25% at home, 10% and 10% outside), home North America / USD, no attribute files and exclude_excess (D-165, D-170)."""
     st = C.settings()
     assert st["treatment"] == "exclude_excess"
     assert st["security_attributes_file"] == "" and st["holding_link_file"] == ""
-    assert [e["dimension"] for e in st["limits"]] == list(C.DIMENSIONS)
-    assert [float(e["value"]) for e in st["limits"]] == [0.10, 0.15, 0.25, 0.25]
+    assert st["home_region"] == "North America" and st["home_currency"] == "USD"
+    assert [e["id"] for e in st["limits"]] == [f"BCL-0{i}" for i in range(1, 7)]
+    assert [e["dimension"] for e in st["limits"]] == ["issuer_group", "sector", "region", "currency", "region", "currency"]
+    assert [C.scope_of(e) for e in st["limits"]] == ["all", "all", "home", "home", "outside_home", "outside_home"]
+    assert [float(e["value"]) for e in st["limits"]] == [0.10, 0.15, 0.25, 0.25, 0.10, 0.10]
     assert all(e["owner"] == "Felix Echavarria" and str(e["approval_date"]) == "2026-12-16" for e in st["limits"])
+
+
+def _home_settings(treatment="exclude_excess", home=0.25, outside=0.10):
+    """Region and currency limits as shipped (home 25%, every other group 10%, D-170), issuer group and sector blank."""
+    lims = [{"id": "BCL-01", "label": "issuer", "dimension": "issuer_group", "unit": "share", "value": None},
+            {"id": "BCL-02", "label": "sector", "dimension": "sector", "unit": "share", "value": None},
+            {"id": "BCL-03", "label": "home region", "dimension": "region", "scope": "home", "unit": "share", "value": home},
+            {"id": "BCL-04", "label": "home currency", "dimension": "currency", "scope": "home", "unit": "share", "value": home},
+            {"id": "BCL-05", "label": "other regions", "dimension": "region", "scope": "outside_home", "unit": "share", "value": outside},
+            {"id": "BCL-06", "label": "other currencies", "dimension": "currency", "scope": "outside_home", "unit": "share", "value": outside}]
+    for e in lims:
+        e.update(owner="", approval_date="", escalation="", citation="test")
+    return {"treatment": treatment, "security_attributes_file": "", "holding_link_file": "", "home_region": "North America",
+            "home_currency": "USD", "limits": lims}
+
+
+def _world():
+    """Buffer 1,000: exempt UST 300; non-exempt F1 150 (Europe, EUR), F2 80 (Asia Pacific, JPY), D1 200 (North America, USD)."""
+    h = pd.DataFrame({"record_id": ["UST", "F1", "F2", "D1"], "diversification_exempt": [True, False, False, False],
+                      "buffer_value": [300.0, 150.0, 80.0, 200.0]})
+    a = pd.DataFrame({"record_id": ["F1", "F2", "D1"], "security_id": ["S1", "S2", "S3"], "weight": [1.0] * 3,
+                      "issuer": ["Bank E", "Bank J", "Corp U"], "issuer_group": ["GE", "GJ", "GU"], "sector": ["Financials"] * 3,
+                      "region": ["Europe", "Asia Pacific", "North America"], "currency": ["EUR", "JPY", "USD"]})
+    return h, a, 1000.0
+
+
+def test_foreign_region_and_currency_are_each_tested_against_ten_percent():
+    """Proves that Europe / EUR at 15% breach the 10% outside-home limits (excess 50 each), Asia Pacific / JPY at 8% are within, home North America / USD at 20% is within 25%, and F1 is excluded once (50, not 100)."""
+    h, a, total = _world()
+    r = C.assess(h, total, a, _home_settings())
+    rows = r["rows"].set_index(["limit_id", "group"])
+    assert rows.loc[("BCL-05", "Europe"), "status"] == LIM.BREACH and rows.loc[("BCL-05", "Europe"), "excess"] == pytest.approx(50.0)
+    assert rows.loc[("BCL-05", "Europe"), "share_of_buffer"] == pytest.approx(0.15) and rows.loc[("BCL-05", "Europe"), "limit_value"] == 0.10
+    assert rows.loc[("BCL-05", "Asia Pacific"), "status"] == LIM.WITHIN and rows.loc[("BCL-05", "Asia Pacific"), "share_of_buffer"] == pytest.approx(0.08)
+    assert rows.loc[("BCL-06", "EUR"), "excess"] == pytest.approx(50.0) and rows.loc[("BCL-06", "JPY"), "status"] == LIM.WITHIN
+    assert rows.loc[("BCL-03", "North America"), "status"] == LIM.WITHIN and rows.loc[("BCL-03", "North America"), "share_of_buffer"] == pytest.approx(0.20)
+    assert rows.loc[("BCL-04", "USD"), "status"] == LIM.WITHIN
+    # The home limits never see a foreign group, and the outside limits never see the home group.
+    assert set(r["rows"].loc[r["rows"]["limit_id"] == "BCL-03", "group"]) == {"North America"}
+    assert "USD" not in set(r["rows"].loc[r["rows"]["limit_id"] == "BCL-06", "group"])
+    # F1 is over the region and the currency limit by 50 each: left out once, at its largest excess.
+    assert r["excluded_total"] == pytest.approx(50.0)
+
+
+def test_home_only_buffer_shows_zero_outside_and_excludes_nothing():
+    """Proves that a buffer held only in North America / USD (200 of 1,000) shows BCL-05 and BCL-06 at 0 within limit, nothing excluded."""
+    h, a, total = _world()
+    h = h[h["record_id"].isin(["UST", "D1"])]
+    r = C.assess(h, total, a[a["record_id"] == "D1"], _home_settings())
+    out = r["rows"][r["rows"]["limit_id"].isin(["BCL-05", "BCL-06"])]
+    assert out["group"].tolist() == ["(none outside North America)", "(none outside USD)"]
+    assert out["non_exempt_value"].tolist() == [0.0, 0.0] and set(out["status"]) == {LIM.WITHIN}
+    assert out["share_of_buffer"].tolist() == [0.0, 0.0] and r["excluded_total"] == 0.0
+
+
+def test_home_limit_breach_and_foreign_breach_exclude_each_holding_once():
+    """Proves that North America at 30% over 25% (excess 50) and Europe at 15% over 10% (excess 50) exclude 100 in total, each holding once."""
+    h, a, total = _world()
+    h.loc[h["record_id"] == "D1", "buffer_value"] = 300.0
+    r = C.assess(h, total, a, _home_settings())
+    rows = r["rows"].set_index(["limit_id", "group"])
+    assert rows.loc[("BCL-03", "North America"), "excess"] == pytest.approx(50.0) and rows.loc[("BCL-04", "USD"), "excess"] == pytest.approx(50.0)
+    assert r["excluded_total"] == pytest.approx(100.0)
+    # flag_only reports the same breaches and leaves the buffer alone.
+    f = C.assess(h, total, a, _home_settings("flag_only"))
+    assert f["excluded_total"] == 0.0 and (f["rows"]["status"] == LIM.BREACH).sum() == 4
+
+
+def test_scoped_limits_without_issuer_data_report_not_tested_per_limit():
+    """Proves that without attribute data each of the six limits gets its own NOT TESTED row with the non-exempt value 430."""
+    h, _a, total = _world()
+    r = C.assess(h, total, None, _home_settings())
+    assert r["rows"]["limit_id"].tolist() == [f"BCL-0{i}" for i in (1, 2, 3, 5, 4, 6)]
+    assert set(r["rows"]["status"]) == {C.NOT_TESTED} and r["rows"]["non_exempt_value"].tolist() == [430.0] * 6
+
+
+def test_check_section_refuses_bad_scopes():
+    """Proves that a scope on sector, a scope without a home key, two home limits or an unscoped limit beside a scoped one on the same dimension stop the run."""
+    C.check_section(_home_settings())
+    for change in ("sector", "no_home", "two_home", "all_and_home", "typo"):
+        st = _home_settings()
+        if change == "sector":
+            st["limits"][1]["scope"] = "home"
+        elif change == "no_home":
+            st["home_region"] = ""
+        elif change == "two_home":
+            st["limits"][4]["scope"] = "home"
+        elif change == "all_and_home":
+            st["limits"][4]["scope"] = ""
+        else:
+            st["limits"][4]["scope"] = "outside"
+        with pytest.raises(LIM.LimitError):
+            C.check_section(st)
+
+
+def test_home_groups_come_from_the_settings_or_the_shipped_file():
+    """Proves that the home region and currency are read from the settings, and from config/limits.yaml when hand-made settings leave them out."""
+    assert C.home_groups({"home_region": "Europe", "home_currency": "EUR"}) == {"region": "Europe", "currency": "EUR"}
+    assert C.home_groups({}) == {"region": "North America", "currency": "USD"}
 
 
 def _snap():

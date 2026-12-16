@@ -39,8 +39,12 @@ Regulatory basis:
     12 CFR 252.35(b)(3)(v) and the per-class exemption, as recorded in counsel
     register Q-058 (owner option 3, Decision D-159). CB-1-Q is treated as
     non-exempt pending counsel's confirmation (option 3). The limits live in
-    ``config/limits.yaml`` (section ``buffer_concentration``), blank until
-    users enter them. Attribute source: Decision D-160.
+    ``config/limits.yaml`` (section ``buffer_concentration``); their values are
+    the owner's choices of 2026-12-16 (D-165). Attribute source: Decision D-160.
+    Region and currency each carry two limits (Decision D-170): one for the
+    home group (``home_region`` / ``home_currency`` in the same section) and
+    one that tests every other region or currency on its own. The values are
+    the owner's judgment; no rule or standard sets them.
 
 How it fits:
     Called by :func:`liquidity_ews.ilst.buffer.buffer_requirement` for every
@@ -71,6 +75,11 @@ DIMENSIONS = ("issuer_group", "sector", "region", "currency")
 ATTRIBUTE_COLUMNS = ("security_id", "issuer", "issuer_group", "sector", "region", "currency")
 LINK_COLUMNS = ("record_id", "security_id")
 TREATMENTS = ("exclude_excess", "flag_only")
+#: Scope of a region or currency limit (Decision D-170): ``all`` tests every group against the limit,
+#: ``home`` only the home region or home currency, ``outside_home`` each other region or currency on its own.
+SCOPES = ("all", "home", "outside_home")
+#: The dimensions a scope may be set on, and the key of ``buffer_concentration`` that names the home group.
+HOME_KEYS = {"region": "home_region", "currency": "home_currency"}
 NOT_TESTED = "NOT TESTED: no issuer data"
 NO_DATA_GROUP = "(no attribute data)"
 #: Group label of the part of the buffer the securities master cannot link to a security (Decision D-160).
@@ -88,15 +97,47 @@ def check_section(sec: Mapping[str, Any], where: str = "limits.yaml buffer_conce
         return
     if sec.get("treatment", "exclude_excess") not in TREATMENTS:
         raise LIM.LimitError(f"{where}: treatment {sec.get('treatment')!r} not in {TREATMENTS}")
-    seen = set()
+    # Step 1: each limit names a known dimension and scope. A region or currency may carry two limits,
+    # one for the home group and one for every other group (Decision D-170); otherwise one limit per dimension.
+    seen: dict[str, list[str]] = {}
     for e in sec.get("limits") or []:
         w = f"{where} {e.get('id')}"
-        if e.get("dimension") not in DIMENSIONS:
-            raise LIM.LimitError(f"{w}: dimension {e.get('dimension')!r} not in {DIMENSIONS}")
-        if e.get("dimension") in seen:
-            raise LIM.LimitError(f"{w}: two limits on dimension {e.get('dimension')}")
-        seen.add(e.get("dimension"))
+        dim, scope = e.get("dimension"), scope_of(e)
+        if dim not in DIMENSIONS:
+            raise LIM.LimitError(f"{w}: dimension {dim!r} not in {DIMENSIONS}")
+        if scope not in SCOPES:
+            raise LIM.LimitError(f"{w}: scope {e.get('scope')!r} not in {SCOPES}")
+        if scope != "all" and dim not in HOME_KEYS:
+            raise LIM.LimitError(f"{w}: scope {scope} is only allowed on {sorted(HOME_KEYS)}")
+        if scope != "all" and LIM.is_blank(sec.get(HOME_KEYS[dim])):
+            raise LIM.LimitError(f"{w}: scope {scope} needs {HOME_KEYS[dim]} in the section")
+        prev = seen.setdefault(dim, [])
+        if scope in prev or (prev and "all" in prev + [scope]):
+            raise LIM.LimitError(f"{w}: two limits on dimension {dim} with overlapping scope ({prev + [scope]})")
+        prev.append(scope)
         LIM.check_entry({**e, "metric_definition": "share of buffer", "direction": "max"}, w, units=("share",))
+
+
+def scope_of(e: Mapping[str, Any]) -> str:
+    """The scope of one limit entry; a blank or missing ``scope`` means ``all`` (the D-159 behavior)."""
+    v = e.get("scope")
+    return "all" if LIM.is_blank(v) else str(v)
+
+
+def home_groups(st: Mapping[str, Any]) -> dict[str, str]:
+    """The home region and home currency of the settings, by dimension (Decision D-170).
+
+    Why: the home market is configuration (``buffer_concentration.home_region`` and
+    ``home_currency`` in ``config/limits.yaml``), never code. Settings built by
+    hand that leave the keys out take them from the shipped file.
+    Example: {"region": "North America", "currency": "USD"}.
+    """
+    out = {}
+    for dim, key in HOME_KEYS.items():
+        v = st.get(key) if key in st else default_settings().get(key)
+        if not LIM.is_blank(v):
+            out[dim] = str(v)
+    return out
 
 
 def settings(ls: LIM.LimitSet | None = None) -> dict[str, Any]:
@@ -105,7 +146,8 @@ def settings(ls: LIM.LimitSet | None = None) -> dict[str, Any]:
     sec = ls.section("buffer_concentration")
     check_section(sec)
     return {"treatment": sec.get("treatment", "exclude_excess"), "security_attributes_file": sec.get("security_attributes_file") or "",
-            "holding_link_file": sec.get("holding_link_file") or "", "limits": list(sec.get("limits") or []), "limits_sha256": ls.sha256}
+            "holding_link_file": sec.get("holding_link_file") or "", "home_region": sec.get("home_region") or "",
+            "home_currency": sec.get("home_currency") or "", "limits": list(sec.get("limits") or []), "limits_sha256": ls.sha256}
 
 
 @lru_cache(maxsize=1)
@@ -313,6 +355,19 @@ def holdings(inventory: pd.DataFrame, cash: float, haircuts: Mapping[str, float]
     return h, float(cash) + float(h["buffer_value"].sum())
 
 
+def _tests(st: Mapping[str, Any]) -> list[tuple[str, dict[str, Any], str]]:
+    """The tests to run, in dimension order: (dimension, limit entry, scope); a dimension with no limit gets one untested-value entry.
+
+    Example: BCL-03 (region, home) and BCL-05 (region, outside_home) give two
+    region tests; a sector with no limit gives ("sector", {}, "all").
+    """
+    out = []
+    for dim in DIMENSIONS:
+        es = [e for e in st["limits"] if e.get("dimension") == dim]
+        out += [(dim, e, scope_of(e)) for e in es] or [(dim, {}, "all")]
+    return out
+
+
 def assess(h: pd.DataFrame, total: float, attrs: pd.DataFrame | None, st: Mapping[str, Any], scenario: str = "",
            source: str = "", unlinked_group: str = NO_DATA_GROUP) -> dict[str, Any]:
     """Run the concentration tests on one scenario's holdings.
@@ -327,15 +382,20 @@ def assess(h: pd.DataFrame, total: float, attrs: pd.DataFrame | None, st: Mappin
     that uncovered value (``unlinked_value``).
     Why the exclusion takes the largest amount per holding across dimensions:
     one holding can be in an over-limit issuer group and an over-limit region;
-    it is left out once, not twice.
+    it is left out once, not twice. The same holds across the home and
+    outside-home limits of one dimension (Decision D-170).
+    Worked example (D-170): buffer 1,000; a EUR holding in Europe worth 150;
+    home region North America at 25%, other regions at 10%. Europe is tested
+    against 10%: share 15%, excess 150 - 0.10 x 1,000 = 50, BREACH. North
+    America holds nothing non-exempt, so its row shows 0 and WITHIN LIMIT.
     """
     ne = h[~h["diversification_exempt"].astype(bool)][["record_id", "buffer_value"]].copy()
     rows: list[dict[str, Any]] = []
-    limits = {e["dimension"]: e for e in st["limits"]}
-    # Step 1: no issuer data: one visible NOT TESTED row per dimension.
+    tests = _tests(st)
+    # Step 1: no issuer data: one visible NOT TESTED row per limit (per dimension when it has none).
     if attrs is None:
-        for dim in DIMENSIONS:
-            rows.append(_row(scenario, limits.get(dim, {}), dim, NO_DATA_GROUP, float(ne["buffer_value"].sum()), total, NOT_TESTED, st, source=source))
+        for dim, e, _scope in tests:
+            rows.append(_row(scenario, e, dim, NO_DATA_GROUP, float(ne["buffer_value"].sum()), total, NOT_TESTED, st, source=source))
         return {"rows": pd.DataFrame(rows, columns=COLUMNS), "excluded_total": 0.0, "tested": False, "coverage": 0.0,
                 "unlinked_value": float(ne["buffer_value"].sum())}
     # Step 2: one row per holding and security; a record split over several securities is weighted.
@@ -348,25 +408,35 @@ def assess(h: pd.DataFrame, total: float, attrs: pd.DataFrame | None, st: Mappin
     coverage = float(ne.loc[covered, "buffer_value"].sum() / ne_total) if ne_total > 0 else 1.0
     apply = st["treatment"] == "exclude_excess"
     excl = pd.Series(0.0, index=ne.index)
-    for dim in DIMENSIONS:
-        e = limits.get(dim, {})
+    home = home_groups(st) if any(sc != "all" for _d, _e, sc in tests) else {}
+    for dim, e, scope in tests:
         lim = e.get("value")
         key = ne[dim].fillna("(blank)").astype(str)
-        g = ne[covered].groupby(key[covered])["buffer_value"].sum()
+        # Step 3: the holdings this limit covers. A home limit sees only the home group; an
+        # outside-home limit sees every other group, each tested on its own (Decision D-170).
+        inscope = covered.copy()
+        if scope == "home":
+            inscope &= key == home[dim]
+        elif scope == "outside_home":
+            inscope &= key != home[dim]
+        g = ne[inscope].groupby(key[inscope])["buffer_value"].sum()
+        # A scoped limit with nothing held is still shown, at 0, so the test is visibly run.
+        if g.empty and scope != "all":
+            g = pd.Series({home[dim] if scope == "home" else f"(none outside {home[dim]})": 0.0})
         for grp, v in g.sort_values(ascending=False).items():
             if LIM.is_blank(lim):
                 rows.append(_row(scenario, e, dim, grp, float(v), total, LIM.PLACEHOLDER, st, source=source))
                 continue
-            # Step 3: test against the limit; the excess is the value above limit x buffer.
+            # Step 4: test against the limit; the excess is the value above limit x buffer.
             L = float(lim)
             excess = max(0.0, float(v) - L * total)
             status = LIM.BREACH if excess > 0 else LIM.WITHIN
             if excess > 0 and apply:
-                members = covered & (key == grp)
+                members = inscope & (key == grp)
                 alloc = excess * ne.loc[members, "buffer_value"] / float(v)
                 excl.loc[members] = np.maximum(excl.loc[members], alloc)
             rows.append(_row(scenario, e, dim, grp, float(v), total, status, st, L, excess, excess if apply else 0.0, source=source))
-        # Step 4: holdings the attribute data do not cover are reported as NOT TESTED, never passed.
+        # Step 5: holdings the attribute data do not cover are reported as NOT TESTED, never passed.
         if (~covered).any():
             rows.append(_row(scenario, e, dim, unlinked_group, float(ne.loc[~covered, "buffer_value"].sum()), total, NOT_TESTED, st, source=source))
     return {"rows": pd.DataFrame(rows, columns=COLUMNS), "excluded_total": float(excl.sum()), "tested": True, "coverage": coverage,

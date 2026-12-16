@@ -9,7 +9,7 @@
 # (252.34(g)(1)). The early-warning thresholds are monitoring triggers, not limits.
 #
 # USER-ENTERED FIELDS. Every `value`, `owner`, `approval_date` and `escalation` below is entered by senior
-# management, not set by this code; the values of version LIM-2026.12-v1 are the owner's choices of 2026-12-16
+# management, not set by this code; the values of version LIM-2026.12-v2 are the owner's choices of 2026-12-16 (v2 adds BCL-05 and BCL-06, D-170)
 # (illustrative, set just above the levels seen in the synthetic history; no rule sets these numbers). They are
 # shown on the workbook Config sheet (docs/counsel/config_tab_handoff.md lists the fields). A limit with a blank value is reported as
 # "PLACEHOLDER: not approved", never as within limit or breached. When a value is present the engine evaluates
@@ -21,7 +21,7 @@
 # Units: share = decimal share (0.25 = 25%); usd_mn = USD millions. direction: max = the metric must not be
 # above the value (a ceiling); min = the metric must not be below the value (a floor).
 # Changes to this file are logged (ASSUMPTION_REGISTERED / ASSUMPTION_CHANGE with a diff) at every run.
-version: "LIM-2026.12-v1"
+version: "LIM-2026.12-v2"
 framework_owner: "Felix Echavarria"  # USER-ENTERED: senior-management owner of the limit framework (252.34(c)(5))
 framework_approval_date: "2026-12-16"  # USER-ENTERED: YYYY-MM-DD
 approval_status: "Framework owner and approval date recorded (2026-12-16); each limit below carries its own value, owner and approval date (owner choices of 2026-12-16, illustrative on synthetic data)"
@@ -153,6 +153,10 @@ buffer_concentration:
   treatment: exclude_excess   # exclude_excess: the amount above a limit is left out of the buffer | flag_only: reported, buffer unchanged
   security_attributes_file: ""   # USER-ENTERED override path (blank = the date's front-office securities master, D-160)
   holding_link_file: ""          # USER-ENTERED override path (blank = the date's front-office securities master, D-160)
+  # USER-ENTERED home market (owner's choice of 2026-12-16, D-170): BCL-03 and BCL-04 test only this region and
+  # currency; BCL-05 and BCL-06 test every other region and currency, each on its own. Spelled as in the securities master.
+  home_region: "North America"
+  home_currency: "USD"
   limits:
     - id: BCL-01
       label: "Buffer concentration by issuer group"
@@ -173,8 +177,9 @@ buffer_concentration:
       escalation: ""
       citation: "12 CFR 252.35(b)(3)(v): no significant concentrations by business sector (as recorded in counsel register Q-058)"
     - id: BCL-03
-      label: "Buffer concentration by region"
+      label: "Buffer concentration in the home region"
       dimension: region
+      scope: home                # only home_region (D-170)
       unit: share
       value: 0.25
       owner: "Felix Echavarria"
@@ -182,11 +187,32 @@ buffer_concentration:
       escalation: ""
       citation: "12 CFR 252.35(b)(3)(v): no significant concentrations by region (as recorded in counsel register Q-058)"
     - id: BCL-04
-      label: "Buffer concentration by currency"
+      label: "Buffer concentration in the home currency"
       dimension: currency
+      scope: home                # only home_currency (D-170)
       unit: share
       value: 0.25
       owner: "Felix Echavarria"
       approval_date: "2026-12-16"
       escalation: ""
       citation: "12 CFR 252.35(b)(3)(v): no significant concentrations by other factor, here currency (counsel register Q-058 recommends a currency test)"
+    - id: BCL-05
+      label: "Buffer concentration by region outside the home market"
+      dimension: region
+      scope: outside_home        # each region other than home_region, tested on its own (D-170)
+      unit: share
+      value: 0.10
+      owner: "Felix Echavarria"
+      approval_date: "2026-12-16"
+      escalation: ""
+      citation: "12 CFR 252.35(b)(3)(v): no significant concentrations by region (as recorded in counsel register Q-058); 10% outside the home market is the owner's judgment of 2026-12-16 (D-170), set by no rule or standard"
+    - id: BCL-06
+      label: "Buffer concentration by currency other than the home currency"
+      dimension: currency
+      scope: outside_home        # each currency other than home_currency, tested on its own (D-170)
+      unit: share
+      value: 0.10
+      owner: "Felix Echavarria"
+      approval_date: "2026-12-16"
+      escalation: ""
+      citation: "12 CFR 252.35(b)(3)(v): no significant concentrations by other factor, here currency (counsel register Q-058 recommends a currency test); 10% for each currency other than the home currency is the owner's judgment of 2026-12-16 (D-170), set by no rule or standard"
