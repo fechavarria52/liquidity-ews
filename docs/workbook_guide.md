@@ -36,7 +36,7 @@ The legend is repeated on the README tab.
 
 ## 2. The tabs
 
-The tabs are numbered in the delivered file (Decisions D-128, D-164: Config is `02 Config`, right after README), for example `17 Source Rows`; the table below uses the short names the code uses. `src/liquidity_ews/workbook/tab_names.py` lists both.
+The tabs are numbered in the delivered file (Decisions D-128, D-164, D-168: Config is `02 Config`, right after README; Derivatives Data follows the NSFR tabs; Audit sits with the control tabs), for example `18 Source Rows`; the table below uses the short names the code uses. `src/liquidity_ews/workbook/tab_names.py` lists both.
 
 | Tab | What it shows | How to read it |
 | --- | --- | --- |

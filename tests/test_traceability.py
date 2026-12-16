@@ -202,8 +202,8 @@ def test_tab_rename_rewrites_references_outside_text():
     from liquidity_ews.workbook.tab_names import DISPLAY_NAMES, _rename_refs, _rename_text
 
     f = 'IF(Source_Rows!A1="LCR!x", SUM(\'Ratio_History\'!B5, LCR!D3), XLCR!A1)'
-    assert _rename_refs(f, DISPLAY_NAMES) == "IF('17 Source Rows'!A1=\"LCR!x\", SUM('09 Ratios History'!B5, '11 LCR'!D3), XLCR!A1)"
-    assert _rename_text("See Source_Rows and the LCR tab", DISPLAY_NAMES) == "See 17 Source Rows and the LCR tab"
+    assert _rename_refs(f, DISPLAY_NAMES) == "IF('18 Source Rows'!A1=\"LCR!x\", SUM('09 Ratios History'!B5, '11 LCR'!D3), XLCR!A1)"
+    assert _rename_text("See Source_Rows and the LCR tab", DISPLAY_NAMES) == "See 18 Source Rows and the LCR tab"
     assert len(set(DISPLAY_NAMES.values())) == len(DISPLAY_NAMES) and all(len(v) <= 31 for v in DISPLAY_NAMES.values())
 
 

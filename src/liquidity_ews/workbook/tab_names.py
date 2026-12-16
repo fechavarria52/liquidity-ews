@@ -37,7 +37,8 @@ from xml.sax.saxutils import escape
 #: Internal tab name to numbered display name, in Felix's reading order (D-128).
 #: Felix's list numbered 1 to 25 plus governance and control tabs; Positions was
 #: added after his list was written, so it sits with the other masters. On
-#: 2026-12-16 he moved Config to sit right after README (Decision D-164).
+#: 2026-12-16 he moved Config to sit right after README (Decision D-164), and
+#: Derivatives Data after the NSFR tabs, with Audit among the control tabs (D-168).
 DISPLAY_NAMES: dict[str, str] = {
     "README": "01 README",
     "Config": "02 Config",
@@ -53,27 +54,27 @@ DISPLAY_NAMES: dict[str, str] = {
     "LCR_Data": "12 LCR Data",
     "NSFR": "13 NSFR",
     "NSFR_Data": "14 NSFR Data",
-    "wSTWF": "15 wSTWF",
-    "STWF_Data": "16 STWF Data",
-    "Source_Rows": "17 Source Rows",
-    "Source_Mappings": "18 Source Mappings",
-    "Positions": "19 Positions",
-    "Customer_Master": "20 Customer Master",
-    "Securities_Master": "21 Securities Master",
-    "Collateral_Master": "22 Collateral Master",
-    "Deriv_Data": "23 Derivatives Data",
+    "Deriv_Data": "15 Derivatives Data",
+    "wSTWF": "16 wSTWF",
+    "STWF_Data": "17 STWF Data",
+    "Source_Rows": "18 Source Rows",
+    "Source_Mappings": "19 Source Mappings",
+    "Positions": "20 Positions",
+    "Customer_Master": "21 Customer Master",
+    "Securities_Master": "22 Securities Master",
+    "Collateral_Master": "23 Collateral Master",
     "Appendix_Lists": "24 Appendix List",
     "Rules": "25 Rules",
     "Product_Map": "26 Product Mapping",
-    # Governance tabs: human review, model inventory, issues, validation, audit trail.
+    # Governance tabs: human review, model inventory, issues, validation.
     "Review": "27 Review",
     "Model_Inventory": "28 Model Inventory",
     "Issues": "29 Issues",
     "Validation": "30 Validation",
-    "Audit": "31 Audit",
-    # Control tabs: record checks, reconciliation to the engine, build metadata.
+    # Control tabs: reconciliation to the engine, record checks, audit trail, build metadata.
+    "Reconciliation": "31 Reconciliation",
     "Record_Checks": "32 Record Checks",
-    "Reconciliation": "33 Reconciliation",
+    "Audit": "33 Audit",
     "Metadata": "34 Metadata",
 }
 
