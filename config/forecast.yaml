@@ -1,5 +1,5 @@
 # Forecast settings (spec 04 Part B.2). DESIGN CHOICES - illustrative values for owner review.
-assumptions_file: config/assumptions/behavioural_assumptions.csv
+assumptions_file: config/assumptions/behavioral_assumptions.csv
 assumptions_version: "2026.12-v1"   # must match the version column of the assumptions file
 internal_targets:
   lcr: 1.10     # internal LCR target (management buffer above the 100% minimum)
@@ -8,7 +8,7 @@ projection:
   horizon_days: 90            # calendar days; the 30-day path is the first 31 points
   nsfr_every_days: 7          # weekly NSFR
   split_range_buckets_up_to_day: 120   # range buckets starting on or before this day are spread evenly over their days
-  profile: stationary         # stationary (bucket profile held constant, like-for-like book) | ageing (contractual drift, information)
+  profile: stationary         # stationary (bucket profile held constant, like-for-like book) | aging (contractual drift, information)
   drawn_loan_maturity_days: 730        # maturity given to amounts drawn on commitments in the projection
 baseline:
   same_weekday_obs: 4         # seasonal naive: median of the last 4 same-weekday log balances
@@ -26,7 +26,7 @@ baseline:
   # in-sample on synthetic data: forecast/band_calibration.py). Logged in docs/model_inventory.md (MI-06),
   # docs/issues_log.md (ISS-04 / IC-01), the reviewer sign-off data and the audit log (ASSUMPTION_CHANGE).
   band_inflation: 1.25
-  band_parameterisation_version: "BL-2026.12-v2-conservative"   # v1 = empirical 5-95% quantiles, no inflation
+  band_parameterization_version: "BL-2026.12-v2-conservative"   # v1 = empirical 5-95% quantiles, no inflation
   extreme_q: 0.01             # extreme lower band (inflated the same way) for the EWI-09 / EWI-11 red rule
 backtest:
   horizons: [1, 5, 20, 30]    # business days

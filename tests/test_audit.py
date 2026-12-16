@@ -49,7 +49,7 @@ def test_chain_ok_and_schema(tmp_path):
     with pytest.raises(AuditError):
         a.append("NOT_AN_EVENT", "x")
     with pytest.raises(AuditError):
-        a.append("ENGINE_RUN", "x", colour="red")
+        a.append("ENGINE_RUN", "x", color="red")
 
 
 def test_detects_edit(tmp_path):
@@ -108,18 +108,18 @@ def test_assumption_change_event(tmp_path):
     a = AuditLog(tmp_path / "audit")
     f = tmp_path / "assumptions.csv"
     f.write_text("scenario,rate\nBAU,0.10\n")
-    r1 = a.register_file(f, "behavioural_assumptions", "v1", actor="alice", reason="initial")
+    r1 = a.register_file(f, "behavioral_assumptions", "v1", actor="alice", reason="initial")
     assert r1["event_type"] == "ASSUMPTION_REGISTERED"
-    assert a.register_file(f, "behavioural_assumptions", "v1") is None  # unchanged: no event
+    assert a.register_file(f, "behavioral_assumptions", "v1") is None  # unchanged: no event
     f.write_text("scenario,rate\nBAU,0.12\n")
-    r2 = a.register_file(f, "behavioural_assumptions", "v2", actor="bob", reason="recalibration Q4")
+    r2 = a.register_file(f, "behavioral_assumptions", "v2", actor="bob", reason="recalibration Q4")
     assert r2["event_type"] == "ASSUMPTION_CHANGE" and r2["actor"] == "bob" and r2["justification"] == "recalibration Q4"
     d = r2["details"]
     assert "-BAU,0.10" in d["diff"] and "+BAU,0.12" in d["diff"]
     assert d["previous_version"] == "v1" and d["version"] == "v2" and not d["unattributed"]
     assert a.get_blob(d["previous_blob"]).decode() == "scenario,rate\nBAU,0.10\n"
     f.write_text("scenario,rate\nBAU,0.15\n")
-    r3 = a.register_file(f, "behavioural_assumptions", "v2")
+    r3 = a.register_file(f, "behavioral_assumptions", "v2")
     assert r3["details"]["unattributed"] and r3["details"]["version_unchanged"]  # flagged: no who / why, version not bumped
     assert a.verify_chain().ok
 

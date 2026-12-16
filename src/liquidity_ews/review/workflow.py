@@ -406,10 +406,10 @@ def record_cfp_stage(audit: AuditLog, item: Mapping[str, Any], actor_id: str, st
 
 def sign_off_assumption_change(audit: AuditLog, change_record: Mapping[str, Any], reviewer_id: str, approver_id: str, comment: str, *,
                                roles: Roles | None = None, now: dt.datetime | str | None = None, synthetic: bool = False) -> list[dict[str, Any]]:
-    """Reviewer (1LoD) acknowledgement and 2LoD approval of an ASSUMPTION_CHANGE record (e.g. the band widening).
+    """Reviewer (1LoD) acknowledgment and 2LoD approval of an ASSUMPTION_CHANGE record (e.g. the band widening).
 
     Used for interim compensating control IC-01 (Decision D-104). Writes two
-    linked audit records: the acknowledgement and the approval.
+    linked audit records: the acknowledgment and the approval.
     """
     roles = roles or load_roles()
     now = _utc(now)

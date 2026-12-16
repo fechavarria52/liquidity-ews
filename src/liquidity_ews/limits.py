@@ -69,7 +69,7 @@ DIRECTIONS = ("max", "min")
 REQUIRED_KEYS = ("id", "label", "dimension", "metric", "metric_definition", "direction", "unit", "citation")
 #: Columns of the evaluated limits table.
 COLUMNS = ["date", "limit_id", "label", "dimension", "metric", "metric_definition", "direction", "unit", "metric_value", "limit_value",
-           "utilisation", "headroom", "status", "approval_state", "owner", "approval_date", "escalation", "citation", "related_ewis", "note"]
+           "utilization", "headroom", "status", "approval_state", "owner", "approval_date", "escalation", "citation", "related_ewis", "note"]
 
 
 class LimitError(ValueError):
@@ -186,10 +186,10 @@ def evaluate_value(metric_value: float | None, limit_value: Any, direction: str 
     headroom -20, BREACH.
     """
     if is_blank(limit_value):
-        return {"status": PLACEHOLDER, "utilisation": np.nan, "headroom": np.nan}
+        return {"status": PLACEHOLDER, "utilization": np.nan, "headroom": np.nan}
     lim = float(limit_value)
     if metric_value is None or metric_value != metric_value:
-        return {"status": NOT_AVAILABLE, "utilisation": np.nan, "headroom": np.nan}
+        return {"status": NOT_AVAILABLE, "utilization": np.nan, "headroom": np.nan}
     x = float(metric_value)
     if direction == "max":
         util = x / lim if lim else (np.inf if x > 0 else 0.0)
@@ -199,7 +199,7 @@ def evaluate_value(metric_value: float | None, limit_value: Any, direction: str 
         util = lim / x if x else np.inf
         head = x - lim
         breach = x < lim
-    return {"status": BREACH if breach else WITHIN, "utilisation": util, "headroom": head}
+    return {"status": BREACH if breach else WITHIN, "utilization": util, "headroom": head}
 
 
 def evaluate(metrics: Mapping[str, float], ls: LimitSet, date: str) -> pd.DataFrame:
@@ -221,7 +221,7 @@ def evaluate(metrics: Mapping[str, float], ls: LimitSet, date: str) -> pd.DataFr
             notes.append("value entered but owner or approval date missing: evaluated, limit not approved")
         rows.append({"date": date, "limit_id": e["id"], "label": e["label"], "dimension": e["dimension"], "metric": e["metric"],
                      "metric_definition": e["metric_definition"], "direction": e.get("direction", "max"), "unit": e["unit"], "metric_value": mv,
-                     "limit_value": np.nan if is_blank(e.get("value")) else float(e["value"]), "utilisation": r["utilisation"], "headroom": r["headroom"],
+                     "limit_value": np.nan if is_blank(e.get("value")) else float(e["value"]), "utilization": r["utilization"], "headroom": r["headroom"],
                      "status": r["status"], "approval_state": ap, "owner": "" if is_blank(e.get("owner")) else str(e["owner"]),
                      "approval_date": "" if is_blank(e.get("approval_date")) else str(e["approval_date"]),
                      "escalation": ESCALATION_NOT_SET if is_blank(e.get("escalation")) else str(e["escalation"]),
@@ -267,7 +267,7 @@ def log_breaches(df: pd.DataFrame, audit: Any, ls: LimitSet, run_id: str | None 
                        "thresholds_applied": {"limit": float(r.limit_value), "unit": r.unit, "direction": r.direction}, "as_of_date": r.date, "run_id": run_id,
                        "threshold_set_version": ls.version, "snapshot_hash": snapshot_hash, "entity_scope": "consolidated", "escalated_to": r.escalation,
                        "actor": actor, "details": {"source": "limits", "limit_id": r.limit_id, "approval_state": r.approval_state, "owner": r.owner,
-                                                   "approval_date": r.approval_date, "utilisation": float(r.utilisation), "headroom": float(r.headroom),
+                                                   "approval_date": r.approval_date, "utilization": float(r.utilization), "headroom": float(r.headroom),
                                                    "citation": r.citation, "limits_sha256": ls.sha256}}))
     return audit.append_many(items) if items else []
 

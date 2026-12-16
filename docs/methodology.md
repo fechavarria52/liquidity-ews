@@ -83,7 +83,7 @@ The stress episode takes the LCR below the 110% internal target and briefly belo
 
 **Contractual ladder** (`ladder.py`). Every contractual cash flow by calendar day 0..90 (up to 365), discrete and cumulative, with summary points overnight / 7d / 30d / 90d (/ 180d / 365d). A flow reported in a range bucket (e.g. "61–67 days") is spread evenly over its days and flagged. Stocks and contingent items are listed separately with the reason they are not on the ladder. A **behavioral adjustment** component (deposits that stay, rollovers, run-off of open balances, commitment draws) is kept in separate, labeled columns, so the contractual view is never overwritten.
 
-**Assumptions** (`config/assumptions/behavioural_assumptions.csv`, version `2026.12-v1`). BAU: illustrative run-off and rollover rates, flagged for owner approval. REG_STRESS: each record's own Part 249 rate over 30 days (i.e. "what if the LCR stress actually happened"), extended to 90 days by a multiplier; committed facilities purchased give no inflow (D-72).
+**Assumptions** (`config/assumptions/behavioral_assumptions.csv`, version `2026.12-v1`). BAU: illustrative run-off and rollover rates, flagged for owner approval. REG_STRESS: each record's own Part 249 rate over 30 days (i.e. "what if the LCR stress actually happened"), extended to 90 days by a multiplier; committed facilities purchased give no inflow (D-72).
 
 **Projection** (`projection.py`). For each day the as-of snapshot is rolled forward with those assumptions, the net cash is booked to reserves (selling HQLA if reserves run out) and the **same LCR and NSFR engines** recompute the ratio: daily LCR to day 30 and 90, weekly NSFR. Reported: minimum, day of minimum, first day below the internal target (110% LCR / 105% NSFR) and below 100%, and the first day reserves and saleable HQLA are exhausted (survival horizon).
 
@@ -129,7 +129,7 @@ From 2026-12-10: BAU stays flat at 100.6% (by construction: a like-for-like book
 **Outputs.**
 - `ilst_daily`: daily cumulative waterfall, days 0..365.
 - `ilst_waterfall`: per horizon. Lines run opening liquidity → contractual → each behavioral module → [management actions] → monetization by class → closing position, and sum exactly to the closing position.
-- `ilst_summary`, `ilst_contributions` (per record and module, the lineage), `ilst_monetisation` and `ilst_findings`.
+- `ilst_summary`, `ilst_contributions` (per record and module, the lineage), `ilst_monetization` and `ilst_findings`.
 
 ### 7.1 Reg YY buffer (`ilst/buffer.py`)
 

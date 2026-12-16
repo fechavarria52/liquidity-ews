@@ -3,7 +3,7 @@
 Plain-English summary:
     Starting from today's FR 2052a snapshot, this module builds a projected
     snapshot for each future day: balances run off, mature, roll over or are
-    drawn according to the behavioural assumptions; the net cash is booked to
+    drawn according to the behavioral assumptions; the net cash is booked to
     the Federal Reserve balance (selling HQLA if reserves would go
     negative). Each projected snapshot is then fed to the **same** LCR and
     NSFR engines used for the actual ratios, so the projection cannot drift
@@ -33,7 +33,7 @@ Run it:
     ``PYTHONPATH=src python -m liquidity_ews forecast``
 
 Mechanics, for each calendar day ``d`` = 0..horizon a projected FR 2052a snapshot is built
-from the as-of snapshot and the behavioural assumptions, and the **same**
+from the as-of snapshot and the behavioral assumptions, and the **same**
 :func:`liquidity_ews.lcr.compute_lcr` (daily) and
 :func:`liquidity_ews.nsfr.compute_nsfr` (weekly, plus days 30 and 90) are run on it.
 
@@ -55,7 +55,7 @@ all closed-form so that step 4 can reproduce them with Excel formulas:
   ``stationary`` (default) - the bucket of every balance is held constant:
   as a balance ages, the like-for-like replacement of maturing business
   refills its bucket (a constant, stationary book; the "flat balance sheet"
-  of spec 04 B.2.3). ``ageing`` - buckets age day by day (remaining T - d) and
+  of spec 04 B.2.3). ``aging`` - buckets age day by day (remaining T - d) and
   rolled items restart with tenor T; this shows the pure contractual drift of
   the as-of profile (items beyond day 30 move into the LCR window) and is
   reported for information.
@@ -67,7 +67,7 @@ all closed-form so that step 4 can reproduce them with Excel formulas:
   cash; assets that run off / are not rolled receive cash (all in USD at the
   fixed synthetic FX rates). The cumulative cash is booked to Federal Reserve
   balances (I.A.3). If reserves would turn negative, unencumbered level 1,
-  then level 2A, then level 2B securities (I.A.1) are sold pro rata (``monetise``
+  then level 2A, then level 2B securities (I.A.1) are sold pro rata (``monetize``
   rows, with their haircut); if those are exhausted, reserves are left
   negative (``shortfall_usd``; the projected LCR can then turn negative) and an
   error finding is raised - the first such day is the stressed survival horizon.
@@ -105,7 +105,7 @@ ASSET_TABLES = ("I.U", "I.S", "I.O")
 
 
 # Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
-# behaviour) making the class a dataclass (a simple named container for
+# behavior) making the class a dataclass (a simple named container for
 # related fields). "Picklable" means it can be copied to another process for
 # parallel runs.
 @dataclass
@@ -116,7 +116,7 @@ class Prepared:
     base: dict[str, pd.DataFrame]
     pieces: pd.DataFrame
     record_assumptions: pd.DataFrame
-    monetise: tuple[tuple[str, float], ...]
+    monetize: tuple[tuple[str, float], ...]
     drawn_loan_days: int
     fed_template: pd.Series
     findings: list[Finding]
@@ -142,8 +142,8 @@ def prepare(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, table: pd.Da
     proj = settings.section("projection")
     split_upto = int(proj.get("split_range_buckets_up_to_day", 120))
     profile = str(proj.get("profile", "stationary"))
-    if profile not in ("stationary", "ageing"):
-        raise A.AssumptionError(f"projection.profile must be 'stationary' or 'ageing', got {profile!r}")
+    if profile not in ("stationary", "aging"):
+        raise A.AssumptionError(f"projection.profile must be 'stationary' or 'aging', got {profile!r}")
     # Step 1: gather the flow-table records with the columns the projection needs.
     recs = []
     for t in A.FLOW_TABLES:
@@ -166,7 +166,7 @@ def prepare(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, table: pd.Da
     R["cv"] = pd.to_numeric(R["collateral_value"], errors="coerce")
     R["ma_usd"] = R["ma"] * R["fx"]
     # Step 3: intragroup, forward-starting and perpetual "flow" records are held static (Decision D-74).
-    beh = R["a_behaviour"].copy()
+    beh = R["a_behavior"].copy()
     scope = consolidated_entities(firm)
     ig = (R["internal"] == "Y") & R["internal_counterparty"].isin(scope)
     fwd = R["forward_start_bucket"].notna() & (R["forward_start_bucket"].astype(str) != "")
@@ -174,13 +174,13 @@ def prepare(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, table: pd.Da
     beh[ig | (fwd & (beh == "flow")) | (perp & (beh == "flow"))] = "static"
     if ig.any():
         findings.append(Finding("assumption", "INTRAGROUP_STATIC", f"{int(ig.sum())} intragroup records held static (no consolidated cash flow)", float(R.loc[ig, "ma_usd"].sum()), "spec 04 B.2.3"))
-    if (fwd & (R["a_behaviour"] == "flow")).any():
-        findings.append(Finding("assumption", "FORWARD_START_STATIC", f"{int((fwd & (R['a_behaviour'] == 'flow')).sum())} forward-starting records held static", None, "spec 04 B.2.3"))
-    R["behaviour"] = beh
+    if (fwd & (R["a_behavior"] == "flow")).any():
+        findings.append(Finding("assumption", "FORWARD_START_STATIC", f"{int((fwd & (R['a_behavior'] == 'flow')).sum())} forward-starting records held static", None, "spec 04 B.2.3"))
+    R["behavior"] = beh
     is_open = R["maturity_bucket"] == buckets.OPEN
     # Step 4: 30 / 90 day cumulative parameters (run-off for open balances, 1 - rollover for term, draw for commitments)
-    t30 = np.where(R["behaviour"] == "commitment", R["a_draw_30d"], np.where(is_open, R["a_runoff_30d"], 1.0 - R["a_rollover_30d"]))
-    t90 = np.where(R["behaviour"] == "commitment", R["a_draw_90d"], np.where(is_open, R["a_runoff_90d"], 1.0 - R["a_rollover_90d"]))
+    t30 = np.where(R["behavior"] == "commitment", R["a_draw_30d"], np.where(is_open, R["a_runoff_30d"], 1.0 - R["a_rollover_30d"]))
+    t90 = np.where(R["behavior"] == "commitment", R["a_draw_90d"], np.where(is_open, R["a_runoff_90d"], 1.0 - R["a_rollover_90d"]))
     # Step 5: LCR_RATE rows (REG_STRESS) use the record's own Part 249 rate =
     # weighted amount / amount from the as-of LCR; 90-day = min(1, multiplier x rate)
     # (Decision D-71). Records with no LCR rate fall back to the table numbers.
@@ -188,12 +188,12 @@ def prepare(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, table: pd.Da
     key = pd.MultiIndex.from_arrays([R["table"], R["record_id"]])
     wt = pd.Series(w.reindex(key).to_numpy(), index=R.index)
     rate = (wt / R["ma_usd"].replace(0, np.nan)).clip(0, 1)
-    use_lcr = (R["a_rate_basis"] == "LCR_RATE") & R["behaviour"].isin(["flow", "commitment"])
+    use_lcr = (R["a_rate_basis"] == "LCR_RATE") & R["behavior"].isin(["flow", "commitment"])
     has = use_lcr & rate.notna()
-    R["rate_source"] = np.where(R["behaviour"].isin(["flow", "commitment"]), np.where(has, "LCR_RATE", np.where(use_lcr, "TABLE_FALLBACK", "TABLE")), "n/a")
+    R["rate_source"] = np.where(R["behavior"].isin(["flow", "commitment"]), np.where(has, "LCR_RATE", np.where(use_lcr, "TABLE_FALLBACK", "TABLE")), "n/a")
     R["v30"] = np.where(has, rate.fillna(0), t30)
     R["v90"] = np.where(has, np.minimum(1.0, rate.fillna(0) * R["a_ext_90d_multiplier"].astype(float).fillna(1.0)), t90)
-    R.loc[R["behaviour"] == "static", ["v30", "v90"]] = 0.0
+    R.loc[R["behavior"] == "static", ["v30", "v90"]] = 0.0
     nfb = int((R["rate_source"] == "TABLE_FALLBACK").sum())
     if nfb:
         findings.append(Finding("info", "LCR_RATE_FALLBACK", f"{nfb} records without an as-of LCR rate (maturity > 30 days / not an LCR item) use the table rates of their assumption row", float(R.loc[R["rate_source"] == "TABLE_FALLBACK", "ma_usd"].sum()), "spec 04 B.2.2"))
@@ -204,8 +204,8 @@ def prepare(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, table: pd.Da
     pieces = []
     for i, r in R.iterrows():
         b = r["maturity_bucket"]
-        if r["behaviour"] in ("static", "commitment") or b == buckets.OPEN:
-            pieces.append((i, r["record_id"], 1.0, 0 if b == buckets.OPEN and r["behaviour"] == "flow" else -1))
+        if r["behavior"] in ("static", "commitment") or b == buckets.OPEN:
+            pieces.append((i, r["record_id"], 1.0, 0 if b == buckets.OPEN and r["behavior"] == "flow" else -1))
             continue
         lo, hi = buckets.bucket_range(b)
         if hi is not None and hi > lo and lo <= split_upto:
@@ -216,23 +216,23 @@ def prepare(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, table: pd.Da
             mid = buckets.bucket_midpoint_days(b)
             pieces.append((i, r["record_id"], 1.0, int(round(mid))))
     P = pd.DataFrame(pieces, columns=["ri", "rid", "share", "rem0"])
-    for c in ("table", "row", "product", "behaviour", "side", "fx", "ma", "cv", "v30", "v90", "collateral_class", "currency", "counterparty"):
+    for c in ("table", "row", "product", "behavior", "side", "fx", "ma", "cv", "v30", "v90", "collateral_class", "currency", "counterparty"):
         P[c] = R[c].to_numpy()[P["ri"].to_numpy()]
-    # Step 7: the HQLA sale order and haircuts come from the "monetise" rows of the assumptions table.
-    mon = table[(table["scenario"] == scenario) & (table["behaviour"] == "monetise")]
+    # Step 7: the HQLA sale order and haircuts come from the "monetize" rows of the assumptions table.
+    mon = table[(table["scenario"] == scenario) & (table["behavior"] == "monetize")]
     if mon.empty or "L1" not in set(mon["collateral"]):
-        raise A.AssumptionError(f"scenario {scenario}: no level 1 'monetise' row (needed for the reserve shortfall step)")
+        raise A.AssumptionError(f"scenario {scenario}: no level 1 'monetize' row (needed for the reserve shortfall step)")
     order = {"L1": 0, "L2A": 1, "L2B": 2}
-    monetise = tuple((r["collateral"], float(r["haircut"])) for _, r in mon.sort_values("collateral", key=lambda c: c.map(order)).iterrows())
+    monetize = tuple((r["collateral"], float(r["haircut"])) for _, r in mon.sort_values("collateral", key=lambda c: c.map(order)).iterrows())
     ia = snapshot.get("I.A")
     fed = ia[(ia["product"] == "I.A.3") & (ia["currency"] == "USD")] if ia is not None else pd.DataFrame()
     if fed.empty:
         raise ValueError("projection needs a USD I.A.3 (Federal Reserve balance) record to book cash")
-    ra = R[["table", "record_id", "product", "counterparty", "insured", "collateral_class", "maturity_bucket", "ma_usd", "behaviour", "rate_source", "v30", "v90",
+    ra = R[["table", "record_id", "product", "counterparty", "insured", "collateral_class", "maturity_bucket", "ma_usd", "behavior", "rate_source", "v30", "v90",
             "a_row", "a_product", "a_counterparty_group", "a_insured", "a_collateral", "a_rate_basis", "a_cite"]].rename(columns={"ma_usd": "amount_usd"})
     ra.insert(0, "scenario", scenario)
     return Prepared(scenario=scenario, base={k: v.reset_index(drop=True) for k, v in snapshot.items()}, pieces=P, record_assumptions=ra,
-                    monetise=monetise, drawn_loan_days=int(proj.get("drawn_loan_maturity_days", 730)),
+                    monetize=monetize, drawn_loan_days=int(proj.get("drawn_loan_maturity_days", 730)),
                     fed_template=fed.iloc[0], findings=findings, profile=profile)
 
 
@@ -246,7 +246,7 @@ def _state(P: pd.DataFrame, d: int, profile: str = "stationary") -> tuple[np.nda
     reset at m = 20, N = 30% x 20/30 = 20%, so 80% remains.
     ``//`` is whole-number division (25 // 10 = 2).
     """
-    beh = P["behaviour"].to_numpy()
+    beh = P["behavior"].to_numpy()
     rem0 = P["rem0"].to_numpy()
     v30, v90 = P["v30"].to_numpy(float), P["v90"].to_numpy(float)
     rem = rem0.astype(int).copy()
@@ -287,12 +287,12 @@ def project_snapshot(prep: Prepared, d: int) -> tuple[dict[str, pd.DataFrame], d
     labels[rem == 0] = buckets.OPEN
     # Step 1: non-flow tables are copied unchanged (Decision D-74).
     out: dict[str, pd.DataFrame] = {k: v for k, v in base.items() if k not in A.FLOW_TABLES}
-    beh = P["behaviour"].to_numpy()
+    beh = P["behavior"].to_numpy()
     ma_usd = (P["ma"] * P["share"] * P["fx"]).to_numpy()
     # Step 2: cumulative cash per piece. Assets run off -> +; liabilities -> -; commitment draws -> - (O.O); I.O.4 has draw 0 by the hard rule
     cash = np.where(beh == "commitment", -np.abs(ma_usd) * N * (P["table"].to_numpy() == "O.O"), P["side"].to_numpy() * ma_usd * N)
     cash = np.where(beh == "static", 0.0, cash)
-    # Step 3: scale each flow record to what is left on day d, and update its bucket if ageing.
+    # Step 3: scale each flow record to what is left on day d, and update its bucket if aging.
     for t in A.FLOW_TABLES:
         sel = (P["table"] == t).to_numpy()
         if t not in base or not sel.any():
@@ -360,7 +360,7 @@ def project_snapshot(prep: Prepared, d: int) -> tuple[dict[str, pd.DataFrame], d
         if new_rows:
             ia = pd.concat([ia, pd.DataFrame(new_rows).reindex(columns=ia.columns)], ignore_index=True)
     # Step 6: cash to reserves; if reserves would go negative, sell unencumbered HQLA under
-    # treasury control, L1 then L2A then L2B, pro rata, at the "monetise" haircut (Decision D-73).
+    # treasury control, L1 then L2A then L2B, pro rata, at the "monetize" haircut (Decision D-73).
     # A-0-Q (cash, Appendix III) is not a security and is not sold.
     cum_cash = float(cash.sum())
     fed_mask = (ia["product"] == "I.A.3") & (ia["currency"] == "USD")
@@ -370,7 +370,7 @@ def project_snapshot(prep: Prepared, d: int) -> tuple[dict[str, pd.DataFrame], d
     if reserves0 + cum_cash < 0:
         need = -(reserves0 + cum_cash)
         unenc = (ia["product"] == "I.A.1") & (ia["treasury_control"] == "Y") & (ia["encumbrance_type"].isna() | (ia["encumbrance_type"].astype(str) == ""))
-        for level, hc in prep.monetise:  # L1, then L2A, then L2B (assumption rows)
+        for level, hc in prep.monetize:  # L1, then L2A, then L2B (assumption rows)
             if need <= 1e-9:
                 break
             sel = unenc & ia["collateral_class"].isin(rules.COLLATERAL_SETS[level]) & (ia["collateral_class"] != "A-0-Q")
@@ -442,7 +442,7 @@ class ProjectionResult:
                 "projection_record_assumptions": self.record_assumptions, "projection_findings": findings_frame(self.findings)}
 
 
-def summarise(path: pd.DataFrame, nsfr_path: pd.DataFrame, lcr_target: float, nsfr_target: float) -> pd.DataFrame:
+def summarize(path: pd.DataFrame, nsfr_path: pd.DataFrame, lcr_target: float, nsfr_target: float) -> pd.DataFrame:
     """For 30 and 90 days: minimum LCR and its day, first day below the internal target and below 100%,
     end-of-horizon LCR and NSFR, first shortfall day (survival horizon) and NSFR versus its target.
 
@@ -509,5 +509,5 @@ def run_projection(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, scena
             if f.code not in seen:  # one finding per code (first day it occurs); the path carries the daily numbers
                 fnd.append(f)
                 seen.add(f.code)
-    summary = summarise(path, npath, settings.lcr_target, settings.nsfr_target)
+    summary = summarize(path, npath, settings.lcr_target, settings.nsfr_target)
     return ProjectionResult(scenario, path, npath, summary, prep.record_assumptions, fnd)

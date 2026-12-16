@@ -182,10 +182,10 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
     # minimum, as also checked in controls/governance.py.
     lc = base.get("lcr")
     if lc is not None:
-        lcr_breach = sens[(sens["expected"] != S.FAVOURABLE) & (sens["lcr"] < 1.0)]
+        lcr_breach = sens[(sens["expected"] != S.FAVORABLE) & (sens["lcr"] < 1.0)]
         if len(lcr_breach):
             add("MEDIUM", "F-SENS-LCR-100", "LCR falls below 100% under single sensitivities", ", ".join(f"{a} {b:.1%}" for a, b in zip(lcr_breach["sensitivity"], lcr_breach["lcr"])), "§249.10")
-    nsf = sens[(sens["expected"] != S.FAVOURABLE) & (sens["nsfr"] < 1.0)]
+    nsf = sens[(sens["expected"] != S.FAVORABLE) & (sens["nsfr"] < 1.0)]
     if len(nsf):
         add("MEDIUM", "F-SENS-NSFR-100", "NSFR falls below 100% under single sensitivities", ", ".join(f"{a} {b:.1%}" for a, b in zip(nsf["sensitivity"], nsf["nsfr"])), "§249.100")
     # Step 6: standing findings that always apply: uncalibrated ILST parameters
@@ -398,7 +398,7 @@ def to_markdown(rep: dict[str, Any]) -> str:
         "Interim compensating controls (from docs/issues_log.md):", "",
         _md_table(rep["interim_controls"], ["control_id", "description", "linked_issue", "parameter", "sr26_2_basis", "exit_criterion", "status"]),
         "Before / after band widening (recomputed by the validator; validation criteria unchanged):", "",
-        _md_table(rep["band_comparison"], ["parameterisation", "sample", "horizon", "coverage", "exceed_rate", "kupiec_pvalue", "median_rel_band_width_pre_stress"])
+        _md_table(rep["band_comparison"], ["parameterization", "sample", "horizon", "coverage", "exceed_rate", "kupiec_pvalue", "median_rel_band_width_pre_stress"])
         if "band_comparison" in rep else "_not available_\n",
         "**AI explanation layer - scope caveat.** " + rep["ai_scope_caveat"], "",
         "## 6. Outcomes analysis (deposit baseline backtest, all segments)", "",

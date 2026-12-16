@@ -37,14 +37,14 @@ Plain-English summary: notes kept while combining branch `counsel-owner-items` (
 
 | File | Change | Why |
 |---|---|---|
-| `src/liquidity_ews/workbook/report_sheets.py` | `FINDING_*` read from `registers.FINDING_*` directly; ref key `issues_mri` renamed `issues_finding`; ILST buffer header "Buffer, governing (lower of discounted value and 30-day monetisable; engine)"; ILST tab note and buffer section title name the governing figure (D-141) and the need measure (D-140) | MRI leftovers (config_tab_handoff section 4); workbook_handoff Q-055 / Q-057 text fixes |
+| `src/liquidity_ews/workbook/report_sheets.py` | `FINDING_*` read from `registers.FINDING_*` directly; ref key `issues_mri` renamed `issues_finding`; ILST buffer header "Buffer, governing (lower of discounted value and 30-day monetizable; engine)"; ILST tab note and buffer section title name the governing figure (D-141) and the need measure (D-140) | MRI leftovers (config_tab_handoff section 4); workbook_handoff Q-055 / Q-057 text fixes |
 | `src/liquidity_ews/workbook/inputs.py` | `validation_mri.csv` read replaced by `validation_internal_findings.csv` | the validation report's new file name (D-155) |
 | `src/liquidity_ews/workbook/calc_sheets.py` | `CATEGORY_TABLE` percentages and the $75bn / $50bn thresholds in the Config lookup formula now come from the `config.py` constants (read from `reference/regulatory_parameters.csv`); NSFR_Data note adds "unroutable adjustments take the conservative fallback of D-148" | CLAUDE.md rule 3 (contained change, same values); workbook_handoff Q-007 text fix |
 
 Not done (for the EUC author, not small text fixes): Config sheet inputs for limits,
 buffer concentration and the baseline use limit (config_tab_handoff sections 1 to 3);
 the Q-014 reserve-deduction flag row; new columns for `buffer_discounted_value` /
-`buffer_monetisable_30d` with `=MIN(...)`, `breach_type`, `cfp_trigger`,
+`buffer_monetizable_30d` with `=MIN(...)`, `breach_type`, `cfp_trigger`,
 `override_note`; a separate FND-02 banner on the Issues tab.
 
 ## Step 3: buffer concentration on the securities master (D-160, done)
@@ -111,17 +111,17 @@ changed too.
 
 Left unchanged on purpose: these are identifiers, file names, config keys, column
 names or values that code compares. The EUC author does the project-wide rename later.
-- columns `utilisation` (limits, buffer concentration) and `parameterisation` (band
-  comparison, evidence CSVs); `catalogue()` in `ews/status.py`;
-- `FAVOURABLE = "favourable"` in `validation/sensitivity.py` (a value written to outputs
-  and compared in code); the ladder component values `behavioural` and `monetisation` in
+- columns `utilization` (limits, buffer concentration) and `parameterization` (band
+  comparison, evidence CSVs); `catalog()` in `ews/status.py`;
+- `FAVORABLE = "favorable"` in `validation/sensitivity.py` (a value written to outputs
+  and compared in code); the ladder component values `behavioral` and `monetization` in
   `cli.py`;
-- config keys and values `hqla_monetisation`, `monetisable_30d`,
-  `buffer_monetisable_30d`, `lower_of_discounted_and_monetisable_30d`,
-  `band_parameterisation_version`; finding codes `BUFFER_GOVERNED_BY_MONETISATION`,
-  `BUFFER_NOT_MONETISABLE_30D`, `MONETISATION_LIMIT`; file names
-  `behavioural_assumptions.csv`, `ilst_monetisation.csv`;
-- test inputs `colour` in `tests/test_config.py` and `tests/test_ilst.py` (a deliberately
+- config keys and values `hqla_monetization`, `monetizable_30d`,
+  `buffer_monetizable_30d`, `lower_of_discounted_and_monetizable_30d`,
+  `band_parameterization_version`; finding codes `BUFFER_GOVERNED_BY_MONETIZATION`,
+  `BUFFER_NOT_MONETIZABLE_30D`, `MONETIZATION_LIMIT`; file names
+  `behavioral_assumptions.csv`, `ilst_monetization.csv`;
+- test inputs `color` in `tests/test_config.py` and `tests/test_ilst.py` (a deliberately
   unknown key);
 - files outside the scope (for example the rest of `README.md`,
   `docs/workbook_guide.md`, the workbook modules) and `docs/evidence/` (it has only the

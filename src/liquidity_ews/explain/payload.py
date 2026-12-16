@@ -1,15 +1,15 @@
-"""The allowed input payload of an explanation (input minimisation, spec 04 B.3.3).
+"""The allowed input payload of an explanation (input minimization, spec 04 B.3.3).
 
 Plain-English summary:
     Builds the only data a drafter (template or AI) ever sees for one indicator on
-    one date, and checks it. "Input minimisation" means sending as little as
+    one date, and checks it. "Input minimization" means sending as little as
     needed: aggregated figures only, never single records or named counterparties.
     The payload is a dict (a set of named entries) turned into a JSON string (a
     plain-text format for structured data). This module also formats numbers for
     display and extracts every number in a payload for the C3 number check.
 
 Regulatory basis:
-    Spec 04 B.3.3 (input minimisation, no counterparty-level data); Decision D-106.
+    Spec 04 B.3.3 (input minimization, no counterparty-level data); Decision D-106.
 
 How it fits:
     :mod:`liquidity_ews.explain.run` calls :func:`build`; the drafters receive
@@ -119,7 +119,7 @@ def build(status_row: Mapping[str, Any], attribution: pd.DataFrame | None, indic
     """Assemble and validate the payload of one indicator-date.
 
     Inputs: the status row, the attribution table, the indicator definition from
-    the catalogue, the thresholds applied, the threshold set version and
+    the catalog, the thresholds applied, the threshold set version and
     calibration status, a context summary (LCR, NSFR, ILST), the previous
     explanation and reviewer comments. Output: the payload dict, already checked
     by :func:`validate`. Only the top 5 attribution groups per dimension plus

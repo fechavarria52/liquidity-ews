@@ -4,7 +4,7 @@ Plain-English summary:
     A backtest compares past forecasts with the balances that actually
     followed. A vintage is one stored forecast (origin date, segment,
     horizon, point and band). This module keeps those vintages in a CSV
-    store, adds the realised balance, and computes MAPE (mean absolute
+    store, adds the realized balance, and computes MAPE (mean absolute
     percentage error), bias (average signed error), band coverage (share of
     actuals inside the band) and the Kupiec test (does the actual fall below
     the 5% band about 5% of the time?).
@@ -31,7 +31,7 @@ Contents:
 * :func:`store_vintages` - append forecast vintages (origin, horizon, segment,
   point, band, method, assumptions version) to a CSV store; an existing vintage
   with the same key is replaced, never duplicated.
-* :func:`attach_realised` - add the realised balance at the target date.
+* :func:`attach_realized` - add the realized balance at the target date.
 * :func:`metrics` - per segment x horizon (and ALL): MAPE, bias, band coverage
   (target 90%), exceedances below the 5% band and the Kupiec proportion-of-
   failures likelihood-ratio test against p = 5%:
@@ -74,8 +74,8 @@ def store_vintages(vintages: pd.DataFrame, path: Path) -> pd.DataFrame:
     return v
 
 
-def attach_realised(vintages: pd.DataFrame, panel: pd.DataFrame) -> pd.DataFrame:
-    """Add ``actual`` = realised balance of the segment on the target date (NaN if not yet known).
+def attach_realized(vintages: pd.DataFrame, panel: pd.DataFrame) -> pd.DataFrame:
+    """Add ``actual`` = realized balance of the segment on the target date (NaN if not yet known).
 
     ``panel.stack()`` turns the date x segment grid into one long list of
     (date, segment, balance) rows so it can be joined (merged) on date and segment.
@@ -110,7 +110,7 @@ def kupiec(n: int, x: int, p: float = 0.05) -> tuple[float, float]:
 
 
 def metrics(vintages: pd.DataFrame, lower_q: float = 0.05, coverage_target: float = 0.90, escalate_below: float = 0.80, escalate_above: float = 0.98) -> pd.DataFrame:
-    """Outcome metrics for vintages with a realised ``actual`` and a band.
+    """Outcome metrics for vintages with a realized ``actual`` and a band.
 
     One row per segment and horizon, plus "ALL" per horizon. ``escalate`` is
     True when coverage is below ``escalate_below`` or above ``escalate_above``

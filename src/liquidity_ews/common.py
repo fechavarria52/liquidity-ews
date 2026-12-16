@@ -102,7 +102,7 @@ def add_usd(m: pd.DataFrame, cols: Iterable[str] = ("amount", "weighted_amount")
     """
     out = m.copy()
     # Look up each distinct currency once, then map the rate onto every row
-    # (vectorised: the whole column at once, instead of row by row).
+    # (vectorized: the whole column at once, instead of row by row).
     cur = out["currency"] if "currency" in out.columns else pd.Series("USD", index=out.index)
     uniq = {c: usd_rate(c) for c in pd.unique(cur.fillna("USD"))}
     out["fx_rate"] = cur.fillna("USD").map(uniq).astype(float)
@@ -147,7 +147,7 @@ class Finding:
     and the cite.
 
     Reading tip: ``@dataclass(frozen=True)`` above is a decorator (a line
-    starting with @ that adds behaviour) making this a dataclass (a simple
+    starting with @ that adds behavior) making this a dataclass (a simple
     named container for related fields) that cannot be changed once created.
     """
 

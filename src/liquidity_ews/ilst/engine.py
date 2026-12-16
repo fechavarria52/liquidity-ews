@@ -2,7 +2,7 @@
 
 Plain-English summary:
     For a scenario (idiosyncratic, market-wide or combined) this module adds
-    up, day by day for a year, the contractual flows, each behavioural shock
+    up, day by day for a year, the contractual flows, each behavioral shock
     and (POST only) management actions, then lets the funding step sell HQLA
     (and in POST, use repo, FHLB, asset sales) to cover any shortfall. The
     first day the position stays negative is the "wall"; the survival
@@ -27,11 +27,11 @@ How it fits:
 Steps, for one scenario and one layer:
 
 1. contractual flows of the baseline ladder (unchanged, :mod:`.inputs`);
-2. each behavioural shock module's adjustment (:mod:`.modules`), in registry order;
+2. each behavioral shock module's adjustment (:mod:`.modules`), in registry order;
 3. POST layer only: non-funding management actions (e.g. curtailment of
    re-lending), each its own line;
-4. counterbalancing capacity (:mod:`.funding`): PRE = HQLA monetisation only;
-   POST = HQLA monetisation plus funding actions (repo, FHLB / discount window,
+4. counterbalancing capacity (:mod:`.funding`): PRE = HQLA monetization only;
+   POST = HQLA monetization plus funding actions (repo, FHLB / discount window,
    asset sales), in priority order;
 5. closing position = opening liquidity + cumulative of 1-4.
 
@@ -52,12 +52,12 @@ from .inputs import NDAYS, IlstInputs
 from .modules import MODULES, ShockModule
 from .schema import IlstConfig
 
-# The two layers: PRE = before management actions (HQLA monetisation only), POST = with actions.
+# The two layers: PRE = before management actions (HQLA monetization only), POST = with actions.
 PRE, POST = "PRE", "POST"
 
 
 # Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
-# behaviour) making the class a dataclass (a simple named container for related
+# behavior) making the class a dataclass (a simple named container for related
 # fields). ``np.ndarray`` is a numpy array: here one number per day 0..365.
 @dataclass
 class ScenarioRun:
@@ -77,7 +77,7 @@ class ScenarioRun:
 
     @property
     def stressed_cum(self) -> np.ndarray:
-        """Cumulative stressed net cash flow before monetisation (contractual + modules + non-funding actions)."""
+        """Cumulative stressed net cash flow before monetization (contractual + modules + non-funding actions)."""
         out = self.contractual.copy()
         for v in self.modules.values():
             out = out + v
@@ -111,26 +111,26 @@ class ScenarioRun:
         d["stressed_net_daily"] = np.diff(np.concatenate([[0.0], self.stressed_cum]))
         for c in self.funding.proceeds.columns:
             d[f"{c}_cum"] = self.funding.proceeds[c].cumsum().to_numpy()
-        d["monetisation_cum"] = self.funding.proceeds.sum(axis=1).cumsum().to_numpy()
+        d["monetization_cum"] = self.funding.proceeds.sum(axis=1).cumsum().to_numpy()
         d["closing_position"] = self.funding.closing
-        d["position_before_monetisation"] = self.cash0 + self.stressed_cum
+        d["position_before_monetization"] = self.cash0 + self.stressed_cum
         return d
 
     def waterfall(self) -> pd.DataFrame:
-        """Waterfall at each planning horizon: opening -> contractual -> each shock -> [actions] -> monetisation -> closing."""
+        """Waterfall at each planning horizon: opening -> contractual -> each shock -> [actions] -> monetization -> closing."""
         rows = []
         dl = self.daily()
         usage = self.funding.usage.set_index("channel")
         for hname, h in self.horizons.items():
             r = dl.iloc[h]
             seq = [("opening_liquidity", "opening liquidity (unrestricted reserves)", "stock", self.cash0),
-                   ("contractual", "contractual maturities (no behaviour)", "contractual", r["contractual_cum"])]
-            seq += [(k, f"behavioural shock: {k}", "behavioural", r[f"{k}_cum"]) for k in self.modules]
+                   ("contractual", "contractual maturities (no behavior)", "contractual", r["contractual_cum"])]
+            seq += [(k, f"behavioral shock: {k}", "behavioral", r[f"{k}_cum"]) for k in self.modules]
             seq += [(f"action:{k}", f"management action: {k}", "management_action", r[f"action_{k}_cum"]) for k in self.actions_fixed]
             for c in self.funding.proceeds.columns:
                 lay = usage.loc[c, "layer"]
-                seq.append((f"{'monetisation' if lay == 'monetisation' else 'action'}:{c}", f"{'HQLA monetisation' if lay == 'monetisation' else 'management action'}: {c}",
-                            "monetisation" if lay == "monetisation" else "management_action", r[f"{c}_cum"]))
+                seq.append((f"{'monetization' if lay == 'monetization' else 'action'}:{c}", f"{'HQLA monetization' if lay == 'monetization' else 'management action'}: {c}",
+                            "monetization" if lay == "monetization" else "management_action", r[f"{c}_cum"]))
             seq.append(("closing_position", "closing liquidity position", "result", r["closing_position"]))
             for i, (k, lab, typ, v) in enumerate(seq):
                 rows.append({"scenario": self.scenario_id, "layer": self.layer, "horizon": hname, "through_day": h, "order": i, "line": k,
@@ -138,14 +138,14 @@ class ScenarioRun:
         return pd.DataFrame(rows)
 
     def summary(self) -> dict[str, Any]:
-        """Headline numbers: survival, wall day, and per horizon the net stressed outflow, closing position and amount monetised."""
+        """Headline numbers: survival, wall day, and per horizon the net stressed outflow, closing position and amount monetized."""
         sc = self.stressed_cum
         out: dict[str, Any] = {"scenario": self.scenario_id, "layer": self.layer, "multiplier": self.multiplier, "opening_liquidity": self.cash0,
                                "survival_horizon": self.survival, "wall_day": self.wall_day}
         for hname, h in self.horizons.items():
             out[f"net_stressed_outflow_{hname}"] = float(-sc[h])
             out[f"closing_{hname}"] = float(self.funding.closing[h])
-            out[f"monetised_{hname}"] = float(self.funding.proceeds.iloc[: h + 1].to_numpy().sum())
+            out[f"monetized_{hname}"] = float(self.funding.proceeds.iloc[: h + 1].to_numpy().sum())
         out["peak_need_30d"] = float(max(0.0, -sc[:31].min()))
         return out
 
@@ -156,7 +156,7 @@ def _scenario_actions(cfg: IlstConfig, scenario_id: str) -> list[dict[str, Any]]
 
 
 def build_modules(inputs: IlstInputs, scenario: dict[str, Any]) -> list[ShockModule]:
-    """Create the behavioural shock modules the scenario configures, in registry order (modules.MODULES)."""
+    """Create the behavioral shock modules the scenario configures, in registry order (modules.MODULES)."""
     return [MODULES[name](scenario["modules"][name], inputs, scenario) for name in MODULES if name in scenario["modules"]]
 
 
@@ -171,10 +171,10 @@ def channels(inputs: IlstInputs, cfg: IlstConfig, scenario: dict[str, Any], laye
     """
     st = cfg.settings.data
     classes = list(st["asset_classes"])
-    mon = scenario["hqla_monetisation"]["classes"]
+    mon = scenario["hqla_monetization"]["classes"]
     pools = {f"HQLA:{c}": float(inputs.inventory.loc[inputs.inventory["asset_class"] == c, "mv_usd"].sum()) for c in classes}
     base = 0 if layer == PRE else int(st["hqla_sale_priority_post_action"])
-    ch = [Channel(f"sell_{c}", "monetisation", f"HQLA:{c}", base + i / 100.0, float(mon[c]["haircut"]), float(mon[c]["daily_cap_mv"]),
+    ch = [Channel(f"sell_{c}", "monetization", f"HQLA:{c}", base + i / 100.0, float(mon[c]["haircut"]), float(mon[c]["daily_cap_mv"]),
                   0 + int(mon[c]["settlement_lag_days"])) for i, c in enumerate(classes)]
     if layer == POST:
         for a in _scenario_actions(cfg, scenario["scenario_id"]):
@@ -199,7 +199,7 @@ def run_scenario(inputs: IlstInputs, cfg: IlstConfig, scenario_id: str, layer: s
                  detail: bool = False, scenario_data: dict[str, Any] | None = None) -> ScenarioRun:
     """Run one scenario in one layer (``PRE`` or ``POST`` management actions).
 
-    ``multiplier`` scales the behavioural shocks (1.0 = as configured; used by
+    ``multiplier`` scales the behavioral shocks (1.0 = as configured; used by
     the reverse stress). ``detail=True`` also returns per-record amounts at
     each horizon (for lineage).
     """
@@ -210,7 +210,7 @@ def run_scenario(inputs: IlstInputs, cfg: IlstConfig, scenario_id: str, layer: s
     hlist = tuple(sorted(set(hz.values())))
     # Step 1: contractual flows, cumulative by day (unchanged in every scenario).
     contractual = np.cumsum(inputs.contractual_daily())
-    # Step 2: each behavioural shock module's adjustment, cumulative by day.
+    # Step 2: each behavioral shock module's adjustment, cumulative by day.
     mods: dict[str, np.ndarray] = {}
     details = []
     built = build_modules(inputs, scen)

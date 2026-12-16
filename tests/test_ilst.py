@@ -62,7 +62,7 @@ def test_survival_day_and_buffer_by_arithmetic(tmp_path, firm):
     assert b["binding_scenario"] == "S1"
 
 
-def test_contractual_behavioural_separation_sums_to_total(tmp_path, firm):
+def test_contractual_behavioral_separation_sums_to_total(tmp_path, firm):
     """Proves that contractual flows plus each behavioral module equal the total stressed flow every day."""
     snap = snapshot(deposits=[{"maturity_amount": 1000.0, "maturity_bucket": "Open"}, {"maturity_amount": 300.0, "maturity_bucket": "Day 20"}],
                     wholesale=[{"maturity_amount": 100.0, "maturity_bucket": "Day 3"}],
@@ -94,7 +94,7 @@ def test_contractual_behavioural_separation_sums_to_total(tmp_path, firm):
         assert det[det["module"] == "contractual"][f"cum_{h}"].sum() == pytest.approx(r.contractual[h])
 
 
-def test_monetisation_daily_cap_binds(tmp_path, firm):
+def test_monetization_daily_cap_binds(tmp_path, firm):
     """Proves that HQLA monetization stops at the daily cap, so the cash path follows the capped schedule."""
     snap = snapshot(deposits=[{"maturity_amount": 1000.0, "maturity_bucket": "Open"}],
                     wholesale=[{"maturity_amount": 100.0, "maturity_bucket": "Day 3"}])
@@ -237,12 +237,12 @@ def test_no_value_from_purchased_lines_within_30_days(tmp_path, firm):
 
 # --------------------------------------------------------------------- schema
 @pytest.mark.parametrize("mutate,msg", [
-    (lambda d: d.update(colour="red"), "unknown key"),
+    (lambda d: d.update(color="red"), "unknown key"),
     (lambda d: d["modules"]["deposit_decay"]["segments"][0].update(curve={7: 0.5, 30: 0.4}), "decreases"),
     (lambda d: d["modules"]["deposit_decay"]["segments"][0].update(curve={400: 0.5}), "1..365"),
     (lambda d: d["modules"]["deposit_decay"]["segments"][0].update(curve={30: 1.5}), "within"),
     (lambda d: d["modules"]["deposit_decay"].update(segments=[{"products": ["O.D.1"], "curve": {30: 0.1}}]), "catch-all"),
-    (lambda d: d["hqla_monetisation"]["classes"]["L1_UST"].update(haircut=-0.1), "below minimum"),
+    (lambda d: d["hqla_monetization"]["classes"]["L1_UST"].update(haircut=-0.1), "below minimum"),
     (lambda d: d["modules"]["collateral_triggers"].update(downgrade_notches=7), "above maximum"),
     (lambda d: d["modules"]["collateral_triggers"].pop("posting_days"), "required key missing"),
     (lambda d: d.update(kind="actions"), "expected 'scenario'"),
@@ -275,7 +275,7 @@ def test_schema_settings_actions_and_hash(tmp_path):
     (tmp_path / "S1.yaml").write_text(yaml.safe_dump(s))
     assert schema.load_config(p).config_hash() != h1
     # scenario monetization classes must match the settings
-    s["hqla_monetisation"]["classes"].pop("L2B")
+    s["hqla_monetization"]["classes"].pop("L2B")
     (tmp_path / "S1.yaml").write_text(yaml.safe_dump(s))
     with pytest.raises(schema.IlstConfigError, match="must equal"):
         schema.load_config(p)
@@ -366,15 +366,15 @@ def test_shipped_settings_use_peak_need_measure():
     assert cfg.settings.data["buffer"]["need_measure"] == "peak"
 
 
-def test_governing_buffer_is_lower_of_discounted_and_monetisable(tmp_path, firm):
+def test_governing_buffer_is_lower_of_discounted_and_monetizable(tmp_path, firm):
     """Proves that the surplus is measured on min(discounted value, 30-day monetizable amount) (D-141, register Q-057)."""
     # Cash 100 and UST 200 at a 10% haircut, daily cap 5 from day 0 (lag 0): sellable in 30 days = min(200, 5 x 31) = 155.
     # Discounted buffer = 100 + 200 x 0.9 = 280; monetizable = 100 + 155 x 0.9 = 239.5. CP of 250 matures day 3 and does not roll.
     snap = snapshot(wholesale=[{"maturity_amount": 250.0, "maturity_bucket": "Day 3"}])
     cfg, inp = _setup(tmp_path, firm, snap, [scenario(wholesale_curve={1: 1.0}, haircut=0.10, cap=5.0)])
     row = B.buffer_requirement(inp, cfg)["by_scenario"].iloc[0]
-    assert row["buffer_discounted_value"] == pytest.approx(280.0) and row["buffer_monetisable_30d"] == pytest.approx(239.5)
-    assert row["buffer"] == pytest.approx(239.5) and row["buffer_basis"] == "monetisable_30d"
+    assert row["buffer_discounted_value"] == pytest.approx(280.0) and row["buffer_monetizable_30d"] == pytest.approx(239.5)
+    assert row["buffer"] == pytest.approx(239.5) and row["buffer_basis"] == "monetizable_30d"
     assert row["surplus"] == pytest.approx(239.5 - 250.0) and row["status"] == "SHORTFALL"
     assert row["surplus_discounted_value"] == pytest.approx(30.0)
     # The alternative reading (discounted value governs) keeps the surplus of 30.

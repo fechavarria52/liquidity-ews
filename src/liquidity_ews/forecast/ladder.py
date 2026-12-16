@@ -5,11 +5,11 @@ Plain-English summary:
     goes out, and the running (cumulative) gap. This module builds it from
     one day's FR 2052a records. It keeps two views side by side and never
     mixes them: the **contractual** view (what the records say, no
-    behaviour) and a **behavioural adjustment** (what a scenario of the
+    behavior) and a **behavioral adjustment** (what a scenario of the
     assumptions table changes: deposit run-off, rollover, facility draws).
 
     What goes in: a snapshot, the firm configuration, optionally the HQLA
-    amount and per-record behavioural parameters. What comes out: a
+    amount and per-record behavioral parameters. What comes out: a
     dictionary of tables (``ladder_detail``, ``ladder``, ``ladder_summary``,
     ``ladder_currency``, ``ladder_excluded``, ``ladder_reconciliation``).
     It does not compute ratios and does not book cash to reserves (that is
@@ -28,10 +28,10 @@ How it fits:
 Run it:
     ``PYTHONPATH=src python -m liquidity_ews forecast``
 
-Two components are built and kept **separate and labelled** (the follow-on
+Two components are built and kept **separate and labeled** (the follow-on
 internal liquidity stress-testing engine combines them under its own shocks):
 
-* ``contractual`` - what the FR 2052a records say, with no behaviour:
+* ``contractual`` - what the FR 2052a records say, with no behavior:
 
   - inflows from I.U, I.S, I.O; outflows from O.W, O.S, O.D, O.O; amount =
     Maturity Amount in USD (fixed synthetic FX rates, D-41). Securities held
@@ -49,7 +49,7 @@ internal liquidity stress-testing engine combines them under its own shocks):
     in their Forward Start Bucket (``forward_start=True``);
   - intragroup records between consolidated entities are excluded.
 
-* ``behavioural_adjustment`` - the change to the contractual flows implied by
+* ``behavioral_adjustment`` - the change to the contractual flows implied by
   a scenario of the versioned assumptions table (B.2.2), per record:
 
   - open-maturity ``flow`` balances: the day-0 demand amount is reversed
@@ -63,13 +63,13 @@ internal liquidity stress-testing engine combines them under its own shocks):
     the contractual ladder): draws B x (D(d) - D(d-1)) (``commitment_draw``);
     committed lines *purchased* (I.O.4) can never be drawn within 30 days
     (12 CFR 252.35(a)(5)(iii), enforced by the assumptions validator);
-  - ``static`` and ``monetise`` rows: no adjustment.
+  - ``static`` and ``monetize`` rows: no adjustment.
 
   N and D are the cumulative curves of :func:`~liquidity_ews.forecast.assumptions.curve`
   (linear to day 30, linear to day 90, flat afterwards). The flows are the
   same closed-form cash flows the roll-forward projection books to reserves.
 
-``behavioural = contractual + behavioural_adjustment``. Horizons up to
+``behavioral = contractual + behavioral_adjustment``. Horizons up to
 :data:`MAX_HORIZON` (365) days are supported; the default is 90.
 Everything is reproducible with SUMIFS on ``ladder_detail``.
 
@@ -97,13 +97,13 @@ DEFAULT_HORIZON = 90
 MAX_HORIZON = 365
 # Report points: (label, through day). O/N = overnight.
 SUMMARY_POINTS = (("O/N", 1), ("7d", 7), ("30d", 30), ("90d", 90), ("180d", 180), ("365d", 365))
-CONTRACTUAL, BEHAVIOURAL = "contractual", "behavioural_adjustment"
+CONTRACTUAL, BEHAVIORAL = "contractual", "behavioral_adjustment"
 
 # Products left out of the ladder, each with its reason (Decision D-70).
 # Reading tip: ``**{p: _DOUBLE for p in (...)}`` builds a dictionary with a
 # dictionary comprehension and ``**`` merges it into the outer one.
 _DOUBLE = "FR 2052a Appendix V double count (inside the net 30-day derivative lines / other products)"
-_CONT = "contingent, not a contractual cash flow (behavioural component only)"
+_CONT = "contingent, not a contractual cash flow (behavioral component only)"
 _NONCASH = "no cash leg for the firm at maturity (securities exchange / synthetic / short position)"
 LADDER_EXCLUDED: dict[str, str] = {
     **{p: _DOUBLE for p in ("I.O.1", "I.O.2", "I.O.3", "O.O.1", "O.O.2", "O.O.3", "O.D.12")},
@@ -222,8 +222,8 @@ def _curve_increments(days: np.ndarray, v30: float, v90: float) -> np.ndarray:
     return np.diff(np.concatenate([[0.0], n]))
 
 
-def _behavioural_detail(contractual: pd.DataFrame, excluded: pd.DataFrame, params: pd.DataFrame, horizon: int) -> pd.DataFrame:
-    """Behavioural adjustments per record from per-record parameters (behaviour, v30, v90).
+def _behavioral_detail(contractual: pd.DataFrame, excluded: pd.DataFrame, params: pd.DataFrame, horizon: int) -> pd.DataFrame:
+    """Behavioral adjustments per record from per-record parameters (behavior, v30, v90).
 
     v30 / v90 are the cumulative run-off (or non-rollover, or draw) rates at
     day 30 and day 90 from the assumptions table (Decision D-71).
@@ -234,24 +234,24 @@ def _behavioural_detail(contractual: pd.DataFrame, excluded: pd.DataFrame, param
     stays in the ">horizon" row.
     """
     beyond = horizon + 1
-    need = {"table", "record_id", "behaviour", "v30", "v90"}
+    need = {"table", "record_id", "behavior", "v30", "v90"}
     if not need <= set(params.columns):
-        raise ValueError(f"behavioural parameters need columns {sorted(need)}")
+        raise ValueError(f"behavioral parameters need columns {sorted(need)}")
     p = params.drop_duplicates(["table", "record_id"]).set_index(["table", "record_id"])
     out: list[tuple] = []
     all_days = np.arange(1, horizon + 1)
     # Step 1: contractual pieces of "flow" records: open run-off and term rollover.
     for key, g in contractual.groupby(["table", "record_id"], sort=False):
         if key not in p.index:
-            raise ValueError(f"no behavioural parameters for record {key}")
-        beh, v30, v90 = p.loc[key, "behaviour"], float(p.loc[key, "v30"]), float(p.loc[key, "v90"])
+            raise ValueError(f"no behavioral parameters for record {key}")
+        beh, v30, v90 = p.loc[key, "behavior"], float(p.loc[key, "v30"]), float(p.loc[key, "v90"])
         if beh != "flow":
             continue
         for r in g.itertuples(index=False):
             if r.day == beyond or r.forward_start:
-                continue  # beyond the horizon / forward start: no behavioural change inside the horizon
+                continue  # beyond the horizon / forward start: no behavioral change inside the horizon
             sign = 1.0 if r.direction == "inflow" else -1.0
-            base = (BEHAVIOURAL, "", r.table, r.product, r.record_id, r.currency, r.direction, r.bucket, False)
+            base = (BEHAVIORAL, "", r.table, r.product, r.record_id, r.currency, r.direction, r.bucket, False)
             amt = float(r.amount_usd)
             if r.day == 0:  # open maturity: demand amount replaced by the run-off curve
                 inc = amt * _curve_increments(all_days, v30, v90)
@@ -275,7 +275,7 @@ def _behavioural_detail(contractual: pd.DataFrame, excluded: pd.DataFrame, param
         com = excluded[~excluded.get("intragroup", pd.Series(False, index=excluded.index)).astype(bool)]
         for r in com.itertuples(index=False):
             key = (r.table, r.record_id)
-            if key not in p.index or p.loc[key, "behaviour"] != "commitment":
+            if key not in p.index or p.loc[key, "behavior"] != "commitment":
                 continue
             v30, v90 = float(p.loc[key, "v30"]), float(p.loc[key, "v90"])
             amt = float(r.amount_usd)
@@ -283,14 +283,14 @@ def _behavioural_detail(contractual: pd.DataFrame, excluded: pd.DataFrame, param
             sign = 1.0 if r.direction == "inflow" else -1.0
             for d, x in zip(all_days, inc):
                 if x != 0.0:
-                    out.append((BEHAVIOURAL, "commitment_draw", r.table, r.product, r.record_id, r.currency, r.direction, r.maturity_bucket, False,
+                    out.append((BEHAVIORAL, "commitment_draw", r.table, r.product, r.record_id, r.currency, r.direction, r.maturity_bucket, False,
                                 int(d), float(x), sign * float(x), False))
     return pd.DataFrame(out, columns=DETAIL_COLUMNS)
 
 
-def behavioural_parameters(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, scenario: str, settings: A.Settings | None = None,
+def behavioral_parameters(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, scenario: str, settings: A.Settings | None = None,
                            table: pd.DataFrame | None = None, base_lcr=None) -> pd.DataFrame:
-    """Per-record behaviour, v30 and v90 of ``scenario`` (same derivation as the projection, incl. ``LCR_RATE`` rows).
+    """Per-record behavior, v30 and v90 of ``scenario`` (same derivation as the projection, incl. ``LCR_RATE`` rows).
 
     ``LCR_RATE`` rows reuse each record's own Part 249 rate from the as-of LCR
     (REG_STRESS scenario, Decision D-71), so the LCR is computed if not given.
@@ -308,7 +308,7 @@ def behavioural_parameters(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfi
 
 def build_ladder(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig | None = None, hqla: float | None = None,
                  horizon: int = DEFAULT_HORIZON, params: pd.DataFrame | None = None, scenario: str | None = None) -> dict[str, pd.DataFrame]:
-    """Contractual (and, with ``params``, behavioural) ladder day 0..horizon plus a ``>horizon`` row.
+    """Contractual (and, with ``params``, behavioral) ladder day 0..horizon plus a ``>horizon`` row.
 
     Returns ``ladder_detail`` (one row per record piece and component),
     ``ladder`` (one row per day), ``ladder_summary`` (O/N, 7d, 30d, 90d, 180d,
@@ -320,13 +320,13 @@ def build_ladder(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig | None =
     "gap + HQLA", the counterbalancing capacity), horizon in days, optional
     per-record parameters and the scenario name.
     """
-    # Step 1: records and exclusions, then the contractual pieces (and behavioural pieces if given).
+    # Step 1: records and exclusions, then the contractual pieces (and behavioral pieces if given).
     horizon = _check_horizon(horizon)
     beyond = horizon + 1
     recs, exc = _flow_records(snapshot, firm)
     detail = _contractual_detail(recs, horizon) if not recs.empty else pd.DataFrame(columns=DETAIL_COLUMNS)
     if params is not None:
-        bd = _behavioural_detail(detail, exc, params, horizon)
+        bd = _behavioral_detail(detail, exc, params, horizon)
         detail = pd.concat([detail, bd], ignore_index=True) if not bd.empty else detail
     detail["scenario"] = scenario if params is not None else ""
     # Step 2: one ladder row per day 0..horizon plus the ">horizon" row.
@@ -340,17 +340,17 @@ def build_ladder(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig | None =
         return lad["day"].map(sel.groupby("day")["amount_usd"].sum()).fillna(0.0)
 
     # Step 3: daily and cumulative gaps; ``cumsum`` is a running total.
-    # behavioural = contractual + behavioural adjustment.
+    # behavioral = contractual + behavioral adjustment.
     lad["contractual_inflows"] = col(CONTRACTUAL, "inflow")
     lad["contractual_outflows"] = col(CONTRACTUAL, "outflow")
     lad["contractual_net"] = lad["contractual_inflows"] - lad["contractual_outflows"]
     lad["contractual_cumulative"] = lad["contractual_net"].cumsum()
-    lad["behavioural_adj_inflows"] = col(BEHAVIOURAL, "inflow")
-    lad["behavioural_adj_outflows"] = col(BEHAVIOURAL, "outflow")
-    lad["behavioural_inflows"] = lad["contractual_inflows"] + lad["behavioural_adj_inflows"]
-    lad["behavioural_outflows"] = lad["contractual_outflows"] + lad["behavioural_adj_outflows"]
-    lad["behavioural_net"] = lad["behavioural_inflows"] - lad["behavioural_outflows"]
-    lad["behavioural_cumulative"] = lad["behavioural_net"].cumsum()
+    lad["behavioral_adj_inflows"] = col(BEHAVIORAL, "inflow")
+    lad["behavioral_adj_outflows"] = col(BEHAVIORAL, "outflow")
+    lad["behavioral_inflows"] = lad["contractual_inflows"] + lad["behavioral_adj_inflows"]
+    lad["behavioral_outflows"] = lad["contractual_outflows"] + lad["behavioral_adj_outflows"]
+    lad["behavioral_net"] = lad["behavioral_inflows"] - lad["behavioral_outflows"]
+    lad["behavioral_cumulative"] = lad["behavioral_net"].cumsum()
     # Step 4: share of each day's contractual amount that comes from spreading a range bucket.
     c = detail[detail["component"] == CONTRACTUAL]
     g_sp = c[c["spread"].astype(bool)].groupby("day")["amount_usd"].sum()
@@ -367,14 +367,14 @@ def build_ladder(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig | None =
         if h > horizon:
             continue
         w = lad[lad["day"] <= h]
-        cg, bg = float(w["contractual_net"].sum()), float(w["behavioural_net"].sum())
+        cg, bg = float(w["contractual_net"].sum()), float(w["behavioral_net"].sum())
         summ.append({"horizon": name, "through_day": h, "cum_inflows": float(w["contractual_inflows"].sum()),
                      "cum_outflows": float(w["contractual_outflows"].sum()), "cumulative_gap": cg,
-                     "behavioural_cum_inflows": float(w["behavioural_inflows"].sum()) if params is not None else np.nan,
-                     "behavioural_cum_outflows": float(w["behavioural_outflows"].sum()) if params is not None else np.nan,
-                     "behavioural_cumulative_gap": bg if params is not None else np.nan,
+                     "behavioral_cum_inflows": float(w["behavioral_inflows"].sum()) if params is not None else np.nan,
+                     "behavioral_cum_outflows": float(w["behavioral_outflows"].sum()) if params is not None else np.nan,
+                     "behavioral_cumulative_gap": bg if params is not None else np.nan,
                      "hqla": hqla, "gap_plus_hqla": (cg + hqla) if hqla is not None else np.nan,
-                     "behavioural_gap_plus_hqla": (bg + hqla) if (hqla is not None and params is not None) else np.nan,
+                     "behavioral_gap_plus_hqla": (bg + hqla) if (hqla is not None and params is not None) else np.nan,
                      "includes_spread": bool(w["has_spread"].any()), "scenario": scenario if params is not None else ""})
     summary = pd.DataFrame(summ)
     # Step 6: contractual cumulative gap by currency.

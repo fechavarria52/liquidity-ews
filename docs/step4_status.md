@@ -16,7 +16,7 @@ exposes its tables through `liquidity_ews.report_tables.build_report_tables(as_o
 - 2026-12-12: started; read README, methodology, decisions, control matrix, spec 04, indicators.csv and the code.
 - EWS history (250 dates, no projection in history runs, ~145 s on 4 workers) written to `data/results/ews/`.
   Catalog thresholds gave overall RED on 144/225 pre-stress days -> placeholders retuned (D-103; evidence in
-  `docs/evidence/ews_*_catalogue_thresholds.csv` vs `ews_*_tuned.csv`). Tuned: pre-stress GREEN 182 / AMBER 35 / RED 8;
+  `docs/evidence/ews_*_catalog_thresholds.csv` vs `ews_*_tuned.csv`). Tuned: pre-stress GREEN 182 / AMBER 35 / RED 8;
   stress window AMBER 3 / RED 20 / BREACH 2 (2026-12-07, 2026-12-09; LCR < 100%).
 - Band widening: `baseline.band_inflation` 1.25 (smallest grid value meeting 90% pre-stress coverage at h=1/5/20/30);
   before/after in `docs/evidence/band_comparison.csv`; ASSUMPTION_CHANGE audit record (seq 24) with the interim-control label.

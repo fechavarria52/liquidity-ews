@@ -56,7 +56,7 @@ def test_cli_ratios_forecast_backtest(generated, tmp_path, capsys) -> None:
     assert {"ladder.csv", "ladder_BAU.csv", "ladder_REG_STRESS.csv", "projection_summary.csv", "projection_lcr_path_BAU.csv",
             "baseline_forecast.csv", "assumptions_used.csv"} <= files
     lad = pd.read_csv(res / "fc" / "ladder_REG_STRESS.csv")
-    assert lad["day"].max() == 121 and {"contractual_net", "behavioural_net"} <= set(lad.columns)
+    assert lad["day"].max() == 121 and {"contractual_net", "behavioral_net"} <= set(lad.columns)
     capsys.readouterr()
 
     assert cli.main(["backtest", "--config", str(CONFIG), "--data", str(out), "--out-dir", str(res / "bt")]) == 0

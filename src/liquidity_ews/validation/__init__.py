@@ -2,7 +2,7 @@
 stability checks and the Model Validation Summary Report.
 
 Plain-English summary:
-    This package (a folder of related Python modules) is the second line of defence
+    This package (a folder of related Python modules) is the second line of defense
     (2LoD, the independent model validation function). Its modules:
     :mod:`.sensitivity` (shock one assumption, check the direction),
     :mod:`.checks` (benchmarks, backtest, stability), :mod:`.limitations` (pulled

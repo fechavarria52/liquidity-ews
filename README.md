@@ -19,14 +19,14 @@ Step 3 modules (method: `docs/methodology.md`; judgment calls D-41..D-78 in `doc
 
 | Module | Purpose |
 |---|---|
-| `lcr` | 12 CFR 249 subparts B–D: Level 1/2A/2B (reserve requirement deducted), unadjusted and adjusted excess HQLA (40% / 15% caps, §249.21(f) unwind), outflows and inflows by rule and category, 75% inflow cap, maturity mismatch add-on (§249.30(b)), OAP (§249.30(c)), "not subject" firms, routing of under-collateralised secured transactions. Every line carries rule id and CFR cite. |
+| `lcr` | 12 CFR 249 subparts B–D: Level 1/2A/2B (reserve requirement deducted), unadjusted and adjusted excess HQLA (40% / 15% caps, §249.21(f) unwind), outflows and inflows by rule and category, 75% inflow cap, maturity mismatch add-on (§249.30(b)), OAP (§249.30(c)), "not subject" firms, routing of under-collateralized secured transactions. Every line carries rule id and CFR cite. |
 | `nsfr` | Subpart K: ASF/RSF by factor, encumbrance, off-balance-sheet, §249.107 derivatives, RSF adjustment (§249.105), with switches (`NsfrOptions`) where Appendix VIII departs from the rule text (rule text is the default). |
 | `stwf` | Daily wSTWF (FR Y-15 Schedule G / §217.406 weights). |
 | `common` | Findings, FX conversion, intragroup exclusion, counterparty groups. |
 | `reference/supplementary_rules.csv` | An explicit, cited treatment for every record that matches no Fed mapping rule (mostly "informational, not an LCR/NSFR item"). Zero unexplained records on all generated dates. |
 | `history` | All dates (parallel) -> tidy time series. |
-| `forecast.ladder` | Contractual maturity ladder, day 0..90 (up to 365), discrete and cumulative, O/N / 7d / 30d / 90d, flagged spreading of range buckets; behavioural adjustment kept as a separate, labelled component. |
-| `forecast.assumptions` | Versioned behavioural assumptions table (`config/assumptions/`, BAU and REG_STRESS) and settings (`config/forecast.yaml`). |
+| `forecast.ladder` | Contractual maturity ladder, day 0..90 (up to 365), discrete and cumulative, O/N / 7d / 30d / 90d, flagged spreading of range buckets; behavioral adjustment kept as a separate, labeled component. |
+| `forecast.assumptions` | Versioned behavioral assumptions table (`config/assumptions/`, BAU and REG_STRESS) and settings (`config/forecast.yaml`). |
 | `forecast.projection` | Roll-forward projection re-using the LCR/NSFR engines: daily LCR (30 / 90 days), weekly NSFR, min, day of min, first day below target / 100%, survival day. |
 | `forecast.baseline`, `forecast.backtest` | Deposit baseline per segment (same-weekday median + EWMA drift, empirical 5–95% bands, 2-day flag) and its backtest (vintages, t+1/5/20/30, MAPE, bias, coverage, Kupiec). |
 
@@ -34,7 +34,7 @@ Step 3 extension: internal liquidity stress test (ILST), controls and independen
 
 | Module | Purpose |
 |---|---|
-| `ilst` | Reg YY ILST (12 CFR 252.35 for a BHC, 252.157 for an IHC, chosen by `entity_type`). It uses YAML scenario configs validated against a schema, versioned and hashed (`config/ilst/`), across Idiosyncratic, Market-Wide and Combined scenarios and the overnight, 30-day, 90-day and 1-year horizons. Contractual flows stay separate from the pluggable behavioural modules: deposit decay, wholesale rollover failure, inflow rollover, facility drawdown, and downgrade triggers by notch. HQLA monetisation uses haircuts and daily caps by asset class. Outputs: a daily cumulative waterfall, the survival horizon, the Reg YY buffer (need, buffer, binding scenario, surplus), a reverse-stress solver, and management actions reported PRE and POST, never blended. |
+| `ilst` | Reg YY ILST (12 CFR 252.35 for a BHC, 252.157 for an IHC, chosen by `entity_type`). It uses YAML scenario configs validated against a schema, versioned and hashed (`config/ilst/`), across Idiosyncratic, Market-Wide and Combined scenarios and the overnight, 30-day, 90-day and 1-year horizons. Contractual flows stay separate from the pluggable behavioral modules: deposit decay, wholesale rollover failure, inflow rollover, facility drawdown, and downgrade triggers by notch. HQLA monetization uses haircuts and daily caps by asset class. Outputs: a daily cumulative waterfall, the survival horizon, the Reg YY buffer (need, buffer, binding scenario, surplus), a reverse-stress solver, and management actions reported PRE and POST, never blended. |
 | `controls.reconciliation` | Publication gate. It re-aggregates the LCR and NSFR independently in Decimal from the raw CSVs at record, rule, category and total level, and checks counts, completeness and ladder totals. Any variance above $0.01 fails, and `ratios` then exits with code 3 unless an approved override exists. |
 | `controls.audit`, `controls.governance` | Append-only, SHA-256 hash-chained audit log with `verify_chain()`. It records engine runs, assumption and config changes (with diffs), overrides (maker-checker, expiry, governed value beside the computed one), threshold breaches, reconciliations, publications and validations. The record schema follows spec B.3.5, ready for step-4 sign-off. |
 | `controls.lineage` | `trace`: traces a reported number back to its rule ids, snapshot record ids and file hashes. |
@@ -46,7 +46,7 @@ Step 4 (method: `docs/methodology.md` §13-§15; judgment calls D-98..D-108; tab
 
 | Module | Purpose |
 |---|---|
-| `ews` | The 25 catalogue indicators plus 4 manual market inputs; versioned, hashed `config/thresholds.yaml` (ILLUSTRATIVE - UNCALIBRATED); GREEN / AMBER / RED plus BREACH (LCR / NSFR < 100% actual or projected); overall state and escalation tier (spec B.3.6); deterministic driver attribution with explicit residual; THRESHOLD_BREACH audit events. |
+| `ews` | The 25 catalog indicators plus 4 manual market inputs; versioned, hashed `config/thresholds.yaml` (ILLUSTRATIVE - UNCALIBRATED); GREEN / AMBER / RED plus BREACH (LCR / NSFR < 100% actual or projected); overall state and escalation tier (spec B.3.6); deterministic driver attribution with explicit residual; THRESHOLD_BREACH audit events. |
 | `explain` | Allow-listed payload (no record / counterparty data), template drafter (default) and optional Anthropic API drafter (`pip install .[ai]`, `ANTHROPIC_API_KEY`; model `claude-opus-5-5`), C3 checks, "explanation unavailable" fallback, EXPLANATION_DRAFT audit records. No write path from a draft to any number or status. |
 | `review` | Review queue, 1LoD decisions, 2LoD approvals (separation of duties), overrides with governed status beside the computed one, SLA, CFP stage only as entered by a human, synthetic example decisions. |
 | `daily` | Gated daily run: input -> reconciliation -> ratios -> forecast -> ILST -> indicators -> attribution -> explanations -> review queue. |
@@ -56,7 +56,7 @@ Step 4 (method: `docs/methodology.md` §13-§15; judgment calls D-98..D-108; tab
 
 Governance statements (identical in the docs, the validation report and the workbook tables):
 - **AI scope:** Footnote 3 of SR 26-2 carves generative AI and agentic AI out of its scope (the guidance applies to "traditional statistical and quantitative models and non-generative, non-agentic AI models"; spec 04 A.4.1). The AI explanation layer (liquidity_ews.explain) is therefore governed under the firm's internal AI / end-user-computing (EUC) risk controls rather than SR 26-2. Controls implemented here: (1) no write path - the drafter receives a JSON string and returns text that is stored only in an explanation text field; no code path leads from a draft to any number, status, threshold or assumption; (2) automated C3 checks on every draft (numbers match the payload within rounding, status words equal the stored status, only listed drivers are named, mandatory label, no CFP / approval recommendation); (3) human approval of every output - each draft is labeled "AI-drafted; not reviewed" until a reviewer acknowledges or edits it, and RED / BREACH items also need 2nd-line approval; (4) logging - model id, prompt template version, payload hash, output hash and check results go to the hash-chained audit log; (5) template fallback - a failed draft is marked "explanation unavailable" and the deterministic template / manual path is used; (6) input minimization - an allow-listed payload with no record-level or counterparty-level data.
-- **Interim compensating control IC-01:** Deposit-baseline band widening (forecast.yaml baseline.band_inflation = 1.25, parameterisation BL-2026.12-v2-conservative): interim compensating control / conservative parameterization pending empirical backtesting against actual deposit outflow data.
+- **Interim compensating control IC-01:** Deposit-baseline band widening (forecast.yaml baseline.band_inflation = 1.25, parameterization BL-2026.12-v2-conservative): interim compensating control / conservative parameterization pending empirical backtesting against actual deposit outflow data.
 - **Open internal finding FND-01:** The validation module (2nd line) and the first-line engines share one repository, one code base and one author; this requires structural separation before production sign-off.
 
 Step 4 commands: `ews --all | --date D`, `explain --all [--drafter template|auto|anthropic]`, `review list|decide|approve|cfp-stage|seed`, `daily-run --date D`, `backtest --compare-bands`, `workbook --date D [--out path] [--no-recalc] [--proof]`.
@@ -72,7 +72,7 @@ pip install -e '.[dev]'            # or run with PYTHONPATH=src, see the note be
 python -m liquidity_ews generate --overwrite      # 250 business days -> data/ (about 35 s, 76 MB)
 python -m liquidity_ews validate --all           # schema checks on every snapshot + manifest hash check
 python -m liquidity_ews coverage                 # latest date: LCR/NSFR/STWF coverage, overlaps, rough ratios
-python -m liquidity_ews ratios                   # latest date: itemised LCR / NSFR / wSTWF (about 1 s)
+python -m liquidity_ews ratios                   # latest date: itemized LCR / NSFR / wSTWF (about 1 s)
 python -m liquidity_ews ratios --all             # all 250 dates -> data/results/ratios_timeseries.csv (about 1 min, 4 cores)
 python -m liquidity_ews forecast                 # ladder, BAU + REG_STRESS projection (90 days), deposit baseline (about 45 s)
 python -m liquidity_ews backtest                 # baseline backtest over the history (about 7 s)

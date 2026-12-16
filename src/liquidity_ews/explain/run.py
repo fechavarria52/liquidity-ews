@@ -80,7 +80,7 @@ COLUMNS = list(ExplanationRecord.__dataclass_fields__)
 
 
 def indicator_definitions() -> dict[str, dict[str, Any]]:
-    """The indicator catalogue (reference/indicators.csv) as a dict keyed by indicator id.
+    """The indicator catalog (reference/indicators.csv) as a dict keyed by indicator id.
 
     Reading tip: ``with ... as f:`` opens the file and closes it automatically at
     the end of the block, even if an error happens (a context manager).

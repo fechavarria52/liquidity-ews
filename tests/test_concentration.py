@@ -58,7 +58,7 @@ def test_issuer_group_excess_is_excluded_by_hand():
     r = C.assess(h, total, _attrs(), _settings(issuer_group=0.25))
     row = r["rows"][r["rows"]["dimension"] == "issuer_group"].iloc[0]
     assert row["group"] == "G1" and row["status"] == LIM.BREACH
-    assert row["share_of_buffer"] == pytest.approx(0.30) and row["utilisation"] == pytest.approx(1.2)
+    assert row["share_of_buffer"] == pytest.approx(0.30) and row["utilization"] == pytest.approx(1.2)
     assert row["excess"] == pytest.approx(50.0) and row["excluded"] == pytest.approx(50.0)
     assert r["excluded_total"] == pytest.approx(50.0)
 
@@ -276,7 +276,7 @@ def test_master_on_generated_history_tests_every_holding_and_keeps_the_buffer(ge
         r = C.for_scenario(with_master, cfg.scenario(sid).data, None, sid)
         assert r["tested"] and r["attribute_source"].startswith("securities master") and r["unlinked_value"] == 0.0
         assert r["excluded_total"] == 0.0 and set(r["rows"]["status"]) == {LIM.PLACEHOLDER}
-        h, _ = C.holdings(with_master.inventory, with_master.cash0, {c: float(v["haircut"]) for c, v in cfg.scenario(sid).data["hqla_monetisation"]["classes"].items()})
+        h, _ = C.holdings(with_master.inventory, with_master.cash0, {c: float(v["haircut"]) for c, v in cfg.scenario(sid).data["hqla_monetization"]["classes"].items()})
         ne = float(h.loc[~h["diversification_exempt"].astype(bool), "buffer_value"].sum())
         for dim, g in r["rows"].groupby("dimension"):
             assert g["non_exempt_value"].sum() == pytest.approx(ne)

@@ -64,7 +64,7 @@ modules:
       - {label: non-financial,             counterparty_group: NFWE,                     relend_share: 0.60}
       - {label: secured L1 / L2A lending,  tables: [I.S], collateral: L1,                relend_share: 0.0}
       - {label: other (catch-all; incl. FSE), relend_share: 0.10}
-hqla_monetisation:
+hqla_monetization:
   classes:
     L1_UST:   {haircut: 0.03, daily_cap_mv: 10000, settlement_lag_days: 1}
     L1_OTHER: {haircut: 0.06, daily_cap_mv: 1000,  settlement_lag_days: 1}

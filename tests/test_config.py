@@ -84,7 +84,7 @@ def test_invalid_values() -> None:
         dataclasses.replace(make("III", 1.0), as_of_date=dt.date(2026, 12, 12))  # Saturday
     with pytest.raises(ConfigError):
         firm_from_dict({"name": "x", "category": "III", "entity_type": "BHC", "avg_wstwf_bn": 1, "as_of_date": "2026-12-10",
-                        "reporting_currency": "USD", "reporting_entity": "x", "colour": "blue"})
+                        "reporting_currency": "USD", "reporting_entity": "x", "color": "blue"})
 
 
 def test_affiliate_sets(firm) -> None:

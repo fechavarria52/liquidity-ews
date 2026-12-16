@@ -43,7 +43,7 @@ from .config import FirmConfig
 
 
 # Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
-# behaviour to what follows); it makes a dataclass (a simple named container for
+# behavior to what follows); it makes a dataclass (a simple named container for
 # related fields).
 @dataclass
 class DateResult:
@@ -70,7 +70,7 @@ def compute_date(data_dir: Path, firm: FirmConfig, date: str, lcr_options: lcr.L
     return DateResult(date, lcr.compute_lcr(snap, f, ev, lcr_options, as_of=date), nsfr.compute_nsfr(snap, f, ev, nsfr_options, as_of=date), stwf.compute_stwf(snap, f, ev, as_of=date))
 
 
-def _summarise(data_dir: str, firm: FirmConfig, date: str, reconcile: bool = False) -> tuple:
+def _summarize(data_dir: str, firm: FirmConfig, date: str, reconcile: bool = False) -> tuple:
     """Worker for one date: the headline row, the LCR by-paragraph table and all findings (plus reconciliation if asked).
 
     Reading tip: ``{... for k, v in ... if ...}`` is a dict comprehension, a compact
@@ -112,10 +112,10 @@ def run_history(data_dir: Path, firm: FirmConfig, dates: Sequence[str] | None = 
         raise ValueError(f"no snapshots under {data_dir}")
     workers = workers if workers is not None else min(len(dates), os.cpu_count() or 1)
     if workers <= 1 or len(dates) == 1:
-        out = [_summarise(str(data_dir), firm, d, reconcile) for d in dates]
+        out = [_summarize(str(data_dir), firm, d, reconcile) for d in dates]
     else:
         with ProcessPoolExecutor(max_workers=workers) as ex:
-            out = list(ex.map(_summarise, [str(data_dir)] * len(dates), [firm] * len(dates), dates, [reconcile] * len(dates),
+            out = list(ex.map(_summarize, [str(data_dir)] * len(dates), [firm] * len(dates), dates, [reconcile] * len(dates),
                               chunksize=max(1, len(dates) // (workers * 4))))
     # Step 2: build the wide time series and add the rolling average wSTWF
     # (stwf.rolling_average), which drives the firm category tests.
@@ -154,7 +154,7 @@ def series_summary(ts: pd.DataFrame, stress_start: str | None = None) -> pd.Data
     """min / mean / max of LCR and NSFR, split BAU vs stress window (dates >= ``stress_start``).
 
     BAU means business as usual (the period before the synthetic stress). wSTWF is
-    summarised too.
+    summarized too.
     """
     rows = []
     d = ts.copy()

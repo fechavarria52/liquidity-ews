@@ -75,7 +75,7 @@ NOT_TESTED = "NOT TESTED: no issuer data"
 NO_DATA_GROUP = "(no attribute data)"
 #: Group label of the part of the buffer the securities master cannot link to a security (Decision D-160).
 NOT_LINKED_GROUP = "(not linked to the securities master)"
-COLUMNS = ["scenario", "limit_id", "dimension", "group", "non_exempt_value", "buffer_total", "share_of_buffer", "limit_value", "utilisation",
+COLUMNS = ["scenario", "limit_id", "dimension", "group", "non_exempt_value", "buffer_total", "share_of_buffer", "limit_value", "utilization",
            "excess", "excluded", "status", "approval_state", "treatment", "escalation", "citation", "attribute_source"]
 
 
@@ -378,7 +378,7 @@ def _row(scenario: str, e: Mapping[str, Any], dim: str, grp: str, v: float, tota
     """One result row (see :data:`COLUMNS`)."""
     share = v / total if total > 0 else np.nan
     return {"scenario": scenario, "limit_id": e.get("id", ""), "dimension": dim, "group": grp, "non_exempt_value": v, "buffer_total": total,
-            "share_of_buffer": share, "limit_value": np.nan if lim is None else lim, "utilisation": share / lim if lim else np.nan,
+            "share_of_buffer": share, "limit_value": np.nan if lim is None else lim, "utilization": share / lim if lim else np.nan,
             "excess": excess, "excluded": excluded, "status": status, "approval_state": LIM.approval_state(e) if e else LIM.NOT_APPROVED,
             "treatment": st["treatment"], "escalation": LIM.ESCALATION_NOT_SET if LIM.is_blank(e.get("escalation")) else str(e["escalation"]),
             "citation": e.get("citation", "12 CFR 252.35(b)(3)(v)"), "attribute_source": source}
@@ -395,7 +395,7 @@ def for_scenario(inputs: Any, scenario: Mapping[str, Any], st: Mapping[str, Any]
     same buffer.
     """
     st = st if st is not None else default_settings()
-    haircuts = {c: float(v["haircut"]) for c, v in scenario["hqla_monetisation"]["classes"].items()}
+    haircuts = {c: float(v["haircut"]) for c, v in scenario["hqla_monetization"]["classes"].items()}
     h, total = holdings(inputs.inventory, inputs.cash0, haircuts)
     attrs, source = attribute_data(st, inputs)
     group = NOT_LINKED_GROUP if source.startswith("securities master") else NO_DATA_GROUP

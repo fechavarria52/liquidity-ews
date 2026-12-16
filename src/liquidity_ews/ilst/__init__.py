@@ -7,8 +7,8 @@ Plain-English summary:
     modules.py, funding.py, buffer.py, reverse.py, schema.py.
 
 Modules: :mod:`.schema` (YAML configs, validation, hashes), :mod:`.inputs` (baseline FR 2052a ladder and
-liquidity resources), :mod:`.modules` (pluggable behavioural shock modules), :mod:`.funding` (HQLA
-monetisation with haircuts and daily caps, funding actions), :mod:`.engine` (waterfall, survival horizon,
+liquidity resources), :mod:`.modules` (pluggable behavioral shock modules), :mod:`.funding` (HQLA
+monetization with haircuts and daily caps, funding actions), :mod:`.engine` (waterfall, survival horizon,
 PRE / POST management actions), :mod:`.buffer` (Reg YY buffer requirement), :mod:`.reverse` (reverse-stress
 solver), :mod:`.run` (orchestration, outputs and audit logging).
 

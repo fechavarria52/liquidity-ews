@@ -2,7 +2,7 @@
 
 Plain-English summary:
     In a real bank the FR 2052a is built from front-office and operations
-    systems that know nothing about liquidity reporting: a product catalogue,
+    systems that know nothing about liquidity reporting: a product catalog,
     a customer master, a securities master, a collateral master, booking
     desks, the general ledger, the settlement system. Liquidity Risk owns the
     mapping tables that turn their codes into FR 2052a values (PID and
@@ -11,7 +11,7 @@ Plain-English summary:
 
     This module builds that front-office view for the fictional bank:
 
-    * Product catalogue: one product code per booking segment and FR 2052a
+    * Product catalog: one product code per booking segment and FR 2052a
       product, so several front-office products map to one PID (many to one).
     * Customer master: one row per customer (or per retail pool) with a
       front-office customer type, mapped to the FR 2052a counterparty through
@@ -181,7 +181,7 @@ class FrontOffice:
     """The front-office data of one as-of date: the source rows and the masters they point to (Decision D-124).
 
     Each attribute is a DataFrame (a table of rows and columns):
-    rows (one per source row), products (the product catalogue), desks,
+    rows (one per source row), products (the product catalog), desks,
     customers, securities and collateral.
     """
 
@@ -210,8 +210,8 @@ def _type_and_date(bucket: object, as_of: dt.date) -> tuple[str | None, dt.date 
     return "TERM", as_of + dt.timedelta(days=int(lo))
 
 
-def _catalogue(keys: list[tuple[str, str, str | None]], prefix_of) -> tuple[pd.DataFrame, dict]:
-    """Number a sorted list of (segment, pid, sub-product) keys into product codes; returns the catalogue and key -> code."""
+def _catalog(keys: list[tuple[str, str, str | None]], prefix_of) -> tuple[pd.DataFrame, dict]:
+    """Number a sorted list of (segment, pid, sub-product) keys into product codes; returns the catalog and key -> code."""
     names = vocab.product_names()
     tab = vocab.table_of_pid()
     rows, code = [], {}
@@ -242,8 +242,8 @@ def front_office_frame(sources: pd.DataFrame, as_of: str) -> FrontOffice:
     recs = sources.to_dict("records")
     keys = [{c[4:]: (None if _blank(v) else v) for c, v in r.items() if c.startswith("key:")} for r in recs]
 
-    # Step 1: product catalogue, one code per booking segment and FR 2052a product (many to one).
-    products, pcode = _catalogue([(r["segment"], k["product"], k.get("sub_product")) for r, k in zip(recs, keys)]
+    # Step 1: product catalog, one code per booking segment and FR 2052a product (many to one).
+    products, pcode = _catalog([(r["segment"], k["product"], k.get("sub_product")) for r, k in zip(recs, keys)]
                                  + [("reference", k["product_reference"], k.get("sub_product_reference")) for k in keys if k.get("product_reference")],
                                  lambda seg: "REF" if seg == "reference" else seg.upper())
 

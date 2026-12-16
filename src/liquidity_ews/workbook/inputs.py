@@ -171,7 +171,7 @@ def build_rule_rows() -> list[RuleRow]:
         out.append(RuleRow(key=suffix, framework="LCR", source="ENGINE", rule_id=suffix, component=comp, rate=rt.rate, cite=rt.cite,
                            paragraph=_paragraph(rt.cite), description=rt.description, mma=rt.mma,
                            amount_field="Maturity Amount - Collateral Value",
-                           note="Routed unsecured excess of an under-collateralised secured transaction (spec 02 §15.4, D-44)"))
+                           note="Routed unsecured excess of an under-collateralized secured transaction (spec 02 §15.4, D-44)"))
     for rid, (_cps, _mats, f, cite) in nsfr._INTEREST_OVERRIDES.items():  # noqa: SLF001 - documented engine constant
         out.append(RuleRow(key=f"{rid}*RT", framework="NSFR", source="ENGINE", rule_id=f"{rid}*RT", component="ASF" if rid == "NSFR-043" else "RSF",
                            rate=f, cite=cite, paragraph="", description=f"{rid} re-weighted per the rule text (D-64)",
@@ -369,7 +369,7 @@ def collect(as_of: str, config_path: Path | None = None, data_dir: Path | None =
             forecast[name] = df
     il_dir = res / "ilst" / as_of
     ilst = {}
-    for name in ("ilst_daily", "ilst_buffer", "ilst_headline", "ilst_reverse_stress", "ilst_summary", "ilst_config", "ilst_monetisation"):
+    for name in ("ilst_daily", "ilst_buffer", "ilst_headline", "ilst_reverse_stress", "ilst_summary", "ilst_config", "ilst_monetization"):
         df = _csv(il_dir / f"{name}.csv")
         if df is not None:
             ilst[name] = df
@@ -403,7 +403,7 @@ def collect(as_of: str, config_path: Path | None = None, data_dir: Path | None =
     st = fa.load_settings()
     cfg_files = {"config/firm.yaml": ROOT / "config" / "firm.yaml", "config/forecast.yaml": ROOT / "config" / "forecast.yaml",
                  "config/thresholds.yaml": ROOT / "config" / "thresholds.yaml", "config/limits.yaml": ROOT / "config" / "limits.yaml",
-                 "config/assumptions/behavioural_assumptions.csv": ROOT / "config" / "assumptions" / "behavioural_assumptions.csv"}
+                 "config/assumptions/behavioral_assumptions.csv": ROOT / "config" / "assumptions" / "behavioral_assumptions.csv"}
     for p in sorted((ROOT / "config" / "ilst").glob("*.yaml")):
         cfg_files[f"config/ilst/{p.name}"] = p
     ref_dir = Path(rules.__file__).parent / "reference"
@@ -416,7 +416,7 @@ def collect(as_of: str, config_path: Path | None = None, data_dir: Path | None =
         "manifest_sha256": _sha256_file(data / "manifest.json"), "config_hashes": {k: _sha256_file(v) for k, v in cfg_files.items()},
         "threshold_set_version": run_info.get("threshold_set_version", ""), "threshold_set_sha256": run_info.get("threshold_set_sha256", ""),
         "ews_run_id": run_info.get("ews_run_id", ""), "assumptions_version": st.raw.get("assumptions_version", ""),
-        "band_parameterisation_version": run_info.get("band_parameterisation_version", ""),
+        "band_parameterization_version": run_info.get("band_parameterization_version", ""),
         "ilst_config": ilst.get("ilst_config"), "run_info": run_info, "seed": manifest.get("seed"),
         "audit_head": vr.head_hash, "audit_ok": vr.ok, "audit_n": vr.n_records, "firm_name": f.name,
     }

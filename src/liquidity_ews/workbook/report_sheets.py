@@ -4,7 +4,7 @@ Model inventory, Issues, Validation, Audit, Metadata.
 Plain-English summary:
     Writes the reader-facing tabs of the workbook from the logged results
     (report_tables.py) and the inputs. Engine output that cannot be recomputed in
-    the sheet is pasted as a value and coloured as engine output; anything that can
+    the sheet is pasted as a value and colored as engine output; anything that can
     be recomputed from logged inputs is a live formula reconciled to the engine
     (Decision D-115).
 
@@ -31,12 +31,12 @@ from ..controls import registers
 from .tab_names import DISPLAY_NAMES, SHEET_ORDER  # numbered tab names and tab order (D-128)
 from .calc_sheets import BCL_EXCLUSION_NOTE, A, Ctx, rng
 from .styles import (FONT, cf_fill, F_INT, F_PCT, F_SCI, F_USD, LEGEND, Writer, df_table, get_column_letter, pass_fail, print_setup, protect,
-                     status_colours)
+                     status_colors)
 
 DISCLAIMERS = [
     "SYNTHETIC DATA: every record describes a fictional Category III firm (Lakeshore Example Bancorp); no real balance sheet.",
     "ILLUSTRATIVE AND UNCALIBRATED: all EWS thresholds, ILST shock parameters, haircuts, daily caps, management-action capacities, "
-    "behavioural run-off / rollover / draw rates and internal targets are placeholders that need calibration and approval by the firm.",
+    "behavioral run-off / rollover / draw rates and internal targets are placeholders that need calibration and approval by the firm.",
     "NOT FOR REGULATORY REPORTING: the LCR / NSFR / wSTWF here are prototype calculations on synthetic data, not FR 2052a / FR Y-15 / public disclosure figures.",
     "The system never declares a CFP stage; explanations are drafts until a reviewer acts and never change any number or status.",
 ]
@@ -71,11 +71,11 @@ SHEET_GUIDE = [
     ("LCR", "LCR built line by line with formulas and cites: HQLA and caps, outflows, inflows, 75% cap, day-by-day add-on, OAP, TNCO, ratio; every rule line."),
     ("NSFR", "NSFR: ASF and RSF by factor, derivatives RSF step by step, RSF adjustment, ratio; every rule line."),
     ("wSTWF", "wSTWF by Y-15 item, maturity column and weight."),
-    ("Forecast", "Cash-flow ladder (contractual and behavioural separately, cumulative gaps by formula), assumptions, projected LCR / NSFR, deposit-band comparison."),
+    ("Forecast", "Cash-flow ladder (contractual and behavioral separately, cumulative gaps by formula), assumptions, projected LCR / NSFR, deposit-band comparison."),
     ("ILST", "Reg YY stress test per scenario: survival horizon, day-30 waterfall, PRE and POST actions side by side, governing buffer by formula (lower of discounted "
              "value and 30-day monetizable), surplus, binding scenario, reverse stress, shock parameters."),
-    ("ILST_Daily", "Daily cumulative waterfall per scenario and layer (days 0-365); stressed net, monetisation and closing position by formula."),
-    ("Indicators", "Indicator catalogue; every status recomputed by formula from the metrics and threshold rules and checked against the engine; threshold rules with a fires? formula; metrics (LCR / NSFR linked); full driver attribution with an add-up check."),
+    ("ILST_Daily", "Daily cumulative waterfall per scenario and layer (days 0-365); stressed net, monetization and closing position by formula."),
+    ("Indicators", "Indicator catalog; every status recomputed by formula from the metrics and threshold rules and checked against the engine; threshold rules with a fires? formula; metrics (LCR / NSFR linked); full driver attribution with an add-up check."),
     ("Indicator_History", "Status heat-map, 250 dates x 29 indicators, and the overall state / escalation tier per date."),
     ("Ratio_History", "LCR / NSFR / wSTWF history (engine) with the 100% line and internal targets; feeds the Dashboard charts."),
     ("Review", "Review queue, status detail (breach type, status before the use limit, CFP trigger, override note), explanations (AI-drafted / template label state, "
@@ -123,7 +123,7 @@ def _chart_common(ch: LineChart) -> None:
 
 
 def _style_series(ch: LineChart, styles: list[tuple[str, str, float]]) -> None:
-    """Set colour, dash style and width of each chart line."""
+    """Set color, dash style and width of each chart line."""
     for s, (color, dash, width) in zip(ch.series, styles):
         s.smooth = False
         s.marker.symbol = "none"
@@ -168,7 +168,7 @@ def sheet_ratio_history(ctx: Ctx) -> None:
         prev_month = mth
     last = 5 + len(ts)
     ctx.refs["hist_rows"] = f"6:{last}"
-    status_colours(ws, f"J6:J{last}")
+    status_colors(ws, f"J6:J{last}")
     if len(ts) and ts["date"].iloc[-1] == inp.as_of:
         ctx.rec("History", "LCR on the as-of date (history run vs LCR tab)", "", A("Ratio_History", "B", last), inp.lcr.ratio, "ratio")
         ctx.rec("History", "NSFR on the as-of date (history run vs NSFR tab)", "", A("Ratio_History", "C", last), inp.nsfr.ratio, "ratio")
@@ -186,9 +186,9 @@ def sheet_forecast(ctx: Ctx) -> None:
     F = inp.forecast
     ws = ctx.wb.create_sheet("Forecast")
     w = Writer(ws)
-    w.title(f"Forecast - cash-flow ladder, behavioural assumptions, projected LCR / NSFR and deposit-baseline bands, from {inp.as_of}",
-            "Ladder flows are engine output by day; net, behavioural and cumulative gaps are formulas. Projection paths are engine output; summary statistics are formulas.",
-            "Behavioural assumptions are ILLUSTRATIVE (version in Metadata); editing them here does not re-run the engine (config/assumptions is the system of record).")
+    w.title(f"Forecast - cash-flow ladder, behavioral assumptions, projected LCR / NSFR and deposit-baseline bands, from {inp.as_of}",
+            "Ladder flows are engine output by day; net, behavioral and cumulative gaps are formulas. Projection paths are engine output; summary statistics are formulas.",
+            "Behavioral assumptions are ILLUSTRATIVE (version in Metadata); editing them here does not re-run the engine (config/assumptions is the system of record).")
     if "ladder_BAU" not in F:
         w.put(5, 1, f"Forecast results not available for {inp.as_of}: run `python -m liquidity_ews forecast --date {inp.as_of}`.", "warn")
         protect(ws)
@@ -202,11 +202,11 @@ def sheet_forecast(ctx: Ctx) -> None:
     sum_r0 = r + 1
     r = sum_r0 + 4 + 2
     # ---- ladder
-    w.section(r, "2. Cash-flow ladder: contractual and behavioural (BAU, REG_STRESS) shown separately (USD mn; day 91 = beyond day 90)", 16)
+    w.section(r, "2. Cash-flow ladder: contractual and behavioral (BAU, REG_STRESS) shown separately (USD mn; day 91 = beyond day 90)", 16)
     r += 1
     hdr = ["Day", "Bucket", "Contractual inflows", "Contractual outflows", "Contractual net", "Contractual cumulative gap",
-           "BAU behavioural adj. inflows", "BAU behavioural adj. outflows", "BAU behavioural inflows", "BAU behavioural outflows", "BAU behavioural net", "BAU behavioural cumulative",
-           "REG_STRESS adj. inflows", "REG_STRESS adj. outflows", "REG_STRESS behavioural net", "REG_STRESS behavioural cumulative"]
+           "BAU behavioral adj. inflows", "BAU behavioral adj. outflows", "BAU behavioral inflows", "BAU behavioral outflows", "BAU behavioral net", "BAU behavioral cumulative",
+           "REG_STRESS adj. inflows", "REG_STRESS adj. outflows", "REG_STRESS behavioral net", "REG_STRESS behavioral cumulative"]
     w.header(r, 1, hdr)
     ws.row_dimensions[r].height = 40
     lb, ls = F["ladder_BAU"].reset_index(drop=True), F.get("ladder_REG_STRESS")
@@ -220,24 +220,24 @@ def sheet_forecast(ctx: Ctx) -> None:
         w.put(rr, 4, d["contractual_outflows"], "engine", F_USD)
         w.put(rr, 5, f"=C{rr}-D{rr}", "formula", F_USD)
         w.put(rr, 6, f"=E{rr}" if i == 0 else f"=F{rr - 1}+E{rr}", "formula", F_USD)
-        w.put(rr, 7, d["behavioural_adj_inflows"], "engine", F_USD)
-        w.put(rr, 8, d["behavioural_adj_outflows"], "engine", F_USD)
+        w.put(rr, 7, d["behavioral_adj_inflows"], "engine", F_USD)
+        w.put(rr, 8, d["behavioral_adj_outflows"], "engine", F_USD)
         w.put(rr, 9, f"=C{rr}+G{rr}", "formula", F_USD)
         w.put(rr, 10, f"=D{rr}+H{rr}", "formula", F_USD)
         w.put(rr, 11, f"=I{rr}-J{rr}", "formula", F_USD)
         w.put(rr, 12, f"=K{rr}" if i == 0 else f"=L{rr - 1}+K{rr}", "formula", F_USD)
         if ls is not None:
             s = ls.iloc[i]
-            w.put(rr, 13, s["behavioural_adj_inflows"], "engine", F_USD)
-            w.put(rr, 14, s["behavioural_adj_outflows"], "engine", F_USD)
+            w.put(rr, 13, s["behavioral_adj_inflows"], "engine", F_USD)
+            w.put(rr, 14, s["behavioral_adj_outflows"], "engine", F_USD)
             w.put(rr, 15, f"=(C{rr}+M{rr})-(D{rr}+N{rr})", "formula", F_USD)
             w.put(rr, 16, f"=O{rr}" if i == 0 else f"=P{rr - 1}+O{rr}", "formula", F_USD)
         if int(d["day"]) in (1, 7, 30, 90):
             dd = int(d["day"])
             ctx.rec("Forecast", f"Contractual cumulative gap through day {dd}", "ladder", A("Forecast", "F", rr), float(d["contractual_cumulative"]))
-            ctx.rec("Forecast", f"BAU behavioural cumulative gap through day {dd}", "ladder", A("Forecast", "L", rr), float(d["behavioural_cumulative"]))
+            ctx.rec("Forecast", f"BAU behavioral cumulative gap through day {dd}", "ladder", A("Forecast", "L", rr), float(d["behavioral_cumulative"]))
             if ls is not None:
-                ctx.rec("Forecast", f"REG_STRESS behavioural cumulative gap through day {dd}", "ladder", A("Forecast", "P", rr), float(ls.iloc[i]["behavioural_cumulative"]))
+                ctx.rec("Forecast", f"REG_STRESS behavioral cumulative gap through day {dd}", "ladder", A("Forecast", "P", rr), float(ls.iloc[i]["behavioral_cumulative"]))
     r = l0 + len(lb) + 1
     # ---- projection paths
     w.section(r, "3. Projected LCR / NSFR paths (engine roll-forward; BAU and REG_STRESS)", 10)
@@ -310,14 +310,14 @@ def sheet_forecast(ctx: Ctx) -> None:
     ctx.refs["proj_summary_r0"] = str(sum_r0)
     # ---- assumptions and bands (section 3 placed after the paths to keep the ladder near the top)
     r = q1 + 3
-    w.section(r, "4. Behavioural assumptions used (ILLUSTRATIVE; config/assumptions/behavioural_assumptions.csv is the system of record)", 12)
+    w.section(r, "4. Behavioral assumptions used (ILLUSTRATIVE; config/assumptions/behavioral_assumptions.csv is the system of record)", 12)
     r += 1
     au = F.get("assumptions_used")
     if au is not None:
         e0 = au.iloc[0]
         w.put(r, 1, f"Version {e0.get('version')}; source {e0.get('source')}; owner {e0.get('owner')}; approval {e0.get('approval_date')}", "note")
         r += 1
-        cols = ["scenario", "product", "counterparty_group", "insured", "collateral", "behaviour", "runoff_30d", "runoff_90d", "rollover_30d", "rollover_90d",
+        cols = ["scenario", "product", "counterparty_group", "insured", "collateral", "behavior", "runoff_30d", "runoff_90d", "rollover_30d", "rollover_90d",
                 "draw_30d", "draw_90d", "haircut", "cite", "notes"]
         cols = [c for c in cols if c in au.columns]
         fm = {c: F_PCT for c in ("runoff_30d", "runoff_90d", "rollover_30d", "rollover_90d", "draw_30d", "draw_90d", "haircut")}
@@ -350,7 +350,7 @@ def sheet_forecast(ctx: Ctx) -> None:
             w.put(rr, 11, a["median_rel_band_width_pre_stress"], "engine", F_PCT)
             w.put(rr, 12, a["band_inflation"], "engine", "0.00")
         r = b0 + len(after) + 1
-        w.put(r, 1, "Coverage is measured in-sample on synthetic history; the widening is conservative parameterisation pending empirical backtesting "
+        w.put(r, 1, "Coverage is measured in-sample on synthetic history; the widening is conservative parameterization pending empirical backtesting "
                     "against actual deposit outflow data (ISS-04, MI-06).", "note")
     w.widths([12, 14, 14, 14, 14, 16, 14, 14, 14, 14, 14, 14, 14, 14, 14, 16])
     ws.freeze_panes = "C5"
@@ -370,15 +370,15 @@ def sheet_ilst_daily(ctx: Ctx) -> dict[tuple[str, str], tuple[int, int]]:
     ws = ctx.wb.create_sheet("ILST_Daily")
     w = Writer(ws)
     w.title(f"ILST_Daily - daily cumulative stressed waterfall per scenario and layer, days 0-365, as of {inp.as_of}",
-            "Engine output (purple): opening liquidity and the cumulative contractual / behavioural / action / funding-channel amounts. Formulas (black): stressed net, "
-            "monetisation, positions, wall flag.",
-            "Sign: + = source of liquidity, - = use. Closing = opening + stressed net (contractual + shocks + fixed actions) + monetisation / funding raised. "
+            "Engine output (purple): opening liquidity and the cumulative contractual / behavioral / action / funding-channel amounts. Formulas (black): stressed net, "
+            "monetization, positions, wall flag.",
+            "Sign: + = source of liquidity, - = use. Closing = opening + stressed net (contractual + shocks + fixed actions) + monetization / funding raised. "
             "Wall = closing below minus the ILST tolerance (Rules).")
     act = [c for c in d.columns if c.startswith("action_") and c.endswith("_cum")]
-    chan = [c for c in d.columns if c.endswith("_cum") and c not in ["contractual_cum", "stressed_net_cum", "monetisation_cum"] + [f"{m}_cum" for m in ILST_MODULES] + act]
+    chan = [c for c in d.columns if c.endswith("_cum") and c not in ["contractual_cum", "stressed_net_cum", "monetization_cum"] + [f"{m}_cum" for m in ILST_MODULES] + act]
     flows = ["contractual_cum"] + [f"{m}_cum" for m in ILST_MODULES] + act
     hdr = ["Scenario", "Layer", "Day", "Opening liquidity"] + [c[:-4].replace("_", " ") for c in flows] + ["Stressed net (cum)"] + \
-          [c[:-4].replace("_", " ") for c in chan] + ["Monetisation / funding raised (cum)", "Position before monetisation", "Closing position", "Wall (1/0)"]
+          [c[:-4].replace("_", " ") for c in chan] + ["Monetization / funding raised (cum)", "Position before monetization", "Closing position", "Wall (1/0)"]
     w.header(5, 1, hdr)
     ws.row_dimensions[5].height = 54
     c_open = 4
@@ -449,7 +449,7 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
         ("open", "Opening liquidity (unrestricted reserves)", "day 0"),
         ("net1", "Net stressed outflow through day 1 (overnight)", "- stressed net, day 1"),
         ("net30", "Net stressed outflow through day 30", "- stressed net, day 30"),
-        ("mon30", "Monetisation / funding raised through day 30", "day 30"),
+        ("mon30", "Monetization / funding raised through day 30", "day 30"),
         ("close30", "Closing position, day 30", "day 30"),
         ("net90", "Net stressed outflow through day 90", "- stressed net, day 90"),
         ("close365", "Closing position, day 365", "day 365"),
@@ -491,13 +491,13 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
                 if summ is not None and (s, lay) in summ.index:
                     e = summ.loc[(s, lay)]
                     eng = {"survival": str(e["survival_horizon"]), "open": e["opening_liquidity"], "net1": e["net_stressed_outflow_overnight"],
-                           "net30": e["net_stressed_outflow_30-day"], "mon30": e["monetised_30-day"], "close30": e["closing_30-day"], "net90": e["net_stressed_outflow_90-day"],
+                           "net30": e["net_stressed_outflow_30-day"], "mon30": e["monetized_30-day"], "close30": e["closing_30-day"], "net90": e["net_stressed_outflow_90-day"],
                            "close365": e["closing_1-year"], "peak": e["peak_need_30d"]}[key]
                     ctx.rec("ILST", f"{s} {lay}: {label}", "252.35(a)", ref, eng if key == "survival" else float(eng), "text" if key == "survival" else "usd")
-    status_colours(ws, f"C{pos['survival']}:{get_column_letter(2 + 2 * len(scen))}{pos['survival']}")
+    status_colors(ws, f"C{pos['survival']}:{get_column_letter(2 + 2 * len(scen))}{pos['survival']}")
     r = r + len(items) + 1
     # ---- day-30 waterfall
-    w.section(r, "2. Waterfall through day 30 (cumulative, USD mn): contractual vs each behavioural shock vs actions vs monetisation", 2 + 2 * len(scen))
+    w.section(r, "2. Waterfall through day 30 (cumulative, USD mn): contractual vs each behavioral shock vs actions vs monetization", 2 + 2 * len(scen))
     r += 1
     ws.row_dimensions[r].height = 30
     w.put(r, 1, "Line", "header")
@@ -507,10 +507,10 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
         w.put(r, 4 + 2 * j, f"{s} POST", "header", wrap=True, align="center")
     r += 1
     wf = [("open", "Opening liquidity", "stock", cols["open"])] + [(c, c[:-4].replace("_", " "), "contractual" if c == "contractual_cum" else
-                                                                     ("management action (fixed)" if c.startswith("action_") else "behavioural shock"), L_)
+                                                                     ("management action (fixed)" if c.startswith("action_") else "behavioral shock"), L_)
                                                                     for c, L_ in cols["flows"].items()]
     wf += [("net", "Stressed net (sum of the above flows)", "subtotal", cols["net"])]
-    wf += [(c, c[:-4].replace("_", " "), "monetisation / funding channel", L_) for c, L_ in cols["chan"].items()]
+    wf += [(c, c[:-4].replace("_", " "), "monetization / funding channel", L_) for c, L_ in cols["chan"].items()]
     wf += [("close", "Closing position, day 30", "result", cols["close"])]
     for k, (key, label, typ, col_letter) in enumerate(wf):
         rr = r + k
@@ -529,7 +529,7 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
     gov_setting = str(inp.ilst_buffer_settings.get("governing_value", "discounted_value"))
     w.put(r, 1, "Governing value setting (config/ilst/settings.yaml buffer.governing_value)", "label_b")
     w.put(r, 4, gov_setting, "engine")
-    w.put(r, 6, "lower_of_discounted_and_monetisable_30d: the buffer is MIN(discounted, 30-day monetizable); discounted_value: the discounted value", "note")
+    w.put(r, 6, "lower_of_discounted_and_monetizable_30d: the buffer is MIN(discounted, 30-day monetizable); discounted_value: the discounted value", "note")
     gov_ref = f"$D${r}"
     r += 2
     w.header(r, 1, ["Scenario", "Regime", "Need measure", "Net stressed need day 30", "Peak need days 0-30", "External need", "Internal need (IHC; engine)", "Need",
@@ -557,14 +557,14 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
             w.put(rr, 8, f"=F{rr}+G{rr}", "formula", F_USD)
             # Step: governing buffer = MIN(discounted, monetizable in 30 days) under the "lower of" setting, else the
             # discounted value; less the amount excluded for buffer concentration (D-159), as ilst/buffer.py.
-            low = "lower_of_discounted_and_monetisable_30d"
+            low = "lower_of_discounted_and_monetizable_30d"
             w.put(rr, 9, f'=IF({gov_ref}="{low}",MIN(M{rr},N{rr}),M{rr})-O{rr}', "formula", F_USD)
             w.put(rr, 10, f"=I{rr}-H{rr}", "formula", F_USD)
             # Results written before D-141 lack the two columns: the logged buffer stands in for both, so the formula still ties.
             w.put(rr, 13, _f(e.get("buffer_discounted_value", e["buffer"])), "engine", F_USD)
-            w.put(rr, 14, _f(e.get("buffer_monetisable_30d", e["buffer"])), "engine", F_USD)
+            w.put(rr, 14, _f(e.get("buffer_monetizable_30d", e["buffer"])), "engine", F_USD)
             w.put(rr, 15, _f(e.get("concentration_excluded")) or 0.0, "engine", F_USD)
-            w.put(rr, 16, f'=IF(AND({gov_ref}="{low}",N{rr}<M{rr}),"monetisable_30d","discounted_value")', "formula")
+            w.put(rr, 16, f'=IF(AND({gov_ref}="{low}",N{rr}<M{rr}),"monetizable_30d","discounted_value")', "formula")
             w.put(rr, 17, _f(e.get("buffer_basis")), "engine")
             ctx.rec("ILST buffer", f"{s}: buffer, governing", "252.35(b)(3)", A("ILST", "I", rr), float(e["buffer"]))
             if _f(e.get("buffer_basis")) is not None:
@@ -587,7 +587,7 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
         bind = buf.loc[buf["surplus"].idxmin()]
         ctx.rec("ILST buffer", "Binding scenario", "252.35(b)", ctx.names["ILST_BINDING"], str(bind["scenario"]), "text")
         ctx.rec("ILST buffer", "Surplus in the binding scenario", "252.35(b)", ctx.names["ILST_SURPLUS"], float(bind["surplus"]))
-        status_colours(ws, f"K{b0r}:K{b1r}")
+        status_colors(ws, f"K{b0r}:K{b1r}")
         # Column O is a pasted engine total, not a link to Config section B, and the two do not add up the
         # same way; the note says so in words (Decision D-139).
         w.put(rr + 2, 1, "Column O (excluded for buffer concentration): " + BCL_EXCLUSION_NOTE, "warn", wrap=True)
@@ -606,10 +606,10 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
         r += 1
         cols_rv = [c for c in ["scenario", "layer", "target", "multiplier", "status", "driver", "detail", "drivers"] if c in rv.columns]
         r = df_table(w, r, 1, rv[cols_rv], formats={"multiplier": "0.0000"}) + 2
-    # ---- monetisation channels
-    mo = I.get("ilst_monetisation")
+    # ---- monetization channels
+    mo = I.get("ilst_monetization")
     if mo is not None:
-        w.section(r, "5. Monetisation and funding channels used (engine; haircuts and daily caps ILLUSTRATIVE)", 10)
+        w.section(r, "5. Monetization and funding channels used (engine; haircuts and daily caps ILLUSTRATIVE)", 10)
         r += 1
         r = df_table(w, r, 1, mo[[c for c in ["scenario", "layer", "channel", "pool", "priority", "haircut", "daily_cap_mv", "first_day", "mv_used", "proceeds", "pool_left_mv"] if c in mo.columns]],
                      formats={"haircut": F_PCT, "daily_cap_mv": F_USD, "mv_used": F_USD, "proceeds": F_USD, "pool_left_mv": F_USD}) + 2
@@ -655,7 +655,7 @@ def sheet_indicators(ctx: Ctx) -> None:
     T = inp.tables
     ws = ctx.wb.create_sheet("Indicators")
     w = Writer(ws)
-    w.title(f"Indicators - early-warning catalogue, thresholds, values and attribution, as of {inp.as_of}",
+    w.title(f"Indicators - early-warning catalog, thresholds, values and attribution, as of {inp.as_of}",
             f"Threshold set {inp.meta['threshold_set_version']} - ILLUSTRATIVE - UNCALIBRATED (sha256 {inp.meta['threshold_set_sha256'][:16]}...).",
             "Status by formula (column T) recomputes each status from the metrics (section 3) and the rules (section 2); column U checks it against the engine, "
             "and the Reconciliation tab repeats the check. Governed status is the engine's (an approved override can differ).")
@@ -702,7 +702,7 @@ def sheet_indicators(ctx: Ctx) -> None:
     # ---- 1. indicators
     w.section(5, "1. Catalog and as-of status (status recomputed by formula in column T)", 24)
     hdr = ["Indicator", "Name", "Category", "Formula (catalog)", "Formula in plain words", "Primary metric", "Value", "Prior value", "Computed status (engine)", "Governed status",
-           "Rule fired", "Top driver", "Green rule (catalogue)", "Amber rule", "Red rule", "Regulatory hook", "Source", "Metrics available",
+           "Rule fired", "Top driver", "Green rule (catalog)", "Amber rule", "Red rule", "Regulatory hook", "Source", "Metrics available",
            "Worst fired severity", "Status by formula", "Status check", "Value (engine)", "Extra availability metrics (config)",
            "Status before use limit (engine)"]
     w.header(6, 1, hdr)
@@ -744,9 +744,9 @@ def sheet_indicators(ctx: Ctx) -> None:
         ctx.rec("Indicators", f"{ind} status recomputed from its metrics and thresholds (before the use limit)", "D-99", A(S, "T", rr), raw, "text")
         if spec.get("primary_metric") in ("lcr", "nsfr"):
             ctx.rec("Indicators", f"{ind} value ({spec['primary_metric'].upper()}, linked to its formula tab)", "D-129", A(S, "G", rr), float(d["value"]), "ratio")
-    status_colours(ws, f"I{r0}:J{r1}")
-    status_colours(ws, f"T{r0}:T{r1}")
-    status_colours(ws, f"X{r0}:X{r1}")
+    status_colors(ws, f"I{r0}:J{r1}")
+    status_colors(ws, f"T{r0}:T{r1}")
+    status_colors(ws, f"X{r0}:X{r1}")
     pass_fail(ws, f"U{r0}:U{r1}")
     # ---- 2. threshold rules
     w.section(th_h - 1, "2. Threshold rules (ILLUSTRATIVE - UNCALIBRATED): metric value, fires?, status if fired", 15)
@@ -764,8 +764,8 @@ def sheet_indicators(ctx: Ctx) -> None:
                       f'IF($F{rr}=">", $K{rr}>$G{rr}, IF($F{rr}=">=", $K{rr}>=$G{rr}, $K{rr}=$G{rr})))))', "formula")
         w.put(rr, 14, f'=IF(NOT($M{rr}), "", IF(AND($C{rr}="BREACH", $H{rr}<>""), IF($L{rr}>=1, "BREACH", "RED"), $C{rr}))', "formula")
         w.put(rr, 15, f'=IF($N{rr}="", -1, ($N{rr}="AMBER")*1+($N{rr}="RED")*2+($N{rr}="BREACH")*3)', "formula", F_INT)
-    status_colours(ws, f"C{th0}:C{th1}")
-    status_colours(ws, f"N{th0}:N{th1}")
+    status_colors(ws, f"C{th0}:C{th1}")
+    status_colors(ws, f"N{th0}:N{th1}")
     # ---- 3. metrics
     w.section(m_h - 1, "3. Level and trend metrics behind the indicators (as-of date): LCR and NSFR link to their formula tabs; the rest are engine values", 6)
     w.header(m_h, 1, ["Indicator", "Metric", "Engine value", "Source", "Value used", "Check", "Counts for availability"])
@@ -827,7 +827,7 @@ def sheet_indicator_history(ctx: Ctx) -> None:
     w = Writer(ws)
     w.title("Indicator_History - status heat-map (dates x indicators) and overall EWS state per date",
             "Engine output (results/ews). Computed status per indicator; governed status differs only where an override was approved (see Review).",
-            "Colours: conditional formatting on the status words. Thresholds ILLUSTRATIVE - UNCALIBRATED.")
+            "Colors: conditional formatting on the status words. Thresholds ILLUSTRATIVE - UNCALIBRATED.")
     sh = T["ews_status_history"]
     sh = sh[sh["date"] <= inp.as_of]
     piv = sh.pivot_table(index="date", columns="indicator_id", values="status", aggfunc="first").sort_index()
@@ -846,7 +846,7 @@ def sheet_indicator_history(ctx: Ctx) -> None:
         for j, v in enumerate(row):
             w.put(r, 4 + j, _f(v), "engine")
     last = 5 + len(piv)
-    status_colours(ws, f"B6:{get_column_letter(3 + len(ids))}{last}")
+    status_colors(ws, f"B6:{get_column_letter(3 + len(ids))}{last}")
     w.widths([11, 12, 5] + [9] * len(ids))
     ws.freeze_panes = "D6"
     print_setup(ws, title_rows="5:5")
@@ -905,7 +905,7 @@ def status_detail(T: dict[str, pd.DataFrame], as_of: str) -> pd.DataFrame:
 
 
 def sheet_review(ctx: Ctx) -> None:
-    """Write the Review tab: queue for the as-of date and the sign-off log (synthetic examples labelled)."""
+    """Write the Review tab: queue for the as-of date and the sign-off log (synthetic examples labeled)."""
     inp = ctx.inp
     T = inp.tables
     ws = ctx.wb.create_sheet("Review")
@@ -978,7 +978,7 @@ def sheet_review(ctx: Ctx) -> None:
         q1 = r
         st_col = get_column_letter(qcols.index("review_state") + 1)
         ctx.ranges["review_state"] = rng("Review", st_col, q0, q1)
-        status_colours(ws, f"D{q0}:F{q1}")
+        status_colors(ws, f"D{q0}:F{q1}")
         r += 2
     w.put(r, 1, "Open review items (OPEN + AWAITING_2LOD)", "label_b")
     if "review_state" in ctx.ranges:
@@ -997,7 +997,7 @@ def sheet_review(ctx: Ctx) -> None:
     r += 1
     for j, k in enumerate(("overall_state", "breach_type", "escalation_tier", "notify", "authority")):
         w.put(r, 1 + j, _f(o.get(k)), "engine", wrap=k in ("notify", "authority"))
-    status_colours(ws, f"A{r}")
+    status_colors(ws, f"A{r}")
     ws.row_dimensions[r].height = 30
     r += 1
     w.put(r, 1, "Breach type blank: the overall state is not BREACH. Types (D-143): ACTUAL_BREACH carries the notification obligation; PROJECTED_BREACH and "
@@ -1014,10 +1014,10 @@ def sheet_review(ctx: Ctx) -> None:
                "override_note": "Override note"}
         s0 = r + 1
         r = df_table(w, r, 1, sd, headers=hdr, wrap_cols=("name", "override_note"))
-        status_colours(ws, f"C{s0}:D{r}")
+        status_colors(ws, f"C{s0}:D{r}")
         if "governed_status" in sd.columns:
             gc = get_column_letter(list(sd.columns).index("governed_status") + 1)
-            status_colours(ws, f"{gc}{s0}:{gc}{r}")
+            status_colors(ws, f"{gc}{s0}:{gc}{r}")
         r += 2
     # ---- explanations
     w.section(r, "C. Explanations for the as-of date (label state, drafter, C3 check results; drafts never change numbers or statuses)", 14)
@@ -1028,7 +1028,7 @@ def sheet_review(ctx: Ctx) -> None:
                              "payload_hash", "output_hash", "explanation_text"] if c in ex.columns]
         e0 = r + 1
         r = df_table(w, r, 1, ex[ecols])
-        status_colours(ws, f"B{e0}:B{r}")
+        status_colors(ws, f"B{e0}:B{r}")
         r += 1
         w.put(r, 1, "Full C3 check results per draft (checks_json) are in the audit log EXPLANATION_DRAFT records (Audit tab) and results/ews/explanations.csv.", "note")
         r += 2
@@ -1041,7 +1041,7 @@ def sheet_review(ctx: Ctx) -> None:
                              "comment"] if c in rl.columns]
         d0 = r + 1
         r = df_table(w, r, 1, rl[lcols])
-        status_colours(ws, f"J{d0}:K{r}")
+        status_colors(ws, f"J{d0}:K{r}")
         r += 2
     # ---- sign-off block
     w.section(r, "E. Sign-off (to be completed by hand or electronically)", 8)
@@ -1085,7 +1085,7 @@ def sheet_model_inventory(ctx: Ctx) -> None:
             w.put(rr, 1 + j, d[k], "engine", wrap=True)
         ws.row_dimensions[rr].height = 64
     r = r + len(sel) + 2
-    w.put(r, 1, "SR 10-6 pairing: behavioural run-off assumptions (MI-05, MI-06) - para 15 (behavioural assumptions, e.g. retail and brokered deposits, reasonable, "
+    w.put(r, 1, "SR 10-6 pairing: behavioral run-off assumptions (MI-05, MI-06) - para 15 (behavioral assumptions, e.g. retail and brokered deposits, reasonable, "
                 "documented and periodically approved); buffer and stress assumptions (MI-07, MI-08) - para 12 (target amounts of unencumbered liquid asset reserves) "
                 "and para 17 (horizons); SR 10-6 stress-testing paragraphs not recorded in spec 04 - UNVERIFIED.", "engine", wrap=True)
     ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=6)
@@ -1274,7 +1274,7 @@ def sheet_metadata(ctx: Ctx) -> None:
     rows = [("Workbook version", m["workbook_version"]), ("As-of date", inp.as_of), ("Generated (UTC)", m["generated_at_utc"]), ("Code version (git)", m["code_version"]),
             ("Firm", m["firm_name"]), ("Input snapshot SHA-256 (manifest)", m["snapshot_sha256"]), ("Manifest SHA-256", m["manifest_sha256"]), ("Synthetic seed", m["seed"]),
             ("EWS run id", m["ews_run_id"]), ("Threshold set version", m["threshold_set_version"]), ("Threshold set SHA-256", m["threshold_set_sha256"]),
-            ("Behavioural assumptions version", m["assumptions_version"]), ("Deposit band parameterisation", m["band_parameterisation_version"]),
+            ("Behavioral assumptions version", m["assumptions_version"]), ("Deposit band parameterization", m["band_parameterization_version"]),
             ("Audit head hash", m["audit_head"]), ("Engine re-run vs logged ratios_timeseries", "; ".join(inp.notes) or "identical (LCR, NSFR, wSTWF)")]
     w.header(4, 1, ["Key", "Value"])
     r = 5
@@ -1322,7 +1322,7 @@ def sheet_metadata(ctx: Ctx) -> None:
 
 
 def sheet_readme(ctx: Ctx) -> None:
-    """Write the README tab: purpose, tab guide, colour legend and disclaimers."""
+    """Write the README tab: purpose, tab guide, color legend and disclaimers."""
     inp = ctx.inp
     m = inp.meta
     ws = ctx.wb.create_sheet("README")
@@ -1341,7 +1341,7 @@ def sheet_readme(ctx: Ctx) -> None:
     r += 1
     ident = [("As-of date", inp.as_of), ("EWS run id", m["ews_run_id"]), ("Input snapshot SHA-256", m["snapshot_sha256"]), ("Code version (git)", m["code_version"]),
              ("Workbook version", m["workbook_version"]), ("Threshold set version", f"{m['threshold_set_version']} (ILLUSTRATIVE - UNCALIBRATED)"),
-             ("Behavioural assumptions version", m["assumptions_version"]), ("Generated (UTC)", m["generated_at_utc"])]
+             ("Behavioral assumptions version", m["assumptions_version"]), ("Generated (UTC)", m["generated_at_utc"])]
     for k, v in ident:
         w.put(r, 1, k, "label_b")
         w.put(r, 2, v, "engine")
@@ -1405,7 +1405,7 @@ def sheet_dashboard(ctx: Ctx) -> None:
     ov = T["ews_overall_history"]
     o = ov[ov["date"] == inp.as_of].iloc[0] if (ov["date"] == inp.as_of).any() else None
     w.title(f"Dashboard - liquidity early warning, as of {inp.as_of}", f"{inp.firm.name} - USD millions")
-    w.put(3, 1, "SYNTHETIC DATA - thresholds, shocks and behavioural rates ILLUSTRATIVE AND UNCALIBRATED - NOT FOR REGULATORY REPORTING", "warn")
+    w.put(3, 1, "SYNTHETIC DATA - thresholds, shocks and behavioral rates ILLUSTRATIVE AND UNCALIBRATED - NOT FOR REGULATORY REPORTING", "warn")
     r = 5
     w.section(r, "Headline", 5)
     r += 1
@@ -1461,7 +1461,7 @@ def sheet_dashboard(ctx: Ctx) -> None:
     w.put(r, 2, "=RECON_STATUS", "check")
     w.put(r, 3, "=RECON_MAX_USD_DIFF", "link", F_SCI)
     w.put(r, 5, "Reconciliation tab (C = largest USD difference)", "note")
-    status_colours(ws, f"B7:D{r}")
+    status_colors(ws, f"B7:D{r}")
     ws.conditional_formatting.add(f"D7:D{r}", _word_rule("BELOW TARGET", "FFEB9C", "9C5700"))
     ws.conditional_formatting.add(f"D7:D{r}", _word_rule("OK", "C6EFCE", "006100"))
     # ---- charts (below the headline, side by side)
@@ -1529,7 +1529,7 @@ def sheet_dashboard(ctx: Ctx) -> None:
         w.put(rr, 13, _f(x.get("cfp_trigger")), "engine")
         w.put(rr, 14, _f(x.get("override_note")), "engine", wrap=True)
     i1 = i0 + len(dash) - 1
-    status_colours(ws, f"D{i0}:E{i1} J{i0}:J{i1}")
+    status_colors(ws, f"D{i0}:E{i1} J{i0}:J{i1}")
     w.widths([44, 34, 16, 15, 15, 46, 26, 15, 22, 15, 12, 18, 12, 30])
     ws.freeze_panes = "A5"
     print_setup(ws)
@@ -1538,7 +1538,7 @@ def sheet_dashboard(ctx: Ctx) -> None:
 
 
 def _word_rule(word: str, bg: str, fg: str):
-    """Conditional format that colours cells equal to ``word`` (for example RED, AMBER)."""
+    """Conditional format that colors cells equal to ``word`` (for example RED, AMBER)."""
     from openpyxl.formatting.rule import CellIsRule
     from openpyxl.styles import Font, PatternFill
 

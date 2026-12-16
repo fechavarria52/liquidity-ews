@@ -39,7 +39,7 @@ Two **extension columns** that are *not* FR 2052a fields are allowed
 
 * ``record_id`` - unique row identifier within a snapshot table (needed to
   report rule matches per record);
-* ``counterparty_id`` - an anonymised synthetic single-name identifier on
+* ``counterparty_id`` - an anonymized synthetic single-name identifier on
   tables that carry a Counterparty field (spec 04 B.1, EWI-15). It must be
   dropped from any 2052a-shaped export (:func:`to_fr2052a_shape`).
 
@@ -140,7 +140,7 @@ def column_for(field_name: str) -> str:
 
 
 # Reading tip: ``@dataclass(frozen=True)`` is a decorator (a line starting with @
-# that adds behaviour) making the class a dataclass (a simple named container
+# that adds behavior) making the class a dataclass (a simple named container
 # for related fields) that cannot be changed after creation.
 @dataclass(frozen=True)
 class FieldSpec:
@@ -308,7 +308,7 @@ def _mandatory_relief(table: str, column: str, df: pd.DataFrame) -> pd.Series:
         unsettled = df["sub_product"].isin(["Unsettled - Regular Way", "Unsettled - Forward"]) if "sub_product" in df.columns else none
         return fs_set | unsettled
     if column == "collateral_class" and "product" in df.columns:
-        # Appendix II-c relief: product-level "Not Applicable" overrides the table colour.
+        # Appendix II-c relief: product-level "Not Applicable" overrides the table color.
         na = {pid for pid, r in vocab.products_by_pid().items() if r["collateral_class_required"] == "Not Applicable"}
         return df["product"].isin(na)
     return none

@@ -185,7 +185,7 @@ class Pos:
 
 @dataclass(frozen=True)
 class Seg:
-    """Behaviour of a segment of positions."""
+    """Behavior of a segment of positions."""
 
     kind: str  # deposit | term | level | commitment | security
     drift: float = 0.0  # daily log drift (deposit) or roll growth (term)
@@ -199,7 +199,7 @@ class Seg:
     draw: float = 0.0  # commitment daily draw rate at full stress intensity
 
 
-# Behaviour of each synthetic segment. Example: "dep_retail_unins" drifts up
+# Behavior of each synthetic segment. Example: "dep_retail_unins" drifts up
 # 0.006% a day in normal times and loses 8% cumulatively over the stress window at
 # severity 1. These describe the made-up bank only; the LCR run-off rates applied
 # to the same deposits come from reference/lcr_mapping.csv (Appendix VI).
@@ -433,7 +433,7 @@ class SyntheticBank:
 
         # ---------------- I.U: unsecured loans and placements (Risk Weight decimal)
         def loan(pid: str, total: float, n: int, cp: str, rw: float, tenor: tuple[int, int], seg: str = "loan", **kw: Any) -> list[Pos]:
-            """Add ``n`` loan positions totalling ``total`` (an asset; growth costs cash)."""
+            """Add ``n`` loan positions totaling ``total`` (an asset; growth costs cash)."""
             return add(pid, total, n, D(counterparty=cp, risk_weight=rw, **kw), seg, tenor, A)
 
         self.cards = loan("I.U.5", 12000, 1, "Retail", 1.0, (1, 1))
@@ -510,7 +510,7 @@ class SyntheticBank:
 
         # ---------------- O.D: deposits
         def dep(pid: str, total: float, n: int, cp: str, insured: str, seg: str, mat: Any = "open", side: str = L, **kw: Any) -> list[Pos]:
-            """Add ``n`` deposit positions (O.D) totalling ``total`` (a liability; growth brings cash)."""
+            """Add ``n`` deposit positions (O.D) totaling ``total`` (a liability; growth brings cash)."""
             sigma = kw.pop("sigma", 0.6)
             return add(pid, total, n, D(counterparty=cp, insured=insured, trigger=kw.pop("trigger", N), **kw), seg, mat, side, sigma=sigma)
 
@@ -1176,7 +1176,7 @@ def _comments(ent: str) -> pd.DataFrame:
         ("I.O", "I.O.9", None, "Synthetic: other contractual inflows are fee receivables from custody clients."),
         ("I.S", "I.S.6", None, "Synthetic: other secured loans (rehypothecatable) are term loans to an insurer secured by IG corporate bonds."),
         ("I.S", "I.S.8", None, "Synthetic: residential mortgages, CRE and auto loans secured by the financed property."),
-        ("I.U", "I.U.6", None, "Synthetic: C&I term loans, consumer instalment loans, fund finance and municipal loans."),
+        ("I.U", "I.U.6", None, "Synthetic: C&I term loans, consumer installment loans, fund finance and municipal loans."),
         ("O.W", "O.W.19", None, "Synthetic: other unsecured financing is a deferred purchase price payable."),
         ("O.D", "O.D.14", None, "Synthetic: third-party deposits placed by a fintech partner on behalf of retail customers."),
         ("O.D", "O.D.15", None, "Synthetic: official checks, money orders and merchant credits."),

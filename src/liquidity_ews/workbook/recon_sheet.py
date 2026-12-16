@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 
 from .calc_sheets import A, Ctx, rng
-from .styles import F_INT, F_PCT, F_SCI, F_USD, Writer, pass_fail, print_setup, protect, status_colours
+from .styles import F_INT, F_PCT, F_SCI, F_USD, Writer, pass_fail, print_setup, protect, status_colors
 
 #: Tolerances in sheet units. Amounts are USD millions, so one cent = 0.01 / 1e6 = 1e-8.
 TOL_USD = 1e-8
@@ -88,8 +88,8 @@ def sheet_reconciliation(ctx: Ctx) -> None:
     ctx.names["RECON_MAX_USD_DIFF"] = A("Reconciliation", "D", 7)
     ctx.refs["recon_rows"] = f"{r0}:{r1}"
     pass_fail(ws, f"D5 I{r0}:I{r1}")
-    # Status words compared as text (the Indicators rows) get the status colours (D-132).
-    status_colours(ws, f"E{r0}:F{r1}")
+    # Status words compared as text (the Indicators rows) get the status colors (D-132).
+    status_colors(ws, f"E{r0}:F{r1}")
     ws.auto_filter.ref = f"A{hr}:L{r1}"
     w.widths([6, 14, 52, 24, 18, 18, 12, 10, 9, 7, 10, 10])
     ws.freeze_panes = f"A{hr + 1}"

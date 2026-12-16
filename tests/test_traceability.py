@@ -134,7 +134,7 @@ def test_record_checks_tab_passes_and_flags_breaks(generated, tmp_path):
     wb3 = openpyxl.load_workbook(path)
     ws = wb3["Source_Rows"]
     pos = wb3["Positions"]  # the raw booking extract, in the same row order as Source_Rows (D-127)
-    pcol = next(c.column_letter for c in pos[5] if c.value == "Product code (product catalogue)")
+    pcol = next(c.column_letter for c in pos[5] if c.value == "Product code (product catalog)")
     rid3 = ws["B6"].value
     pos[f"{pcol}6"] = "PRD-9999"  # the record's first source row: the record itself changes
     # A later row of a record with several rows: the record keeps its fields, the row no longer matches them.

@@ -113,7 +113,7 @@ def use_limit_settings(settings: Mapping[str, Any] | None) -> dict[str, Any]:
             "remediation_date": u.get("remediation_date")}
 
 
-def catalogue() -> pd.DataFrame:
+def catalog() -> pd.DataFrame:
     """Return the indicator catalog (reference/indicators.csv): id, name, category and definition of each EWI."""
     cat = reference_data.load("indicators").copy()
     return cat
@@ -216,7 +216,7 @@ def evaluate(W: pd.DataFrame, ts: ThresholdSet) -> pd.DataFrame:
     Reading tip: ``g["status"].shift(1)`` inside ``groupby("indicator_id")`` takes
     the previous row of the same indicator, so each row sees yesterday's status.
     """
-    cat = catalogue().set_index("id")
+    cat = catalog().set_index("id")
     rows = []
     ids = ts.indicator_ids()
     for d, r in W.sort_index().iterrows():

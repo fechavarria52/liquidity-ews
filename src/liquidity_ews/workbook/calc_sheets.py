@@ -248,7 +248,7 @@ def sheet_config(ctx: Ctx) -> None:
 
 #: Colors of the limit status words (fill, font), so that a status that is not a pass never looks
 #: like one (Decision D-134). NOT TESTED is a finding (red fill); PLACEHOLDER and NOT APPROVED are
-#: amber; NOT AVAILABLE is grey like N/A.
+#: amber; NOT AVAILABLE is gray like N/A.
 LIMIT_WORDS = {
     LIM.WITHIN: ("C6EFCE", "006100"), LIM.BREACH: ("7F0000", "FFFFFF"), LIM.PLACEHOLDER: ("FFEB9C", "9C5700"),
     LIM.NOT_AVAILABLE: ("D9D9D9", "404040"), CONC.NOT_TESTED: ("FFC7CE", "9C0006"), LIM.APPROVED: ("C6EFCE", "006100"),
@@ -444,11 +444,11 @@ def _config_limits(ctx: "Ctx", w: Writer, r: int) -> int:
             ctx.rec("Limits 252.34(g)", f"{e['id']} status", "252.34(g)", A("Config", "N", rr), str(g["status"]), "text")
             ctx.rec("Limits 252.34(g)", f"{e['id']} approval state", "252.34(c)(5)", A("Config", "M", rr), str(g["approval_state"]), "text")
             ctx.rec("Limits 252.34(g)", f"{e['id']} escalation route", "252.34(g)", A("Config", "Q", rr), str(g["escalation"]), "text")
-            for col, key in (("O", "utilisation"), ("P", "headroom")):
+            for col, key in (("O", "utilization"), ("P", "headroom")):
                 v = g.get(key)
                 if v is not None and v == v and np.isfinite(float(v)):
-                    kind = "ratio" if key == "utilisation" or e.get("unit") == "share" else "usd"
-                    ctx.rec("Limits 252.34(g)", f"{e['id']} {'utilization' if key == 'utilisation' else key}", "252.34(g)", A("Config", col, rr), float(v), kind)
+                    kind = "ratio" if key == "utilization" or e.get("unit") == "share" else "usd"
+                    ctx.rec("Limits 252.34(g)", f"{e['id']} {'utilization' if key == 'utilization' else key}", "252.34(g)", A("Config", col, rr), float(v), kind)
     r1 = r0 + max(len(cfg.get("limits") or []), 1) - 1
     word_fills(ws, f"M{r0}:N{r1} R{r0}:S{r1}", LIMIT_WORDS)
     pass_fail(ws, f"T{r0}:T{r1}")
@@ -960,7 +960,7 @@ def _linked_amount(ctx: Ctx, w: Writer, r: int, c: int, d: dict, rows: dict[str,
 
 
 def _link_checks(ctx: Ctx, ws, sheet: str, check_col: int, r1: int, amount_col: str) -> None:
-    """Head the engine-value and check columns of a data tab, colour them, and register the check with the Reconciliation."""
+    """Head the engine-value and check columns of a data tab, color them, and register the check with the Reconciliation."""
     from .styles import pass_fail
 
     w = Writer(ws)

@@ -39,24 +39,24 @@ def _entry(**kw) -> dict:
     return e
 
 
-def test_ceiling_gives_hand_worked_utilisation_headroom_and_status():
+def test_ceiling_gives_hand_worked_utilization_headroom_and_status():
     """Proves that a 0.20 ceiling gives utilization 0.75 and headroom 0.05 at 0.15 (within) and 1.25 / -0.05 at 0.25 (breach)."""
     r = LIM.evaluate_value(0.15, 0.20, "max")
-    assert r["status"] == LIM.WITHIN and math.isclose(r["utilisation"], 0.75) and math.isclose(r["headroom"], 0.05)
+    assert r["status"] == LIM.WITHIN and math.isclose(r["utilization"], 0.75) and math.isclose(r["headroom"], 0.05)
     r = LIM.evaluate_value(0.25, 0.20, "max")
-    assert r["status"] == LIM.BREACH and math.isclose(r["utilisation"], 1.25) and math.isclose(r["headroom"], -0.05)
+    assert r["status"] == LIM.BREACH and math.isclose(r["utilization"], 1.25) and math.isclose(r["headroom"], -0.05)
     # Exactly at the ceiling is within the limit.
     assert LIM.evaluate_value(0.20, 0.20, "max")["status"] == LIM.WITHIN
     # A floor of 270 days with 250 days: utilization 270 / 250 = 1.08, headroom 250 - 270 = -20, breach.
     r = LIM.evaluate_value(250.0, 270.0, "min")
-    assert r["status"] == LIM.BREACH and math.isclose(r["utilisation"], 1.08) and math.isclose(r["headroom"], -20.0)
+    assert r["status"] == LIM.BREACH and math.isclose(r["utilization"], 1.08) and math.isclose(r["headroom"], -20.0)
 
 
 def test_blank_limit_is_placeholder_and_missing_metric_is_not_available():
     """Proves that a blank limit value is PLACEHOLDER (never a pass) and a missing metric is NOT AVAILABLE."""
     for blank in (None, "", float("nan")):
         r = LIM.evaluate_value(0.99, blank, "max")
-        assert r["status"] == LIM.PLACEHOLDER == "PLACEHOLDER: not approved" and np.isnan(r["utilisation"])
+        assert r["status"] == LIM.PLACEHOLDER == "PLACEHOLDER: not approved" and np.isnan(r["utilization"])
     assert LIM.evaluate_value(float("nan"), 0.2, "max")["status"] == LIM.NOT_AVAILABLE
 
 
@@ -84,7 +84,7 @@ def test_breach_is_logged_with_escalation_and_within_is_not(tmp_path):
     df = LIM.evaluate({"EWI-15|top1_share": 0.25, "EWI-16|m30_usd": 30000.0}, ls, "2026-12-10")
     by = df.set_index("limit_id")
     assert by.loc["LIM-T1", "status"] == LIM.BREACH and by.loc["LIM-T1", "approval_state"] == LIM.APPROVED
-    assert by.loc["LIM-T2", "status"] == LIM.WITHIN and math.isclose(by.loc["LIM-T2", "utilisation"], 0.75) and by.loc["LIM-T2", "approval_state"] == LIM.NOT_APPROVED
+    assert by.loc["LIM-T2", "status"] == LIM.WITHIN and math.isclose(by.loc["LIM-T2", "utilization"], 0.75) and by.loc["LIM-T2", "approval_state"] == LIM.NOT_APPROVED
     a = AuditLog(tmp_path / "audit")
     recs = LIM.log_breaches(df, a, ls, run_id="r1", actor="tester")
     assert len(recs) == 1
@@ -108,14 +108,14 @@ def test_duplicate_limit_ids_are_refused(tmp_path):
         LIM.load(_write(tmp_path, [_entry(), _entry()]))
 
 
-def test_example_file_is_labelled_illustrative_and_evaluates():
+def test_example_file_is_labeled_illustrative_and_evaluates():
     """Proves that the illustrative example file is labeled as not limits, keeps the shipped ids and gives evaluated statuses."""
     ex, ship = LIM.load(EXAMPLE), LIM.load()
     assert "NOT LIMITS" in ex.data["approval_status"] and "ILLUSTRATIVE" in ex.version
     assert [e["id"] for e in ex.limits] == [e["id"] for e in ship.limits]
     df = LIM.evaluate({"EWI-15|max_counterparty_type_share": 0.397289}, ex, "2026-12-10").set_index("limit_id")
     # 0.397289 against the illustrative 0.35: utilization 1.1351, headroom -0.0473.
-    assert df.loc["LIM-03", "status"] == LIM.BREACH and math.isclose(df.loc["LIM-03", "utilisation"], 0.397289 / 0.35)
+    assert df.loc["LIM-03", "status"] == LIM.BREACH and math.isclose(df.loc["LIM-03", "utilization"], 0.397289 / 0.35)
     assert df.loc["LIM-02", "approval_state"] == LIM.APPROVED and df.loc["LIM-01", "status"] == LIM.NOT_AVAILABLE
 
 

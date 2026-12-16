@@ -21,13 +21,13 @@ Background:
 
 The Model Validation Summary Report (step 3) found the 5-95% bands too narrow before the stress
 window (coverage 84-88% against the 90% target; the Kupiec lower-tail test rejects). The interim
-compensating control is an explicit, configurable **conservative parameterisation**: the empirical
+compensating control is an explicit, configurable **conservative parameterization**: the empirical
 residual quantiles are kept and both band offsets are multiplied away from the point forecast by
 ``baseline.band_inflation`` (m >= 1, :mod:`liquidity_ews.forecast.baseline`).
 
 :func:`choose_inflation` returns the smallest m on a grid (default step 0.05) for which the
 pre-stress coverage meets the target at **every** backtest horizon. The choice is made in-sample on the
-synthetic history, which is why it is a conservative parameterisation *pending empirical backtesting
+synthetic history, which is why it is a conservative parameterization *pending empirical backtesting
 against actual deposit outflow data*, not a calibration (issues log ISS-04, inventory MI-06).
 """
 
@@ -61,7 +61,7 @@ def backtest_metrics(panel: pd.DataFrame, settings: A.Settings, stress_start: st
     """All-segment backtest metrics by horizon and sample (all / pre-stress / stress window)."""
     bt = settings.section("backtest")
     b = baseline.run_baseline(panel, horizons=bt["horizons"], settings=settings)
-    v = backtest.attach_realised(b["baseline_forecasts"], panel)
+    v = backtest.attach_realized(b["baseline_forecasts"], panel)
     kw = dict(lower_q=float(settings.section("baseline")["lower_q"]), coverage_target=float(bt["coverage_target"]),
               escalate_below=float(bt["coverage_escalate_below"]), escalate_above=float(bt["coverage_escalate_above"]))
     parts = [backtest.metrics(v, **kw).assign(sample="all")]
@@ -108,15 +108,15 @@ def choose_inflation(panel: pd.DataFrame, settings: A.Settings, stress_start: st
 
 
 def comparison(panel: pd.DataFrame, settings: A.Settings, stress_start: str | None) -> pd.DataFrame:
-    """Before (m = 1, the step-3 parameterisation) / after (configured m) backtest results side by side."""
+    """Before (m = 1, the step-3 parameterization) / after (configured m) backtest results side by side."""
     m_after = float(settings.section("baseline").get("band_inflation", 1.0))
-    before = backtest_metrics(panel, with_baseline(settings, band_inflation=1.0), stress_start).assign(parameterisation="before (m=1.00)", band_inflation=1.0)
-    after = backtest_metrics(panel, settings, stress_start).assign(parameterisation=f"after (m={m_after:.2f})", band_inflation=m_after)
+    before = backtest_metrics(panel, with_baseline(settings, band_inflation=1.0), stress_start).assign(parameterization="before (m=1.00)", band_inflation=1.0)
+    after = backtest_metrics(panel, settings, stress_start).assign(parameterization=f"after (m={m_after:.2f})", band_inflation=m_after)
     wb = band_width(panel, with_baseline(settings, band_inflation=1.0), stress_start).assign(band_inflation=1.0)
     wa = band_width(panel, settings, stress_start).assign(band_inflation=m_after)
     out = pd.concat([before, after], ignore_index=True).merge(pd.concat([wb, wa]), on=["horizon", "band_inflation"], how="left")
     out = out.rename(columns={"rel_width": "median_rel_band_width_pre_stress"})
-    cols = ["parameterisation", "band_inflation", "sample", "horizon", "n_banded", "coverage", "coverage_target", "exceed_below_lower", "exceed_rate",
+    cols = ["parameterization", "band_inflation", "sample", "horizon", "n_banded", "coverage", "coverage_target", "exceed_below_lower", "exceed_rate",
             "kupiec_lr", "kupiec_pvalue", "kupiec_reject_5pct", "mape", "bias", "median_rel_band_width_pre_stress"]
     return out[cols]
 
@@ -147,9 +147,9 @@ def record_band_change(audit, forecast_yaml, previous_content: bytes, comparison
     cov = None
     if comparison_table is not None and not comparison_table.empty:
         pre = comparison_table[comparison_table["sample"] == "pre-stress"]
-        cov = [{"parameterisation": r.parameterisation, "horizon": int(r.horizon), "coverage": round(float(r.coverage), 4),
+        cov = [{"parameterization": r.parameterization, "horizon": int(r.horizon), "coverage": round(float(r.coverage), 4),
                 "kupiec_pvalue": round(float(r.kupiec_pvalue), 4), "exceed_rate": round(float(r.exceed_rate), 4)} for r in pre.itertuples()]
-    version = b.get("band_parameterisation_version", "BL-2026.12-v2-conservative")
+    version = b.get("band_parameterization_version", "BL-2026.12-v2-conservative")
     return audit.append(
         "ASSUMPTION_CHANGE", f"deposit_baseline band widening: band_inflation 1.00 -> {b.get('band_inflation')} ({version}) - {INTERIM_CONTROL_LABEL}"[:500],
         assumptions_version=version, actor=actor, actor_role=actor_role,

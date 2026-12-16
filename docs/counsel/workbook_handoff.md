@@ -21,9 +21,9 @@ D-109). Each entry names the sheet, the cells or formula and the exact change.
   "Buffer, governing (lower of discounted value and 30-day monetizable; engine)".
 - Recommended addition (keeps the independent check meaningful): two more columns per
   scenario row from `ilst_buffer`: `buffer_discounted_value` and
-  `buffer_monetisable_30d`, and make column I a formula `=MIN(Dv{r},Mv{r})` (where Dv
+  `buffer_monetizable_30d`, and make column I a formula `=MIN(Dv{r},Mv{r})` (where Dv
   and Mv are the new columns) when `buffer_basis` logic is
-  `lower_of_discounted_and_monetisable_30d`, so the governing figure is recomputed
+  `lower_of_discounted_and_monetizable_30d`, so the governing figure is recomputed
   rather than linked.
 - `ilst_buffer.csv` has three new columns: `buffer_discounted_value`,
   `surplus_discounted_value`, `buffer_basis`. Any sheet that reads the CSV by position

@@ -379,7 +379,7 @@ def cmd_forecast(args: argparse.Namespace) -> int:
     audit = _audit(args, data)
     from .controls import governance
 
-    gov = governance.register_governed_files(audit, [(settings.assumptions_path, "behavioural_assumptions", settings.raw["assumptions_version"]),
+    gov = governance.register_governed_files(audit, [(settings.assumptions_path, "behavioral_assumptions", settings.raw["assumptions_version"]),
                                                      (Path(args.settings) if args.settings else fa.DEFAULT_SETTINGS, "forecast_settings", settings.raw["assumptions_version"])],
                                              args.actor, args.reason)
     r = history.compute_date(data, firm, d)
@@ -396,7 +396,7 @@ def cmd_forecast(args: argparse.Namespace) -> int:
     summaries = []
     lsum = [lad["ladder_summary"].assign(scenario="contractual")]
     for sc in scen:
-        params = ladder.behavioural_parameters(snap, f_d, sc, settings, table, r.lcr)
+        params = ladder.behavioral_parameters(snap, f_d, sc, settings, table, r.lcr)
         bl = ladder.build_ladder(snap, f_d, hqla=r.lcr.hqla["hqla"], horizon=args.ladder_horizon, params=params, scenario=sc)
         _write({f"{k}_{sc}": v for k, v in bl.items() if k in ("ladder_detail", "ladder", "ladder_summary")}, out)
         lsum.append(bl["ladder_summary"])
@@ -406,7 +406,7 @@ def cmd_forecast(args: argparse.Namespace) -> int:
         for f in pr.findings:
             print(f"  [{sc}] [{f.severity}] {f.code}: {f.message}")
     with pd.option_context("display.width", 250, "display.max_columns", 30):
-        cols = ["scenario", "horizon", "cumulative_gap", "behavioural_cumulative_gap", "hqla", "gap_plus_hqla", "behavioural_gap_plus_hqla"]
+        cols = ["scenario", "horizon", "cumulative_gap", "behavioral_cumulative_gap", "hqla", "gap_plus_hqla", "behavioral_gap_plus_hqla"]
         print(pd.concat(lsum[1:], ignore_index=True)[cols].round(1).to_string(index=False))
     summ = pd.concat(summaries, ignore_index=True)
     summ.to_csv(out / "projection_summary.csv", index=False)
@@ -446,7 +446,7 @@ def cmd_backtest(args: argparse.Namespace) -> int:
     v["code_version"] = _git_sha()
     v["snapshot_sha256"] = v["origin_date"].map(sha)
     store = backtest.store_vintages(v, out / "forecast_vintages.csv")
-    v = backtest.attach_realised(store, panel)
+    v = backtest.attach_realized(store, panel)
     kw = dict(lower_q=float(settings.section("baseline")["lower_q"]), coverage_target=float(bt["coverage_target"]),
               escalate_below=float(bt["coverage_escalate_below"]), escalate_above=float(bt["coverage_escalate_above"]))
     m_all = backtest.metrics(v, **kw).assign(sample="all")
@@ -469,7 +469,7 @@ def cmd_backtest(args: argparse.Namespace) -> int:
         cmp_ = bc.comparison(panel, settings, stress["start"])
         cmp_.to_csv(out / "band_comparison.csv", index=False)
         print("band widening (interim compensating control IC-01), before / after:")
-        print(cmp_[cmp_["sample"] != "all"][["parameterisation", "sample", "horizon", "coverage", "exceed_rate", "kupiec_pvalue", "median_rel_band_width_pre_stress"]].round(4).to_string(index=False))
+        print(cmp_[cmp_["sample"] != "all"][["parameterization", "sample", "horizon", "coverage", "exceed_rate", "kupiec_pvalue", "median_rel_band_width_pre_stress"]].round(4).to_string(index=False))
     mon = b["baseline_monitor"]
     print(f"2-day band flags: {int(mon['flag'].sum())} segment-days; first flag date {mon.loc[mon['flag'], 'date'].min() if mon['flag'].any() else None}")
     from .controls.audit import hash_frames
@@ -510,7 +510,7 @@ def cmd_ilst(args: argparse.Namespace) -> int:
         print(f"Reg YY buffer: binding scenario {b['binding_scenario']}: need {b['need']:,.1f}, buffer {b['buffer']:,.1f}, {b['status'].lower()} {b['surplus']:,.1f}")
         wf = frames["ilst_waterfall"]
         w = wf[wf["through_day"] == 30]
-        rank = {"stock": 0, "contractual": 1, "behavioural": 2, "monetisation": 3, "management_action": 4, "result": 5}
+        rank = {"stock": 0, "contractual": 1, "behavioral": 2, "monetization": 3, "management_action": 4, "result": 5}
         key = w.assign(r=w["line_type"].map(rank)).groupby("line").agg(r=("r", "min"), o=("order", "min")).sort_values(["r", "o"])
         w30 = w.pivot_table(index="line", columns=["scenario", "layer"], values="amount_usd", sort=False).reindex(key.index)
         print("30-day waterfall (USD mn; blank = line not in that layer):")

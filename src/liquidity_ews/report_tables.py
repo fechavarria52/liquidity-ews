@@ -228,9 +228,9 @@ def build_report_tables(as_of: str | dt.date, data_dir: str | Path | None = None
             ("threshold_set_sha256", meta.get("threshold_set_sha256")), ("threshold_calibration_status", meta.get("calibration_status")),
             ("stress_window_start", meta.get("stress_start")), ("overall_state", ov.get("overall_state")), ("escalation_tier", ov.get("escalation_tier")),
             ("cfp_stage_declared_by_system", "none - the system never declares a CFP stage"),
-            ("band_inflation", b.get("band_inflation")), ("band_parameterisation_version", b.get("band_parameterisation_version")),
+            ("band_inflation", b.get("band_inflation")), ("band_parameterization_version", b.get("band_parameterization_version")),
             ("baseline_use_limit", json.dumps(_use_limit_setting(), default=str)),
-            ("band_parameterisation_status", "interim compensating control / conservative parameterization pending empirical backtesting against actual deposit outflow data"),
+            ("band_parameterization_status", "interim compensating control / conservative parameterization pending empirical backtesting against actual deposit outflow data"),
             ("audit_head", str(chain)), ("generated_at_utc", dt.datetime.now(dt.timezone.utc).isoformat())]
     info += [(f"disclaimer_{i + 1}", t) for i, t in enumerate(DISCLAIMERS)]
     put("run_info", pd.DataFrame(info, columns=["key", "value"]).astype({"value": str}), "results/ews/ews_run.json, config, audit log")

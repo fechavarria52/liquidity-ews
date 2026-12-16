@@ -1,7 +1,7 @@
 """Cell styles of the workbook (EUC legend) and a small writer helper.
 
 Plain-English summary:
-    Defines the colours and number formats of each kind of cell, so a reviewer can
+    Defines the colors and number formats of each kind of cell, so a reviewer can
     tell at a glance which cells are inputs, formulas, links, pasted engine values,
     labels or checks; only input cells are unlocked. :class:`Writer` is a helper
     that writes cells with the right style. EUC means end-user computing.
@@ -15,7 +15,7 @@ Kinds (shown in the legend on the README tab):
 * ``link``    - a live formula that only pulls a result from another tab; green.
 * ``engine``  - a value written by the Python engine (system of record), pasted as a value; purple on lavender.
 * ``label``   - text, headings, cites and row labels (including numeric row labels such as days or factors).
-* ``check``   - a PASS / FAIL control formula (conditional colours).
+* ``check``   - a PASS / FAIL control formula (conditional colors).
 """
 
 from __future__ import annotations
@@ -71,16 +71,16 @@ LEGEND = [
     ("check", "PASS", "Control formula returning PASS / FAIL (green / red)."),
 ]
 
-def cf_fill(colour: str) -> PatternFill:
-    """A solid fill for a conditional format, with the colour set as both foreground and background.
+def cf_fill(color: str) -> PatternFill:
+    """A solid fill for a conditional format, with the color set as both foreground and background.
 
     Why: in a conditional format Excel paints a solid fill with its background
-    colour, while LibreOffice uses the foreground colour. Setting only the
+    color, while LibreOffice uses the foreground color. Setting only the
     foreground left Excel showing the cell's own fill (for example the light
     purple engine fill) under the status font, so white BREACH text could not be
     read (Felix, 2026-12-16; Decision D-132). Setting both works in both programs.
     """
-    return PatternFill(fill_type="solid", start_color=colour, end_color=colour)
+    return PatternFill(fill_type="solid", start_color=color, end_color=color)
 
 
 PASS_FILL = cf_fill("C6EFCE")
@@ -246,7 +246,7 @@ class Writer:
 
     def put(self, r: int, c: int, v: Any, kind: str = "label", fmt: str | None = None, wrap: bool = False, bold: bool = False,
             align: str | None = None, font_color: str | None = None):
-        """Write one cell with a kind (input, formula, link, engine, label, check) that sets its colour and lock status."""
+        """Write one cell with a kind (input, formula, link, engine, label, check) that sets its color and lock status."""
         cell = self.ws.cell(row=r, column=c)
         # Formulas are laid out like code, one nested function per line (D-125).
         cell.value = format_formula(_clean(v))
@@ -325,7 +325,7 @@ def protect(ws: Worksheet) -> None:
     p.selectUnlockedCells = False
 
 
-def status_colours(ws: Worksheet, rng: str) -> None:
+def status_colors(ws: Worksheet, rng: str) -> None:
     """Conditional fills for EWS status words and PASS / FAIL in a range."""
     for word, (bg, fg) in STATUS_FILLS.items():
         ws.conditional_formatting.add(rng, CellIsRule(operator="equal", formula=[f'"{word}"'], fill=cf_fill(bg),
@@ -337,7 +337,7 @@ def word_fills(ws: Worksheet, rng: str, words: dict[str, tuple[str, str]]) -> No
     """Conditional fills for any status words in a range, each word with its own (fill, font) colors.
 
     Why: the limit statuses (for example "PLACEHOLDER: not approved" or
-    "NOT TESTED: no issuer data") are not EWS words, so :func:`status_colours`
+    "NOT TESTED: no issuer data") are not EWS words, so :func:`status_colors`
     does not color them; a status that is not a pass must never look like one
     (Decision D-134).
     Example: ``{"BREACH": ("7F0000", "FFFFFF")}`` paints BREACH white on dark red.
@@ -348,7 +348,7 @@ def word_fills(ws: Worksheet, rng: str, words: dict[str, tuple[str, str]]) -> No
 
 
 def pass_fail(ws: Worksheet, rng: str) -> None:
-    """Add conditional colours to a range: green for PASS, red for FAIL."""
+    """Add conditional colors to a range: green for PASS, red for FAIL."""
     ws.conditional_formatting.add(rng, CellIsRule(operator="equal", formula=['"PASS"'], fill=PASS_FILL, font=Font(name=FONT, color="006100", bold=True)))
     ws.conditional_formatting.add(rng, CellIsRule(operator="equal", formula=['"FAIL"'], fill=FAIL_FILL, font=Font(name=FONT, color="9C0006", bold=True)))
 
@@ -369,4 +369,4 @@ def print_setup(ws: Worksheet, landscape: bool = True, title_rows: str | None = 
         ws.print_title_rows = title_rows
 
 
-__all__ = ["Writer", "df_table", "protect", "status_colours", "word_fills", "pass_fail", "cf_fill", "print_setup", "LEGEND", "KINDS", "FormulaRule", "get_column_letter"]
+__all__ = ["Writer", "df_table", "protect", "status_colors", "word_fills", "pass_fail", "cf_fill", "print_setup", "LEGEND", "KINDS", "FormulaRule", "get_column_letter"]

@@ -8,7 +8,7 @@ Plain-English summary:
     fixture is built once and shared by every test, which keeps the suite fast.
 
 Reading tip: ``@pytest.fixture`` is a decorator (a line starting with @ that adds
-behaviour to the function below) that registers the function as a fixture.
+behavior to the function below) that registers the function as a fixture.
 
 Run it:
     ``PYTHONPATH=src python -m pytest -q`` (whole suite) or

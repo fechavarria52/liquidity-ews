@@ -141,7 +141,7 @@ SETTINGS_SPEC = M({
                                      "level": (S(enum=("L1", "L2A", "L2B")), True)})), True),
     "buffer": (M({"need_measure": (S(enum=("day30", "peak")), True), "concentration_limit": (N(0, 1), True),
                   "include_pledged_undrawn_hqla": (B(), True),
-                  "governing_value": (S(enum=("lower_of_discounted_and_monetisable_30d", "discounted_value")), True),
+                  "governing_value": (S(enum=("lower_of_discounted_and_monetizable_30d", "discounted_value")), True),
                   "exclude_payment_services_collateral": (B(), True), "payment_services_sub_products": (L(S(), 0), True)}), True),
     "reverse_stress": (M({"multiplier_max": (N(1, 1000), True), "tolerance": (N(1e-9, 0.1), True), "max_iter": (I(10, 1000), True)}), True),
     "hqla_sale_priority_post_action": (I(0, 1000), True),
@@ -171,7 +171,7 @@ SCENARIO_SPEC = M({
         "inflow_rollover": (M({"enabled": (B(), True), "segments": (L(M({**SEG_KEYS, "relend_share": (N(0, 1), True)}), 1), True),
                                "open_assets_inflow": (N(0, 1), True)}), True),
     }), True),
-    "hqla_monetisation": (M({"classes": (M({}, extra=M({"haircut": (N(0, 1), True), "daily_cap_mv": (N(0, None), True),
+    "hqla_monetization": (M({"classes": (M({}, extra=M({"haircut": (N(0, 1), True), "daily_cap_mv": (N(0, None), True),
                                                         "settlement_lag_days": (I(0, 30), True)})), True)}), True),
 })
 
@@ -430,9 +430,9 @@ def load_config(settings_path: str | Path | None = None) -> IlstConfig:
             probs.append(f"{st.path}: asset class {cname} is marked diversification_exempt but holds {bad}; only U.S. Treasury / agency / GSE classes "
                          f"{sorted(US_EXEMPT_COLLATERAL)} are exempt (12 CFR 252.35(b)(3)(v))")
     for s in scen:
-        mc = set(s.data["hqla_monetisation"]["classes"])
+        mc = set(s.data["hqla_monetization"]["classes"])
         if mc != classes:
-            probs.append(f"{s.path}: hqla_monetisation.classes {sorted(mc)} must equal settings.asset_classes {sorted(classes)}")
+            probs.append(f"{s.path}: hqla_monetization.classes {sorted(mc)} must equal settings.asset_classes {sorted(classes)}")
     for a in acts.data["actions"]:
         for c in a.get("classes", []):
             if c not in classes:

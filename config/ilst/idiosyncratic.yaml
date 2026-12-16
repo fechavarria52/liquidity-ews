@@ -64,7 +64,7 @@ modules:
       - {label: non-financial,             counterparty_group: NFWE,                     relend_share: 0.50}
       - {label: secured L1 / L2A lending,  tables: [I.S], collateral: L1,                relend_share: 0.0}
       - {label: other (catch-all; incl. FSE), relend_share: 0.0}
-hqla_monetisation:     # outright sales: haircut on market value, daily cap = market value sellable per day, settlement lag
+hqla_monetization:     # outright sales: haircut on market value, daily cap = market value sellable per day, settlement lag
   classes:
     L1_UST:   {haircut: 0.01, daily_cap_mv: 15000, settlement_lag_days: 1}
     L1_OTHER: {haircut: 0.03, daily_cap_mv: 2000,  settlement_lag_days: 1}

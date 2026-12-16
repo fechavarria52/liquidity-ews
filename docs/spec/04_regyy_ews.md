@@ -6,7 +6,7 @@ Document status: draft for owner review. Research cut-off is 2026-12-11.
 
 How to read this document:
 - **Part A (Research)** records what the primary sources say. Each item gives its citation, URL and the source's "current as of" date. The quoted wording comes from text-extraction tools: short quotes are verbatim, and everything else is a close paraphrase. Before any external use, check exact wording against the official PDF or eCFR text.
-- **Part B (Design)** contains the system designers' recommendations, labelled **DESIGN CHOICE**. They are not regulatory requirements. Every threshold is **illustrative**: the firm must calibrate it and the appropriate governance body must approve it before use.
+- **Part B (Design)** contains the system designers' recommendations, labeled **DESIGN CHOICE**. They are not regulatory requirements. Every threshold is **illustrative**: the firm must calibrate it and the appropriate governance body must approve it before use.
 - Anything not checked against a primary source is marked **UNVERIFIED**.
 
 Local reference copies already in `spec/`:
@@ -104,7 +104,7 @@ Related applicability under 12 CFR part 249 (local copy `part249.txt`, up to dat
 - (e)(1): produce "comprehensive cash-flow projections" covering assets, liabilities and off-balance-sheet exposures over short-term and long-term horizons. **Short-term projections are updated daily. Longer-term projections are updated at least monthly.**
 - (e)(2): the projection methodology must:
   - (i) include contractual maturities, intercompany transactions, new business, funding renewals, customer options and other potential events;
-  - (ii) rest on "reasonable assumptions" about the behaviour of assets, liabilities and off-balance-sheet exposures;
+  - (ii) rest on "reasonable assumptions" about the behavior of assets, liabilities and off-balance-sheet exposures;
   - (iii) identify and quantify discrete and cumulative cash-flow mismatches across time periods;
   - (iv) be sufficiently detailed, with analysis by business line, currency or legal entity "as appropriate".
 - (e)(3): the methodology and its assumptions must be documented and submitted to the risk committee.
@@ -145,7 +145,7 @@ Related applicability under 12 CFR part 249 (local copy `part249.txt`, up to dat
 - (h)(3), intraday: procedures must fit the firm's profile. For **GSIBs and Category II and III firms** they must address:
   - (i) daily gross inflows and outflows;
   - (ii) managing and transferring collateral for intraday credit;
-  - (iii) identifying and prioritising time-specific obligations;
+  - (iii) identifying and prioritizing time-specific obligations;
   - (iv) managing credit issued to customers;
   - (v) collateral and liquidity needed for payment systems.
 
@@ -171,7 +171,7 @@ Related applicability under 12 CFR part 249 (local copy `part249.txt`, up to dat
 - **(b) Buffer.**
   - (b)(1) and (b)(2): the buffer must cover the 30-day net stressed cash-flow need under each scenario.
   - (b)(3): it must consist of highly liquid assets that are unencumbered. Qualifying assets are cash, HQLA under 12 CFR 249.20, or other assets the Board accepts.
-  - Assets are haircut, held under the control of the liquidity function, shown to be monetisable, and diversified (cash and U.S. government, agency and GSE securities are exempt from the diversification requirement).
+  - Assets are haircut, held under the control of the liquidity function, shown to be monetizable, and diversified (cash and U.S. government, agency and GSE securities are exempt from the diversification requirement).
 
 #### A.1.4 FBO / IHC equivalents (12 CFR 252.156 and 252.157)
 
@@ -229,13 +229,13 @@ Sources:
 |---|---|
 | 12 | Policies should set quantitative targets and qualitative guidelines covering: "Cash flow projections that include discrete and cumulative cash flow mismatches or gaps"; "Target amounts of unencumbered liquid asset reserves"; liquid asset coverage ratios and unstable-liability measures; asset and funding concentrations (single providers, market segments, brokered deposits, maturities, currencies, geographies); and contingent liabilities such as unfunded commitments. |
 | 13 | Reporting goes to senior management at least monthly and to the board at least quarterly. |
-| 15 | Time buckets "may be daily for very short timeframes out to weekly, monthly, and quarterly". Behavioural assumptions, for example for retail and brokered deposits, should be reasonable, documented and periodically approved. |
+| 15 | Time buckets "may be daily for very short timeframes out to weekly, monthly, and quarterly". Behavioral assumptions, for example for retail and brokered deposits, should be reasonable, documented and periodically approved. |
 | 17 | Vulnerabilities are assessed intraday, day-to-day, weekly, monthly, up to one year and beyond one year. |
 | 19 | Collateral positions are calculated "in a timely manner" and monitored by legal entity, jurisdiction and currency. |
 | 20 | Reports include cash-flow gaps, concentrations, key assumptions, **early-warning indicators**, funding availability and collateral usage. |
 | 21–23 | Liquidity is monitored across currencies, legal entities and business lines. |
 | 24 | Firms should "actively manage their intraday liquidity positions". |
-| 25–28 | Funding should be diversified, with limits by counterparty, secured versus unsecured funding, instrument, securitisation vehicle and geographic market. |
+| 25–28 | Funding should be diversified, with limits by counterparty, secured versus unsecured funding, instrument, securitization vehicle and geographic market. |
 | 35 | Management "should monitor for potential liquidity stress events by using early-warning indicators and event triggers". The CFP should "delineate the various levels of stress severity" and "identify the different stages for each type of event". Communication and reporting should become more frequent and detailed as stress intensifies. |
 | 36–38 | Communication with stakeholders; contractual event triggers, including in brokered-deposit and derivatives documents; margin and collateral calls on secured funding. |
 | 39–40 | CFP testing, including operational simulations. |
@@ -262,7 +262,7 @@ Sources:
 
 Points relevant to the design:
 - Firms should maintain "actionable contingency funding plans that consider a range of possible stress scenarios".
-- The addendum notes that 2023 deposit outflows were "unprecedented" in "level and speed", and that depositor behaviour can change "sometimes without warning".
+- The addendum notes that 2023 deposit outflows were "unprecedented" in "level and speed", and that depositor behavior can change "sometimes without warning".
 - Firms should "regularly test any contingency borrowing lines", and should know the counterparties, contacts and collateral needed for contingency funding, including the operational challenges of moving collateral.
 - Contingency lines may become unavailable under stress, so firms should keep "a range of contingency funding sources".
 - Plans should be reviewed more often when conditions or strategy change. A firm that shifts toward "less stable funding" should consider whether it needs more contingency capacity.
@@ -273,7 +273,7 @@ Related: on 2025-07-28 the OCC published a Paperwork Reduction Act notice that r
 
 #### A.2.3 Basel "Principles for Sound Liquidity Risk Management and Supervision" (Sept 2008)
 
-- SR 10-6 ¶1 and footnote 9 cite the Basel Principles. The policy statement says it is harmonised with them "where appropriate" (verified in the Federal Register text above).
+- SR 10-6 ¶1 and footnote 9 cite the Basel Principles. The policy statement says it is harmonized with them "where appropriate" (verified in the Federal Register text above).
 - **UNVERIFIED:** the Basel early-warning indicator list itself (Principle 11 and its supporting paragraph). The source, bis.org, is outside the permitted official-source list and was not fetched.
 - From memory only, and **not to be relied on**, the list is understood to include:
   - rapid asset growth funded by volatile liabilities;
@@ -347,7 +347,7 @@ Points:
 
 These are interpretations, not legal conclusions.
 - The **deterministic ratio engine** (the 2052a build and the LCR/NSFR rule arithmetic) is arguably "deterministic rule-based" and so outside the model definition. It still needs the controls of 252.35(a)(7)(iii) and SR 10-6 ¶41–42: reconciliation, change control and independent review.
-- The **statistical forecast** (the deposit baseline and behavioural overlays) is a model within SR 26-2. It needs an inventory entry, documentation, validation and backtesting.
+- The **statistical forecast** (the deposit baseline and behavioral overlays) is a model within SR 26-2. It needs an inventory entry, documentation, validation and backtesting.
 - The **LLM explanation drafter** falls outside SR 26-2 because it is generative AI. Supervisors nonetheless expect governance, and the CFP monitoring and reporting function it supports is required by 252.34(f)(2)(iii).
   - Treat the LLM as a controlled tool: it has no authority over any number or status, and a human approves every output.
 - **No current official end-user computing (EUC) or spreadsheet guidance was found** on the permitted sites in this search. **UNVERIFIED** whether any exists, for example in an examination manual.
@@ -357,12 +357,12 @@ These are interpretations, not legal conclusions.
 
 ## Part B — Design (DESIGN CHOICES: not regulation)
 
-### B.1 Indicator catalogue
+### B.1 Indicator catalog
 
-The full catalogue, 25 indicators, is in `indicators.csv`.
+The full catalog, 25 indicators, is in `indicators.csv`.
 
 Conventions:
-- **DESIGN CHOICE.** Indicators are computed from the engine's normalised 2052a tables for each as-of date `t`, plus the stored snapshot history.
+- **DESIGN CHOICE.** Indicators are computed from the engine's normalized 2052a tables for each as-of date `t`, plus the stored snapshot history.
 - `Σ T[filter]` means the sum of the `Market Value` field (or `Maturity Amount`, where that is the relevant field) over table T with the filter applied.
 - Buckets: `B(≤k)` is the set of buckets Open, Day 1 … Day k.
 - `Δ1d`, `Δ5d` and `Δ20d` are changes against the snapshots at t−1, t−5 and t−20 business days.
@@ -370,11 +370,11 @@ Conventions:
 - Each indicator receives the **worst status** of its rules, evaluated in the order red, amber, green. Rules combine **level** and **trend** tests.
 - **All thresholds are illustrative placeholders.** The firm must calibrate them, for example against its risk tolerance, its stress test results and the historical distribution, and the body named in the limit framework must approve them. Under 252.34(c)(5), senior management sets the limits. The ALCO or risk committee approves the tolerance-linked levels.
 - Firm-category switches:
-  - For a Category IV firm with wSTWF below $50bn, EWI-01 to EWI-04 run as **internal, non-regulatory** metrics, labelled "LCR-equivalent".
+  - For a Category IV firm with wSTWF below $50bn, EWI-01 to EWI-04 run as **internal, non-regulatory** metrics, labeled "LCR-equivalent".
   - The specific concentration, maturity and OBS limit indicators (EWI-14 to EWI-17 and EWI-24) are **mandatory as limits** for Category I–III firms (252.34(g)(2)). For Category IV firms they are monitoring metrics.
-- **Market-based indicators are out of scope for 2052a but recommended as manual or optional feeds:** CDS and debt spreads, equity price, rating outlook, negative press. These are the ones named in SR 10-6 ¶35. The catalogue reserves EWI-X1 to EWI-X4 for them in a later phase. They are not included in the CSV.
+- **Market-based indicators are out of scope for 2052a but recommended as manual or optional feeds:** CDS and debt spreads, equity price, rating outlook, negative press. These are the ones named in SR 10-6 ¶35. The catalog reserves EWI-X1 to EWI-X4 for them in a later phase. They are not included in the CSV.
 
-Summary of the catalogue:
+Summary of the catalog:
 
 | ID | Name | Category |
 |---|---|---|
@@ -405,7 +405,7 @@ Summary of the catalogue:
 | EWI-25 | Intraday proxy and trapped legal-entity liquidity | Intraday / legal entity |
 
 Data extension (**DESIGN CHOICE**):
-- The synthetic position data carries an internal `counterparty_id` (anonymised). It is used only for EWI-15's top-single-name metric, which supports 252.34(g)(2)(i).
+- The synthetic position data carries an internal `counterparty_id` (anonymized). It is used only for EWI-15's top-single-name metric, which supports 252.34(g)(2)(i).
 - `counterparty_id` is not a 2052a field. It is excluded from any 2052a-shaped export.
 
 ### B.2 Short-term forecast approach
@@ -414,7 +414,7 @@ Data extension (**DESIGN CHOICE**):
 
 #### B.2.1 Contractual ladder
 
-1. For each as-of date `t`, aggregate the inflows (I.U, I.S, I.O; I.A where it is monetisable) and outflows (O.W, O.S, O.D, O.O) by [Maturity Bucket] and currency. Forward starts are placed in their [Forward Start Bucket].
+1. For each as-of date `t`, aggregate the inflows (I.U, I.S, I.O; I.A where it is monetizable) and outflows (O.W, O.S, O.D, O.O) by [Maturity Bucket] and currency. Forward starts are placed in their [Forward Start Bucket].
 2. Map the buckets to forecast days:
    - Open = day 0, which is the overnight / demand position.
    - Day k = day k.
@@ -422,7 +422,7 @@ Data extension (**DESIGN CHOICE**):
    - For Category IV firms with collapsed buckets (Appendix IV-b(3)), only the reported granularity is shown. The ladder must not imply precision the data does not contain.
 3. Produce the discrete and cumulative gaps for each day 0–90, as required by 252.34(e)(2)(iii). The summary buckets are O/N, 7d, 30d and 90d.
 
-#### B.2.2 Behavioural overlays
+#### B.2.2 Behavioral overlays
 
 Overlays are kept in a versioned, owner-approved **assumptions table** with one row per product × counterparty × insured flag × scenario. Each row holds:
 - the run-off rate per day, or a cumulative curve;
@@ -450,7 +450,7 @@ The 30-day and 90-day projections are roll-forward simulations:
 
 #### B.2.4 Statistical baseline for deposit balances
 
-- Each deposit segment (O.D product × counterparty × insured) is modelled on log balances from the daily snapshots.
+- Each deposit segment (O.D product × counterparty × insured) is modeled on log balances from the daily snapshots.
 - Baseline: a median-of-same-weekday seasonal naive forecast, plus an exponentially weighted (EWMA) drift.
 - Prediction intervals come from empirical residual quantiles (5% and 95%) over a rolling 250-day window.
 - A deliberately simple, explainable model was chosen over ML. It can be implemented in Excel with `MEDIAN`, `PERCENTILE` and `EXP`.
@@ -459,18 +459,18 @@ The 30-day and 90-day projections are roll-forward simulations:
 
 #### B.2.5 Backtesting (SR 26-2 outcomes analysis)
 
-- **Daily.** Store each forecast vintage (as-of date, horizon, segment, point estimate, quantiles and assumption version) and compare it with the realised balances at t+1, t+5, t+20 and t+30.
+- **Daily.** Store each forecast vintage (as-of date, horizon, segment, point estimate, quantiles and assumption version) and compare it with the realized balances at t+1, t+5, t+20 and t+30.
 - **Metrics:**
   - mean absolute percentage error (MAPE) and bias by segment and horizon;
   - interval coverage (the share of outcomes inside the 5–95% band, against a target of 90%);
   - a Kupiec-style proportion test on exceedances below the 5% quantile.
 - **Monthly report.** Escalate to the model owner and validator when coverage is below 80% or above 98%, or when absolute bias exceeds the tolerance, for 2 consecutive months. These limits are illustrative.
-- Ladder realism check: compare the projected cumulative gap with the realised one for each bucket.
+- Ladder realism check: compare the projected cumulative gap with the realized one for each bucket.
 
 #### B.2.6 Reproducibility
 
 - Every run records:
-  - the input snapshot hash (SHA-256 of the normalised tables);
+  - the input snapshot hash (SHA-256 of the normalized tables);
   - the assumptions version;
   - the code version (git SHA);
   - the configuration (firm category, entity scope);
@@ -506,7 +506,7 @@ Driver attribution is **deterministic** and is computed before the LLM is invoke
 #### B.3.3 AI explanation: allowed inputs and restrictions
 
 **Allowed inputs:**
-- the indicator definition (from the catalogue);
+- the indicator definition (from the catalog);
 - the current and prior values;
 - the status and the rule that fired;
 - the threshold values;
@@ -560,7 +560,7 @@ The sign-off log is append-only, hash-chained, and has no update or delete opera
 - `final_explanation_text`, `explanation_version`, `edited_by_human` (Y/N)
 - `reviewer_id`, `reviewer_role`, `decision` (acknowledge / edit / escalate / override / rerun), `reason_code`, `comment`, `decision_timestamp_utc`
 - `governed_status`, `override_expiry`, `approver_id` (2nd line, for overrides and red flags), `approval_timestamp_utc`
-- `escalation_tier`, `escalated_to`, `cfp_stage_recommended` (human-entered), `cfp_stage_declared` (by the authorised body only), `notification_refs` (for example a regulatory notification ticket)
+- `escalation_tier`, `escalated_to`, `cfp_stage_recommended` (human-entered), `cfp_stage_declared` (by the authorized body only), `notification_refs` (for example a regulatory notification ticket)
 - `sla_due`, `sla_met` (Y/N)
 
 #### B.3.6 Escalation tiers mapped to CFP stages
@@ -591,7 +591,7 @@ All mappings below are illustrative and must align with the firm's approved CFP,
 | C8 | Model risk: the forecast is in the model inventory, validated and backtested monthly; the LLM is in the AI/tool inventory under a non-model governance standard | Validation report; backtest pack |
 | C9 | Periodic review: thresholds recalibrated at least annually, in line with the tolerance approval (252.34(a)(1)(i)); independent review at least annually (252.34(d)) | Calibration memo; internal audit or independent review report |
 | C10 | Excel output controls: the workbook is generated by code, with protected sheets, an embedded run_id and hash, no manual inputs except those on a designated, logged input sheet, and a published version that is read-only | Workbook metadata; file hash in the log |
-| C11 | Access control and data minimisation for the LLM: no counterparty identifiers; approved endpoint only | Configuration review; data flow diagram |
+| C11 | Access control and data minimization for the LLM: no counterparty identifiers; approved endpoint only | Configuration review; data flow diagram |
 | C12 | Reporting to senior management and the board at the required frequencies (252.34(a)(1)(ii) and (c)(2); SR 10-6 ¶13) | Report distribution log |
 
 ### B.4 Decisions needed from the owner

@@ -133,7 +133,7 @@ def expected(tnco):
     }
 
 
-def test_every_catalogue_indicator_on_hand_built_inputs(hand):
+def test_every_catalog_indicator_on_hand_built_inputs(hand):
     """Proves that all 25 catalog indicators equal the values worked out by hand for a small book."""
     M, C, tnco = hand
     exp = expected(tnco)
@@ -181,7 +181,7 @@ def _row(**kv):
     return {col(*k.split("__")): v for k, v in kv.items()}
 
 
-def test_threshold_set_is_versioned_hashed_and_labelled(ts):
+def test_threshold_set_is_versioned_hashed_and_labeled(ts):
     """Proves that the threshold file has a version, a 64-character SHA-256 hash and the UNCALIBRATED label."""
     assert ts.version and len(ts.sha256) == 64
     assert "UNCALIBRATED" in ts.data["calibration_status"]

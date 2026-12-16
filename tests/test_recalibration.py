@@ -82,7 +82,7 @@ def test_only_a_pass_on_actual_data_may_lift(monkeypatch):
     assert not fail["may_lift"] and "fails the backtest criterion at horizon(s) 1, 5, 20, 30" in fail["conclusion"]
 
 
-def test_recalibrate_command_writes_a_labelled_report_and_never_changes_the_setting(generated, tmp_path):
+def test_recalibrate_command_writes_a_labeled_report_and_never_changes_the_setting(generated, tmp_path):
     """Proves that baseline-recalibrate on the synthetic snapshots writes a SYNTHETIC-labeled report, says MAY NOT BE LIFTED, logs an ENGINE_RUN and leaves thresholds.yaml unchanged."""
     data, _ = generated
     before = (ROOT / "config" / "thresholds.yaml").read_bytes()

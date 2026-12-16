@@ -68,7 +68,7 @@ def cmd_limits(args: argparse.Namespace) -> int:
     print(f"limits {ls.version} ({ls.data.get('approval_status')}) on {df['date'].nunique()} date(s) -> {out}; {len(recs)} LIMIT_BREACH audit record(s)")
     last = df[df["date"] == date]
     with pd.option_context("display.width", 220, "display.max_colwidth", 50):
-        print(last[["limit_id", "label", "metric_value", "limit_value", "utilisation", "headroom", "status", "approval_state"]].to_string(index=False))
+        print(last[["limit_id", "label", "metric_value", "limit_value", "utilization", "headroom", "status", "approval_state"]].to_string(index=False))
     return 0
 
 

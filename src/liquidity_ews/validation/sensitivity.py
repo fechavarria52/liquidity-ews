@@ -67,7 +67,7 @@ from ..config import FirmConfig
 from ..ilst import engine as E, run as IR, schema
 
 # Expected direction labels. "switch" means no expected sign (a methodology choice).
-ADVERSE, FAVOURABLE, NEUTRAL = "adverse", "favourable", "switch"
+ADVERSE, FAVORABLE, NEUTRAL = "adverse", "favorable", "switch"
 # Survival reported as ">365" (beyond the 365-day ILST horizon) is counted as 366 days
 # so that changes can be computed as numbers.
 NONE_DAYS = 366  # survival beyond the 365-day horizon
@@ -215,8 +215,8 @@ def _ilst_haircut(level: str, d: float) -> Callable[[dict], None]:
     def f(doc: dict) -> None:
         """Edit the monetization classes of one scenario document in place."""
         for c in ILST_CLASS_LEVEL[level]:
-            if c in doc["hqla_monetisation"]["classes"]:
-                k = doc["hqla_monetisation"]["classes"][c]
+            if c in doc["hqla_monetization"]["classes"]:
+                k = doc["hqla_monetization"]["classes"][c]
                 k["haircut"] = float(np.clip(k["haircut"] + d, 0.0, 1.0))
     return f
 
@@ -247,19 +247,19 @@ def default_sensitivities(shock: float = 0.10, haircut_pp: float = 0.05) -> list
     out = [
         S(f"DEP_RUNOFF_+{pct}", "deposit run-off", f"deposit (O.D) LCR outflow rates and ILST decay curves x(1+{pct}); NSFR O.D unstable share x(1+{pct})", ADVERSE,
           matches=_funding(("O.D",), shock), ilst=_curves("deposit_decay", shock)),
-        S(f"DEP_RUNOFF_-{pct}", "deposit run-off", f"same, x(1-{pct})", FAVOURABLE, matches=_funding(("O.D",), -shock), ilst=_curves("deposit_decay", -shock)),
+        S(f"DEP_RUNOFF_-{pct}", "deposit run-off", f"same, x(1-{pct})", FAVORABLE, matches=_funding(("O.D",), -shock), ilst=_curves("deposit_decay", -shock)),
         S(f"WHOLESALE_+{pct}", "wholesale rollover", f"wholesale (O.W, O.S) LCR outflow rates and ILST rollover-failure curves x(1+{pct}); NSFR unstable share x(1+{pct})", ADVERSE,
           matches=_funding(("O.W", "O.S"), shock), ilst=_curves("wholesale_rollover", shock)),
-        S(f"WHOLESALE_-{pct}", "wholesale rollover", f"same, x(1-{pct})", FAVOURABLE, matches=_funding(("O.W", "O.S"), -shock), ilst=_curves("wholesale_rollover", -shock)),
+        S(f"WHOLESALE_-{pct}", "wholesale rollover", f"same, x(1-{pct})", FAVORABLE, matches=_funding(("O.W", "O.S"), -shock), ilst=_curves("wholesale_rollover", -shock)),
         S(f"INFLOW_-{pct}", "inflow rates", f"LCR inflow rates x(1-{pct}); ILST share of maturing loans received x(1-{pct})", ADVERSE,
           matches=_inflows(-shock), ilst=_relend(-shock), affects=("LCR", "ILST")),
-        S(f"INFLOW_+{pct}", "inflow rates", f"same, x(1+{pct})", FAVOURABLE, matches=_inflows(shock), ilst=_relend(shock), affects=("LCR", "ILST")),
+        S(f"INFLOW_+{pct}", "inflow rates", f"same, x(1+{pct})", FAVORABLE, matches=_inflows(shock), ilst=_relend(shock), affects=("LCR", "ILST")),
     ]
     pp = f"{haircut_pp * 100:.0f}pp"
     for lvl in ("L1", "L2A", "L2B"):
         out.append(S(f"HAIRCUT_{lvl}_+{pp}", "HQLA haircut", f"{lvl} haircut +{pp} (LCR factor and ILST monetization haircut)", ADVERSE,
                      matches=_haircut(lvl, haircut_pp), ilst=_ilst_haircut(lvl, haircut_pp), affects=("LCR", "ILST")))
-        out.append(S(f"HAIRCUT_{lvl}_-{pp}", "HQLA haircut", f"{lvl} haircut -{pp} (clipped at 0)", FAVOURABLE,
+        out.append(S(f"HAIRCUT_{lvl}_-{pp}", "HQLA haircut", f"{lvl} haircut -{pp} (clipped at 0)", FAVORABLE,
                      matches=_haircut(lvl, -haircut_pp), ilst=_ilst_haircut(lvl, -haircut_pp), affects=("LCR", "ILST")))
     out += [
         S("OAP_CATEGORY_100PCT", "OAP / category switch", "avg wSTWF set to $80bn: Category III >= $75bn -> OAP and RSF adjustment 100% (85% today)", ADVERSE,
@@ -369,7 +369,7 @@ def run_sensitivities(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, cf
                 continue
             if s.direction == ADVERSE and d > 1e-9:
                 bad.append(k)
-            if s.direction == FAVOURABLE and d < -1e-9:
+            if s.direction == FAVORABLE and d < -1e-9:
                 bad.append(k)
         row["direction_ok"] = not bad
         row["direction_violations"] = ";".join(bad)

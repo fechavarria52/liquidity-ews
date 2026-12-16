@@ -195,7 +195,7 @@ def derive(W: pd.DataFrame, settings: Mapping[str, Any] | None = None, baseline_
 
 
 def baseline_flags(W: pd.DataFrame, settings: Any = None) -> pd.DataFrame:
-    """Deposit-baseline flags (B.2.4) on the EWI-09 and EWI-11 aggregate balances, with the governed band parameterisation.
+    """Deposit-baseline flags (B.2.4) on the EWI-09 and EWI-11 aggregate balances, with the governed band parameterization.
 
     ``band_flag``: actual below the 1-day-ahead lower band on 2 consecutive days; ``band_breach_low``:
     below it today; ``band_breach_extreme``: below the extreme (1%) lower band. NaN before the baseline has

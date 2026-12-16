@@ -1,4 +1,4 @@
-"""Short-term forecast layer (spec 04 Part B.2): ladder, behavioural assumptions, projection, deposit baseline, backtest.
+"""Short-term forecast layer (spec 04 Part B.2): ladder, behavioral assumptions, projection, deposit baseline, backtest.
 
 Plain-English summary:
     This package (a folder of related modules) looks forward from today's
@@ -9,7 +9,7 @@ Plain-English summary:
 Modules:
 
 * :mod:`.ladder` - contractual cash-flow ladder day 0-90 (B.2.1);
-* :mod:`.assumptions` - versioned behavioural assumptions table and settings (B.2.2);
+* :mod:`.assumptions` - versioned behavioral assumptions table and settings (B.2.2);
 * :mod:`.projection` - roll-forward projected LCR (daily) and NSFR (weekly) re-using the ratio engines (B.2.3);
 * :mod:`.baseline` - statistical deposit baseline with empirical bands and the 2-day flag (B.2.4);
 * :mod:`.backtest` - forecast vintages, MAPE / bias / coverage / Kupiec test (B.2.5).

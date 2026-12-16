@@ -135,7 +135,7 @@ def recalibrate(panel: pd.DataFrame, label: str, settings: A.Settings | None = N
     m_before = float(b.get("band_inflation", 1.0))
     sample = "pre-stress" if stress_start else "all"
     # Step 1: the backtest with the parameters in force today.
-    before = BC.backtest_metrics(panel, st, stress_start).assign(parameterisation=f"before (current, m={m_before:.2f})", band_inflation=m_before)
+    before = BC.backtest_metrics(panel, st, stress_start).assign(parameterization=f"before (current, m={m_before:.2f})", band_inflation=m_before)
     # Step 2: re-estimate the band multiplier on this history: the smallest grid value whose
     # coverage meets the target at every horizon (band_calibration.choose_inflation).
     try:
@@ -144,7 +144,7 @@ def recalibrate(panel: pd.DataFrame, label: str, settings: A.Settings | None = N
     except ValueError as exc:
         m_after, grid_tab, note = m_before, pd.DataFrame(), f"no multiplier on the grid meets the coverage target ({exc}); 'after' keeps m={m_before:.2f}"
     after_st = BC.with_baseline(st, band_inflation=m_after)
-    after = BC.backtest_metrics(panel, after_st, stress_start).assign(parameterisation=f"after (re-estimated, m={m_after:.2f})", band_inflation=m_after)
+    after = BC.backtest_metrics(panel, after_st, stress_start).assign(parameterization=f"after (re-estimated, m={m_after:.2f})", band_inflation=m_after)
     # Step 3: the pass test on both, and the conclusion.
     crit_before, crit_after = criteria(before, st, sample), criteria(after, st, sample)
     passes = bool(len(crit_after) and crit_after["passes"].all())

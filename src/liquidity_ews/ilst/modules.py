@@ -1,4 +1,4 @@
-"""Behavioural shock modules of the ILST: pluggable components (deposit decay, wholesale rollover failure, inflow rollover, facility drawdown, collateral triggers), each with its own parameters.
+"""Behavioral shock modules of the ILST: pluggable components (deposit decay, wholesale rollover failure, inflow rollover, facility drawdown, collateral triggers), each with its own parameters.
 
 Plain-English summary:
     Each module models one way a stress hurts liquidity, applied only to the
@@ -39,7 +39,7 @@ Every module takes a severity ``multiplier`` m (reverse stress, sensitivities):
 rate-like parameters (cumulative run-off / failure / draw curves, re-lend shares,
 trigger run-off) are scaled ``min(1, m x value)``; amount-like parameters
 (downgrade collateral, MTM collateral, deliverables) are scaled ``m x value``.
-m = 1 is the configured scenario; m = 0 removes the behavioural shock.
+m = 1 is the configured scenario; m = 0 removes the behavioral shock.
 
 Closed forms (Excel-reproducible), with N the cumulative curve of a segment:
 
@@ -126,7 +126,7 @@ def assign_segments(recs: pd.DataFrame, segments: list[dict[str, Any]], module: 
 
 
 # Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
-# behaviour) making the class a dataclass (a simple named container for related fields).
+# behavior) making the class a dataclass (a simple named container for related fields).
 @dataclass
 class ModuleOutput:
     """A module's result: its cumulative signed adjustment per day and, optionally, per-record detail."""

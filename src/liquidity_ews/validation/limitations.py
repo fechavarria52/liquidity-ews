@@ -33,7 +33,7 @@ DECISIONS = ROOT / "docs" / "decisions.md"
 # "approximately". Reading tip: ``{key: value, ...}`` is a dict, a lookup table.
 KEYWORDS = {
     "approximation": "approximation", "approximat": "approximation", "not implemented": "not implemented", "cannot be tested": "not testable",
-    "not modelled": "not modelled", "not unwound": "not modelled", "illustrative": "illustrative / uncalibrated", "calibrat": "illustrative / uncalibrated",
+    "not modeled": "not modeled", "not unwound": "not modeled", "illustrative": "illustrative / uncalibrated", "calibrat": "illustrative / uncalibrated",
     "judgment": "judgment", "proxy": "proxy", "out of scope": "scope", "unverified": "regulatory uncertainty", "uncertain": "regulatory uncertainty",
     "pending": "open (pending approval)", "design choice": "judgment", "limitation": "limitation", "not separate": "data limitation",
 }
@@ -50,7 +50,7 @@ def load(path: Path | str = DECISIONS) -> pd.DataFrame:
     Inputs: the path to decisions.md (default: the repository copy). Output: a
     DataFrame (a table of rows and columns) with columns decision_id, title,
     section, tags, summary (the title followed by whole sentences of the text,
-    see :func:`summarise`).
+    see :func:`summarize`).
     Example: D-80 contains "illustrative" and "calibrat", so it is listed with tag
     "illustrative / uncalibrated".
     """
@@ -74,11 +74,11 @@ def load(path: Path | str = DECISIONS) -> pd.DataFrame:
         tags = sorted({v for k, v in KEYWORDS.items() if k in low})
         if not tags:
             continue
-        rows.append({"decision_id": did, "title": title, "section": sec, "tags": "; ".join(tags), "summary": summarise(title, body)})
+        rows.append({"decision_id": did, "title": title, "section": sec, "tags": "; ".join(tags), "summary": summarize(title, body)})
     return pd.DataFrame(rows, columns=["decision_id", "title", "section", "tags", "summary"])
 
 
-def summarise(title: str, body: str, limit: int = 600) -> str:
+def summarize(title: str, body: str, limit: int = 600) -> str:
     """Summary of one decision: its bold title, then whole sentences of its text up to ``limit`` characters.
 
     Why: the title is often the subject of the first sentence (for example

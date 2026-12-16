@@ -1,4 +1,4 @@
-parameterisation,band_inflation,sample,horizon,n_banded,coverage,coverage_target,exceed_below_lower,exceed_rate,kupiec_lr,kupiec_pvalue,kupiec_reject_5pct,mape,bias,median_rel_band_width_pre_stress
+parameterization,band_inflation,sample,horizon,n_banded,coverage,coverage_target,exceed_below_lower,exceed_rate,kupiec_lr,kupiec_pvalue,kupiec_reject_5pct,mape,bias,median_rel_band_width_pre_stress
 before (m=1.00),1.0,all,1,5577,0.863905325443787,0.9,442,0.07925407925407925,85.97849875397924,1.8190273513573636e-20,True,0.007248948970840828,0.0005045016930250539,0.02267216942950899
 before (m=1.00),1.0,all,5,5313,0.8225108225108225,0.9,632,0.11895351025785808,390.0795202136592,7.953634299354831e-87,True,0.00996168699031109,0.001454598981643275,0.029560818553307576
 before (m=1.00),1.0,all,20,4323,0.7753874624103632,0.9,676,0.15637288919731668,675.4053608400463,6.669703520783368e-149,True,0.02388218124018474,0.006643562978273343,0.07149163303733419

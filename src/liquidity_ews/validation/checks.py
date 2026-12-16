@@ -161,7 +161,7 @@ def benchmark_checks(data_dir: Path, firm: FirmConfig, date: str, cfg: schema.Il
         ba = B.buffer_assets(inputs, cfg, cfg.scenario(sid).data)
         buf = float(ba["buffer_value"].sum())
         if bst["governing_value"] != "discounted_value":
-            buf = min(buf, float(ba["monetisable_30d"].sum()))
+            buf = min(buf, float(ba["monetizable_30d"].sum()))
         peak = bst["need_measure"] == "peak"
 
         def need(m: float) -> float:
@@ -204,7 +204,7 @@ def outcomes_analysis(data_dir: Path) -> tuple[list[dict[str, Any]], pd.DataFram
     bt = s.section("backtest")
     panel = baseline.deposit_panel(data_dir)
     b = baseline.run_baseline(panel, horizons=bt["horizons"], settings=s)
-    v = backtest.attach_realised(b["baseline_forecasts"], panel)
+    v = backtest.attach_realized(b["baseline_forecasts"], panel)
     kw = dict(lower_q=float(s.section("baseline")["lower_q"]), coverage_target=float(bt["coverage_target"]),
               escalate_below=float(bt["coverage_escalate_below"]), escalate_above=float(bt["coverage_escalate_above"]))
     man = storage.load_manifest(data_dir)

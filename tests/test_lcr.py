@@ -308,7 +308,7 @@ def test_outflow_adjustment_percentage(firm, category, wstwf, sub75, expected) -
 
 
 # ------------------------------------------------------------------ under-collateralized secured transactions
-def test_undercollateralised_secured_funding_routed_by_counterparty(firm) -> None:
+def test_undercollateralized_secured_funding_routed_by_counterparty(firm) -> None:
     """Proves that the unsecured excess of under-collateralized secured funding is routed to the unsecured outflow rate of its counterparty."""
     s = snap(I_A=[reserves(1000)], O_S=[
         repo(100, 60, L1_CC, "Day 5", cp="Bank"),  # 0% on 60; excess 40 -> (h)(2) 100%
@@ -328,7 +328,7 @@ def test_undercollateralised_secured_funding_routed_by_counterparty(firm) -> Non
     assert any(x.code == "UNSECURED_EXCESS_NOT_ROUTED" for x in r_off.findings)
 
 
-def test_undercollateralised_secured_lending_excess_is_unsecured_inflow(firm) -> None:
+def test_undercollateralized_secured_lending_excess_is_unsecured_inflow(firm) -> None:
     """Proves that the uncollateralized excess of secured lending is an unsecured inflow: 0% x 80 + 50% x 20 = 10."""
     s = snap(I_A=[reserves(1000)], O_D=[dep("O.D.6", "Bank", 1000.0, "Day 30")],
              I_S=[{"product": "I.S.1", "maturity_amount": 100.0, "maturity_bucket": "Day 5", "collateral_class": L1_CC, "collateral_value": 80.0,
@@ -400,7 +400,7 @@ def test_property_inflow_cap(firm) -> None:
         assert r.tnco == pytest.approx(0.85 * (out_amt - min(in_amt, 0.75 * out_amt) + r.addon))
 
 
-def test_undercollateralised_operational_deposit_excess_at_operational_rate(firm) -> None:
+def test_undercollateralized_operational_deposit_excess_at_operational_rate(firm) -> None:
     """Collateralized operational deposit (O.D.4) with Collateral Value < balance: excess at the (h)(3)/(h)(4) rate."""
     s = snap(I_A=[reserves(1000)], O_D=[
         dep("O.D.4", "Non-Financial Corporate", 100.0, "Open", insured="FDIC", collateral_class=L1_CC, collateral_value=60.0, rehypothecated="Y"),

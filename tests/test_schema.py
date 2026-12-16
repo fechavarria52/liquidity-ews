@@ -53,7 +53,7 @@ def test_seeded_errors_od(firm, change: dict, code: str) -> None:
 def test_missing_and_unknown_columns(firm) -> None:
     """Proves that a missing column and an unexpected extra column are both reported."""
     df = frame("O.D", [GOOD_OD]).drop(columns=["insured"])
-    df["colour"] = "blue"
+    df["color"] = "blue"
     c = codes(schema.validate("O.D", df, config=firm))
     assert {"E_MISSING_COLUMN", "E_UNKNOWN_COLUMN"} <= c
 

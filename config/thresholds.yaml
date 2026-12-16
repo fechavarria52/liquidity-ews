@@ -13,7 +13,7 @@
 #
 # TUNING NOTE (step 4, D-103). A first run with the catalog values left the synthetic firm AMBER or RED on
 # every business-as-usual day (overall RED on 144 of 225 pre-stress days; EWI-15/16/18/20/25 amber or red on
-# almost every day; docs/evidence/ews_status_counts_catalogue_thresholds.csv). Only the rules marked
+# almost every day; docs/evidence/ews_status_counts_catalog_thresholds.csv). Only the rules marked
 # "TUNED" below were moved, and only where the synthetic BAU distribution sat inside the catalog's amber /
 # red band; the data were not changed. Tuned values are placed just outside the observed BAU range - a fit to
 # synthetic data, NOT a calibration to the firm's risk tolerance.

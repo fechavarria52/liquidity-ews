@@ -57,7 +57,7 @@ EXP and one recursive EWMA column):
 * **band inflation** (``band_inflation`` = m, default 1.0; step 4, interim
   compensating control, D-104): both band offsets are widened away from the
   point forecast, lo' = lo - (m - 1)|lo|, hi' = hi + (m - 1)|hi| (in log
-  space), so the band can only get wider. A conservative parameterisation
+  space), so the band can only get wider. A conservative parameterization
   pending empirical backtesting against actual deposit outflow data; see
   ``docs/model_inventory.md`` and ``docs/issues_log.md``.
 * optional extreme lower band (``extreme_q``, e.g. 1%), inflated the same way:
@@ -141,7 +141,7 @@ def run_baseline(panel: pd.DataFrame, horizons: Sequence[int] = (1, 5, 20, 30), 
     """Forecast every segment from every origin date for ``horizons`` (business days).
 
     Returns ``baseline_forecasts`` (one row per origin x segment x horizon,
-    realised value attached when known), ``baseline_monitor`` (1-day-ahead
+    realized value attached when known), ``baseline_monitor`` (1-day-ahead
     band check and the 2-consecutive-day flag) and ``baseline_params``.
     ``fallback_runoff`` maps a segment to a 30-day cumulative run-off used when
     history is insufficient (default 0 = flat BAU table).
@@ -171,7 +171,7 @@ def run_baseline(panel: pd.DataFrame, horizons: Sequence[int] = (1, 5, 20, 30), 
         lv = panel[seg].to_numpy(float)
         y = np.log(np.where(lv > 0, lv, np.nan))  # a zero balance has no log: no forecast from / for that day
         g = _ewma_drift(y, alpha)
-        resid: dict[int, list[tuple[int, float]]] = {h: [] for h in hs}  # (origin, residual) once realised
+        resid: dict[int, list[tuple[int, float]]] = {h: [] for h in hs}  # (origin, residual) once realized
         fc = {}
         for t in range(n):
             tw = np.array([targets[(t, h)].weekday() for h in hs])
@@ -190,7 +190,7 @@ def run_baseline(panel: pd.DataFrame, horizons: Sequence[int] = (1, 5, 20, 30), 
         for t in range(n):
             for h in hs:
                 yhat, method = fc[(t, h)]
-                # residuals realised by origin t: origins s with s + h <= t, s >= t - window
+                # residuals realized by origin t: origins s with s + h <= t, s >= t - window
                 pool = [r for (s0, r) in resid[h] if s0 >= t - window]
                 lo = hi = lox = np.nan
                 if method.startswith("seasonal") and len(pool) >= min_res:

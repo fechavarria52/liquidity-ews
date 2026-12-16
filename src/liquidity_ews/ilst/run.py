@@ -41,7 +41,7 @@ are the CSV outputs (and step-4 workbook tables):
   horizon (lineage from a waterfall line back to records);
 * ``ilst_record_map`` - every flow-table record and its owner (module,
   contractual only, or excluded with the reason);
-* ``ilst_monetisation`` - channel usage; ``ilst_findings``; ``ilst_config`` (versions, hashes).
+* ``ilst_monetization`` - channel usage; ``ilst_findings``; ``ilst_config`` (versions, hashes).
 """
 
 from __future__ import annotations
@@ -132,7 +132,7 @@ class IlstRunResult:
             "ilst_buffer": self.buffer["by_scenario"].assign(as_of=self.as_of, binding=lambda d: d["scenario"] == self.buffer["binding_scenario"]),
             "ilst_buffer_assets": self.buffer["assets"],
             "ilst_buffer_concentration": self.buffer["concentration"],
-            "ilst_monetisation": mon,
+            "ilst_monetization": mon,
             "ilst_record_map": self.record_map(),
             "ilst_findings": findings_frame(self.findings),
             "ilst_config": cfgf,

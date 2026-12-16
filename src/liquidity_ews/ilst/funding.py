@@ -13,7 +13,7 @@ Plain-English summary:
     ``config/ilst/`` (illustrative, Decision D-80).
 
 Regulatory basis:
-    12 CFR 252.35(b)(3)(iii)-(iv) (haircuts, monetisable under the scenario)
+    12 CFR 252.35(b)(3)(iii)-(iv) (haircuts, monetizable under the scenario)
     as applied in Decision D-83.
 
 How it fits:
@@ -27,7 +27,7 @@ channel). With a cap of 20, it sells 10.2 MV -> 10 cash and the position is 0.
 Rules:
 
 A **channel** turns a pool into cash: an HQLA asset class sold outright
-(``hqla_sale``, layer ``monetisation``) or repo'd, a secured-borrowing capacity
+(``hqla_sale``, layer ``monetization``) or repo'd, a secured-borrowing capacity
 (FHLB / discount window) or a non-HQLA asset sale (layer ``action``). Channels
 on the same pool share it (a security repo'd cannot also be sold).
 
@@ -39,7 +39,7 @@ Rules (D-83):
   its **daily cap** limits the *cumulative* market value used through day d to
   ``cap x (d - first_day + 1)`` - capacity not used on a day can be used later
   (the treasury may sell ahead of need and hold cash), but never faster;
-* monetisation is **need-driven**: on each day the cumulative position
+* monetization is **need-driven**: on each day the cumulative position
   ``opening liquidity + cumulative stressed net flows + cumulative proceeds`` is
   brought back to zero if negative, drawing channels in priority order. Nothing
   is raised on a day the position is non-negative, and proceeds are never
@@ -62,14 +62,14 @@ EPS = 1e-6  # USD millions (one dollar): a closing position below -EPS is a wall
 
 
 # Reading tip: ``@dataclass(frozen=True)`` is a decorator (a line starting with @
-# that adds behaviour) making the class a dataclass (a simple named container for
+# that adds behavior) making the class a dataclass (a simple named container for
 # related fields) that cannot be changed after creation.
 @dataclass(frozen=True)
 class Channel:
     """One way of raising cash: its pool, priority (lower first), haircut, daily cap (market value) and first day."""
 
     name: str
-    layer: str  # monetisation | action
+    layer: str  # monetization | action
     pool: str
     priority: float
     haircut: float

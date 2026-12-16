@@ -110,7 +110,7 @@ def export_masters(ctx: cs.Ctx, out: Path) -> list[Path]:
     folder.mkdir(parents=True, exist_ok=True)
     files = []
     for name, df in (("customer_master", fo.customers), ("securities_master", fo.securities), ("collateral_master", fo.collateral),
-                     ("product_catalogue", fo.products), ("booking_desks", fo.desks), ("positions", fo.rows.drop(columns=["record_id"]))):
+                     ("product_catalog", fo.products), ("booking_desks", fo.desks), ("positions", fo.rows.drop(columns=["record_id"]))):
         path = folder / f"{name}.csv"
         df.to_csv(path, index=False)
         files.append(path)

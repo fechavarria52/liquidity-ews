@@ -74,7 +74,7 @@ def driver_vocabulary() -> set[str]:
 
 
 # Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
-# behaviour to what follows); it makes a dataclass (a simple named container for
+# behavior to what follows); it makes a dataclass (a simple named container for
 # related fields).
 @dataclass
 class CheckResult:

@@ -16,7 +16,7 @@ recomputes the ratios with live formulas. All data is synthetic.
 1. **The Python engine is the system of record.** The Excel workbook is the independent
    check: it recomputes the ratios with live formulas and its Reconciliation tab must tie
    to the engine (Decision D-109). Do not make the engine depend on the workbook.
-2. **AI never produces a regulatory number.** The explanation layer receives a minimised
+2. **AI never produces a regulatory number.** The explanation layer receives a minimized
    JSON payload and returns text only; it has no path to any number, status, threshold
    or assumption, and every draft passes the C3 checks before a human sees it
    (Decision D-106). Do not add such a path. Any figure in a report must come from the

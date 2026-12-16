@@ -1,4 +1,4 @@
-"""Step 4 explanation layer: payload minimisation, C3 checks, no write path, Anthropic drafter with a stub client.
+"""Step 4 explanation layer: payload minimization, C3 checks, no write path, Anthropic drafter with a stub client.
 
 Why it matters to a reviewer:
     The AI explanation layer must not see record-level data, must not state

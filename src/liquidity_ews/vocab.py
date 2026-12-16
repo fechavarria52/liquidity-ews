@@ -3,7 +3,7 @@
 Plain-English summary:
     An enumerated value is a field that may only hold values from a fixed
     list (an "enum"): counterparty types, products, sub-products, collateral
-    classes, maturity buckets, Y/N flags. The same value is often spelt
+    classes, maturity buckets, Y/N flags. The same value is often spelled
     differently in different parts of the FR 2052a instructions. This module
     fixes one spelling for each, lists the known variants (aliases), and
     provides the lookups other modules need (product -> table, product ->
@@ -20,7 +20,7 @@ How it fits:
 
 Background (spec 01 §7 item 2):
     The FR 2052a instructions do not fix a literal encoding (spec 01 §7 item 2): the
-same value is spelt differently in the body text, in Appendix II-a/II-b, in
+same value is spelled differently in the body text, in Appendix II-a/II-b, in
 Appendix VI (LCR) and in Appendices VII/VIII (STWF/NSFR). This module chooses
 **one canonical spelling per value** and maps every known variant to it.
 
@@ -41,10 +41,10 @@ Canonical choices (documented in ``docs/decisions.md`` D-01 .. D-08):
 * **Risk Weight**: a decimal fraction (0.2 = 20%), because the NSFR mapping
   compares ``LE:0.2``/``GT:0.5``.
 * **NULL**: an empty cell / missing value. No sentinel strings.
-* Dashes: en/em dashes are normalised to ASCII ``-`` before alias lookup.
+* Dashes: en/em dashes are normalized to ASCII ``-`` before alias lookup.
 
 Reading tip: many functions below carry ``@lru_cache``, a decorator (a line
-starting with @ that adds behaviour to the function below it) that remembers
+starting with @ that adds behavior to the function below it) that remembers
 the result of the first call, so each reference CSV is read only once.
 """
 
@@ -116,7 +116,7 @@ _SPACES = re.compile(r"\s+")
 
 
 def normalize_text(value: str) -> str:
-    """Normalise dashes to ASCII hyphen and collapse whitespace (no other changes).
+    """Normalize dashes to ASCII hyphen and collapse whitespace (no other changes).
 
     Example: "S.L.3 – Level 2a" (en dash, double space) -> "S.L.3 - Level 2a" (Decision D-08).
     """

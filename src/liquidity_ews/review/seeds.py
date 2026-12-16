@@ -1,9 +1,9 @@
 """SYNTHETIC example reviewer decisions for the stress window (so the workbook's review sheets have content).
 
 Plain-English summary:
-    Writes a fixed script of made-up reviewer actions (acknowledgements,
+    Writes a fixed script of made-up reviewer actions (acknowledgments,
     escalations, an edit, an approved and a rejected override, a rerun request and
-    one CFP stage entered by the authorised user) into the audit log, so that the
+    one CFP stage entered by the authorized user) into the audit log, so that the
     review sheets and the sign-off log show every kind of event. Each record is
     clearly marked synthetic. They go through the same rules as real decisions
     (:mod:`.workflow`), so a scripted step that breaks a rule fails the same way.
@@ -92,7 +92,7 @@ def seed(audit: AuditLog, queue: pd.DataFrame, roles: W.Roles | None = None, ban
                                                    "escalated_to": "Liquidity stress event management team", "notification_refs": ["SYN-NOTIF-0001"],
                                                    "cfp_stage_recommended": "Stage 3 (reviewer recommendation; human-entered)"}, "22:50", 0),
             ("approve", "lr.approver1", "APPROVE", {"comment": "2nd line concurs; event management team convened."}, "23:20", 0),
-            ("cfp", "cfp.authority", "Stage 3 - CFP invoked (entered by the authorised decision-maker; synthetic)",
+            ("cfp", "cfp.authority", "Stage 3 - CFP invoked (entered by the authorized decision-maker; synthetic)",
              {"comment": "Decision recorded from the event management team meeting minutes.", "notification_refs": ["SYN-NOTIF-0001"]}, "23:55", 0)]),
         ("2026-12-09", "EWI-03", [("decide", "t.reviewer2", "RERUN_REQUEST", {"comment": "NSFR RED: re-run requested after a late S.L adjustment (original run kept)."}, "23:30", 0)]),
         ("2026-12-10", "EWI-01", [("decide", "t.reviewer1", "ACKNOWLEDGE", {"comment": "LCR back above 100% but RED; awaiting 2nd-line sign-off."}, "23:10", 0)]),

@@ -76,7 +76,7 @@ def sheet_appendix_lists(ctx: Ctx) -> None:
 
     Why: a reviewer must see the rule that allows each classification, not only
     a pass mark (Decision D-117). Every list is copied from the reference CSVs
-    and labelled with its appendix and page.
+    and labeled with its appendix and page.
     Output: named column ranges in ``ctx.ranges`` (for example ``ap_pid``).
     """
     f = ctx.inp.firm
@@ -240,7 +240,7 @@ COLM = "Collateral_Master"
 def _fo_columns() -> list[tuple[str, str]]:
     """The front-office (input) columns of Source_Rows, in order: (key, header)."""
     cols = [("source_id", "Source id (position)"), ("source_kind", "How the row was made"), ("segment", "Segment (book)"),
-            ("product_code", "Product code (product catalogue)"), ("reference_product_code", "Reference product code (S.B adjustments)"),
+            ("product_code", "Product code (product catalog)"), ("reference_product_code", "Reference product code (S.B adjustments)"),
             ("customer_id", "Customer id (Customer_Master)"), ("collateral_id", "Collateral id (Collateral_Master)"),
             ("desk_code", "Booking desk code")]
     cols += [(f"code:{f}", f"{sys_} code") for f, (_, sys_) in sc.CODED_FIELDS.items() if f in sc.ROW_CODED]
@@ -430,8 +430,8 @@ def sheet_source_mappings(ctx: Ctx) -> None:
             ctx.ranges[f"map:{key}:{j}"] = rng(MAPS, get_column_letter(1 + j), r0, r1)
         r = r1 + 2
 
-    block("product", "Product catalogue: product code to FR 2052a table, PID and sub-product",
-          "FR 2052a App. I p. 80, II-a p. 86; codes: synthetic catalogue (source_codes.py); values: reference/products.csv",
+    block("product", "Product catalog: product code to FR 2052a table, PID and sub-product",
+          "FR 2052a App. I p. 80, II-a p. 86; codes: synthetic catalog (source_codes.py); values: reference/products.csv",
           ["Product code", "Front-office description", "FR 2052a table", "PID", "Sub-product"],
           [list(x) for x in fo.products[["code", "source_description", "table", "pid", "sub_product"]].itertuples(index=False)])
     at = sc.asset_types()
@@ -840,7 +840,7 @@ def _register(ctx: Ctx, r0: int, r1: int) -> None:
 
 
 # ============================================================================ Product_Map
-#: Mapping files and how they are labelled: (file, framework column or fixed framework, source label).
+#: Mapping files and how they are labeled: (file, framework column or fixed framework, source label).
 MAP_FILES = [
     ("lcr_mapping.csv", "LCR", "FR 2052a App. VI (LCR mapping)"),
     ("stwf_mapping.csv", "STWF", "FR 2052a App. VII (wSTWF mapping)"),

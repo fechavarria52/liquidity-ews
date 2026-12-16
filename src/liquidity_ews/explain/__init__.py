@@ -19,7 +19,7 @@ Run it:
 
 Details:
 
-For each flagged indicator a *minimised* payload is built (:mod:`.payload`), a pluggable drafter writes a
+For each flagged indicator a *minimized* payload is built (:mod:`.payload`), a pluggable drafter writes a
 plain-language explanation (:mod:`.drafters`: deterministic template drafter by default; the Anthropic API
 drafter only when the optional ``anthropic`` SDK and ``ANTHROPIC_API_KEY`` are both present), automated
 checks C3 are applied (:mod:`.checks`) and the result is logged (:mod:`.run`).

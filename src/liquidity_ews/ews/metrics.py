@@ -377,10 +377,10 @@ def _buffer_components(inp: DateInputs, scenario: str, side: str) -> pd.DataFram
         rows.append(_row(side, -excl, "concentration excess excluded from the buffer", "CONCENTRATION_EXCLUDED"))
     limit = float(bs.loc[scenario, "buffer"]) + excl - float(ba["buffer_value"].sum())
     if abs(limit) > 1e-9:
-        rows.append(_row(side, limit, "buffer limited to the 30-day monetizable amount", "MONETISATION_LIMIT"))
+        rows.append(_row(side, limit, "buffer limited to the 30-day monetizable amount", "MONETIZATION_LIMIT"))
     c = _cat(rows)
     for i in range(len(c)):
-        if c.loc[i, "detail"] != "MONETISATION_LIMIT":
+        if c.loc[i, "detail"] != "MONETIZATION_LIMIT":
             c.loc[i, "table"] = "I.A" if c.loc[i, "detail"] != "CASH" else "I.A.3"
     return c
 

@@ -1,7 +1,7 @@
-"""Load and check the versioned behavioural assumptions table (spec 04 B.2.2) and the forecast settings.
+"""Load and check the versioned behavioral assumptions table (spec 04 B.2.2) and the forecast settings.
 
 Plain-English summary:
-    Behavioural assumptions say how balances behave beyond their contract:
+    Behavioral assumptions say how balances behave beyond their contract:
     how much of a deposit runs off, how much maturing funding is rolled over,
     how much of an undrawn facility is drawn. They live in a CSV file under
     version control, with owner and approval columns, never in code. This
@@ -9,7 +9,7 @@ Plain-English summary:
     LCR / NSFR targets, baseline settings), validates them, and finds the
     right assumption row for each record.
 
-    What goes in: ``config/assumptions/behavioural_assumptions.csv`` and
+    What goes in: ``config/assumptions/behavioral_assumptions.csv`` and
     ``config/forecast.yaml`` (YAML: a plain-text settings format). What
     comes out: a validated table (DataFrame), a ``Settings`` object, and
     per-record matches. Any problem raises ``AssumptionError``: there is no
@@ -22,16 +22,16 @@ Regulatory basis:
     illustrative and await owner approval (D-71, D-80).
 
 How it fits:
-    Used by the ladder (behavioural adjustment), the projection, the deposit
+    Used by the ladder (behavioral adjustment), the projection, the deposit
     baseline (settings) and the backtest.
 
 Table layout:
     One row per product x counterparty group x insured flag x collateral level x
-scenario (``config/assumptions/behavioural_assumptions.csv``). Columns:
+scenario (``config/assumptions/behavioral_assumptions.csv``). Columns:
 
-* ``behaviour`` - ``flow`` (open-maturity balances run off; term balances age
+* ``behavior`` - ``flow`` (open-maturity balances run off; term balances age
   and are rolled at maturity), ``commitment`` (undrawn amounts are drawn),
-  ``static`` (held at the reported amount and bucket), ``monetise`` (securities
+  ``static`` (held at the reported amount and bucket), ``monetize`` (securities
   sold when projected reserves would be negative).
 * ``runoff_30d`` / ``runoff_90d`` - cumulative share of an open-maturity balance
   gone by day 30 / day 90 (linear in between, linear from 0 before day 30).
@@ -42,7 +42,7 @@ scenario (``config/assumptions/behavioural_assumptions.csv``). Columns:
   the record's own Part 249 rate from the LCR engine; 90-day value =
   min(1, ``ext_90d_multiplier`` x 30-day); the numbers are the fallback for
   records with no LCR rate).
-* ``haircut`` - applied to securities monetised (``monetise`` rows).
+* ``haircut`` - applied to securities monetized (``monetize`` rows).
 
 ``product`` is a product id, a table code (``O.D``) or a ``|`` list of
 product ids. Matching takes the most specific row (product id > table;
@@ -77,10 +77,10 @@ ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_SETTINGS = ROOT / "config" / "forecast.yaml"
 
 # Required columns of the assumptions CSV, and the allowed values of the key columns.
-COLUMNS = ("version", "scenario", "product", "counterparty_group", "insured", "collateral", "behaviour", "rate_basis",
+COLUMNS = ("version", "scenario", "product", "counterparty_group", "insured", "collateral", "behavior", "rate_basis",
            "runoff_30d", "runoff_90d", "rollover_30d", "rollover_90d", "draw_30d", "draw_90d", "ext_90d_multiplier", "haircut",
            "cite", "source", "owner", "approval_date", "notes")
-BEHAVIOURS = ("flow", "commitment", "static", "monetise")
+BEHAVIORS = ("flow", "commitment", "static", "monetize")
 CP_GROUPS = ("ANY", "RETAIL", "FSE", "NFWE", "CENTRAL_BANK", "NULL")
 INSURED = ("ANY", "FDIC", "Uninsured", "Other")
 COLLATERAL = ("ANY", "L1", "L2A", "L2B", "NON_HQLA", "NONE")
@@ -97,7 +97,7 @@ class AssumptionError(ValueError):
 
 
 # Reading tip: ``@dataclass(frozen=True)`` is a decorator (a line starting with @
-# that adds behaviour) making the class a dataclass (a simple named container
+# that adds behavior) making the class a dataclass (a simple named container
 # for related fields) that cannot be changed once created.
 @dataclass(frozen=True)
 class Settings:
@@ -157,7 +157,7 @@ def collateral_level(cc: object) -> str:
 def validate(df: pd.DataFrame, version: str | None = None) -> pd.DataFrame:
     """Check the assumptions table; return it with numeric columns as numbers, or raise listing every problem.
 
-    Why: a control. The table drives every behavioural number, so it is
+    Why: a control. The table drives every behavioral number, so it is
     checked on each load (Decision D-71): version matches the settings, rates
     within [0, 1], 90-day values at least as severe as 30-day values, cite and
     source present, no duplicate keys, and the 12 CFR 252.35(a)(5)(iii) rule
@@ -179,11 +179,11 @@ def validate(df: pd.DataFrame, version: str | None = None) -> pd.DataFrame:
         tag = f"row {i + 2} ({r['scenario']}, {r['product']}, {r['counterparty_group']}, {r['insured']}, {r['collateral']})"
         if version is not None and r["version"] != version:
             probs.append(f"{tag}: version {r['version']!r} != settings {version!r}")
-        if r["behaviour"] not in BEHAVIOURS:
-            probs.append(f"{tag}: behaviour {r['behaviour']!r}")
+        if r["behavior"] not in BEHAVIORS:
+            probs.append(f"{tag}: behavior {r['behavior']!r}")
         if r["rate_basis"] not in ("TABLE", "LCR_RATE"):
             probs.append(f"{tag}: rate_basis {r['rate_basis']!r}")
-        if r["rate_basis"] == "LCR_RATE" and r["behaviour"] in ("flow", "commitment") and not (r["ext_90d_multiplier"] >= 1):
+        if r["rate_basis"] == "LCR_RATE" and r["behavior"] in ("flow", "commitment") and not (r["ext_90d_multiplier"] >= 1):
             probs.append(f"{tag}: LCR_RATE rows need ext_90d_multiplier >= 1")
         if r["counterparty_group"] not in CP_GROUPS or r["insured"] not in INSURED or r["collateral"] not in COLLATERAL:
             probs.append(f"{tag}: unknown key value")
@@ -192,7 +192,7 @@ def validate(df: pd.DataFrame, version: str | None = None) -> pd.DataFrame:
         if not str(r["cite"]).strip() or not str(r["source"]).strip():
             probs.append(f"{tag}: cite and source are required")
         # hard rule, 12 CFR 252.35(a)(5)(iii): no inflow from committed lines purchased within 30 days, any scenario
-        if "I.O.4" in str(r["product"]).split("|") and (r["behaviour"] != "commitment" or r["draw_30d"] > 0 or r["rate_basis"] != "TABLE"):
+        if "I.O.4" in str(r["product"]).split("|") and (r["behavior"] != "commitment" or r["draw_30d"] > 0 or r["rate_basis"] != "TABLE"):
             probs.append(f"{tag}: I.O.4 must be a TABLE commitment row with draw_30d = 0 (12 CFR 252.35(a)(5)(iii))")
     keys = df[["scenario", "product", "counterparty_group", "insured", "collateral"]].astype(str).agg("|".join, axis=1)
     dup = keys[keys.duplicated()]

@@ -11,7 +11,7 @@ Plain-English summary:
 
     Modules: :mod:`.inputs` (collect everything), :mod:`.calc_sheets` (formula
     tabs), :mod:`.report_sheets` (report tabs), :mod:`.recon_sheet`
-    (reconciliation), :mod:`.styles` (colours and cell kinds), :mod:`.build`
+    (reconciliation), :mod:`.styles` (colors and cell kinds), :mod:`.build`
     (assemble and save), :mod:`.recalc` (LibreOffice recalculation),
     :mod:`.whatif` (live-formula proof), :mod:`.cli` (the command).
 

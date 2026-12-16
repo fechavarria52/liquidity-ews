@@ -31,7 +31,7 @@ SETTINGS: dict[str, Any] = {
         "L2B": {"level": "L2B", "diversification_exempt": False, "collateral_classes": ["IG-1-Q"]},
     },
     "buffer": {"need_measure": "day30", "concentration_limit": 0.25, "include_pledged_undrawn_hqla": True,
-               "governing_value": "lower_of_discounted_and_monetisable_30d", "exclude_payment_services_collateral": False,
+               "governing_value": "lower_of_discounted_and_monetizable_30d", "exclude_payment_services_collateral": False,
                "payment_services_sub_products": ["Federal Reserve Bank"]},
     "reverse_stress": {"multiplier_max": 20.0, "tolerance": 1e-6, "max_iter": 200},
     "hqla_sale_priority_post_action": 50,
@@ -56,7 +56,7 @@ def scenario(sid: str = "S1", deposit_curve: dict | None = None, wholesale_curve
             "facility_drawdown": {"enabled": True, "purchased_lines_draw_after_30d": 0.0, "segments": [{"label": "all", "curve": facility_curve or ZERO}]},
             "inflow_rollover": {"enabled": True, "open_assets_inflow": 0.0, "segments": [{"label": "all", "relend_share": relend}]},
         },
-        "hqla_monetisation": {"classes": {c: {"haircut": haircut, "daily_cap_mv": cap, "settlement_lag_days": lag} for c in ("L1_UST", "L2A", "L2B")}},
+        "hqla_monetization": {"classes": {c: {"haircut": haircut, "daily_cap_mv": cap, "settlement_lag_days": lag} for c in ("L1_UST", "L2A", "L2B")}},
     }
 
 

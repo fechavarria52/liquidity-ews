@@ -115,7 +115,7 @@ def test_lcr069_commitment_net_of_hqla(ctx) -> None:
 
 
 def test_lcr118_min_amount_and_unsecured_excess(ctx) -> None:
-    """Proves that LCR118 takes the collateralised amount (90) at 0% and leaves the excess to the unsecured route."""
+    """Proves that LCR118 takes the collateralized amount (90) at 0% and leaves the excess to the unsecured route."""
     os_ = frame("O.S", [{"product": "O.S.1", "counterparty": "Bank", "maturity_amount": 100.0, "maturity_bucket": "Day 3", "collateral_class": "A-1-Q", "collateral_value": 90.0, "treasury_control": "Y", "settlement": "Triparty", "rehypothecated": "N", "internal": "N"}])
     m = _active(_eval(ctx, {"O.S": os_}, "LCR"), "LCR118")
     assert m["amount"].iloc[0] == pytest.approx(90.0) and m["weighted_amount"].iloc[0] == 0.0

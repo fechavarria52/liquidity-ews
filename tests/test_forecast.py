@@ -2,7 +2,7 @@
 
 Why it matters to a reviewer:
     The forecast layer must start from the actual position (day 0 = today's LCR),
-    keep contractual and behavioural flows apart, apply the configured assumptions
+    keep contractual and behavioral flows apart, apply the configured assumptions
     and backtest its deposit forecasts honestly. These tests check each of those
     properties on small inputs with expected values worked out in the test.
 """
@@ -74,22 +74,22 @@ def test_ladder_horizon_up_to_one_year() -> None:
         ladder.build_ladder(snap, horizon=366)
 
 
-def test_behavioural_component_is_separate_and_conserves_amounts() -> None:
-    """Proves that behavioural flows are a separate component and never create or lose amounts."""
+def test_behavioral_component_is_separate_and_conserves_amounts() -> None:
+    """Proves that behavioral flows are a separate component and never create or lose amounts."""
     snap = _snap(**LADDER_SNAP)
     params = pd.DataFrame([
-        {"table": "O.D", "record_id": "O.D-T001", "behaviour": "flow", "v30": 0.30, "v90": 0.60},   # open: run-off curve
-        {"table": "O.D", "record_id": "O.D-T002", "behaviour": "flow", "v30": 0.50, "v90": 0.50},   # term day 5: 50% non-rolled by day 30
-        {"table": "I.U", "record_id": "I.U-T001", "behaviour": "static", "v30": 0.0, "v90": 0.0},
-        {"table": "I.U", "record_id": "I.U-T002", "behaviour": "flow", "v30": 0.0, "v90": 0.0},
-        {"table": "I.U", "record_id": "I.U-T003", "behaviour": "flow", "v30": 1.0, "v90": 1.0},
-        {"table": "O.O", "record_id": "O.O-T001", "behaviour": "commitment", "v30": 0.10, "v90": 0.15},
+        {"table": "O.D", "record_id": "O.D-T001", "behavior": "flow", "v30": 0.30, "v90": 0.60},   # open: run-off curve
+        {"table": "O.D", "record_id": "O.D-T002", "behavior": "flow", "v30": 0.50, "v90": 0.50},   # term day 5: 50% non-rolled by day 30
+        {"table": "I.U", "record_id": "I.U-T001", "behavior": "static", "v30": 0.0, "v90": 0.0},
+        {"table": "I.U", "record_id": "I.U-T002", "behavior": "flow", "v30": 0.0, "v90": 0.0},
+        {"table": "I.U", "record_id": "I.U-T003", "behavior": "flow", "v30": 1.0, "v90": 1.0},
+        {"table": "O.O", "record_id": "O.O-T001", "behavior": "commitment", "v30": 0.10, "v90": 0.15},
     ])
     L = ladder.build_ladder(snap, horizon=90, params=params, scenario="TEST")
     d = L["ladder_detail"]
-    con, beh = d[d["component"] == "contractual"], d[d["component"] == "behavioural_adjustment"]
+    con, beh = d[d["component"] == "contractual"], d[d["component"] == "behavioral_adjustment"]
     assert set(beh["adjustment_type"]) == {"demand_reversal", "open_runoff", "rollover", "commitment_draw"}
-    # open deposit: behavioural flows = 300 x curve; cumulative 30% by day 30, 60% by day 90, 40% beyond
+    # open deposit: behavioral flows = 300 x curve; cumulative 30% by day 30, 60% by day 90, 40% beyond
     od1 = d[d["record_id"] == "O.D-T001"]
     tot = od1.groupby("day")["amount_usd"].sum()
     assert tot.loc[0] == pytest.approx(0.0)
@@ -102,20 +102,20 @@ def test_behavioural_component_is_separate_and_conserves_amounts() -> None:
     # commitment: drawn 10% within 30 days (outflow), contractual component untouched
     oo = beh[beh["record_id"] == "O.O-T001"]
     assert oo["amount_usd"].sum() == pytest.approx(0.15 * 1000) and oo[oo["day"] <= 30]["amount_usd"].sum() == pytest.approx(0.10 * 1000)
-    # conservation: per record, behavioural total (incl. >horizon) = contractual total, except commitments
+    # conservation: per record, behavioral total (incl. >horizon) = contractual total, except commitments
     tc = con.groupby("record_id")["amount_usd"].sum()
     tb = d.groupby("record_id")["amount_usd"].sum()
     for rid in tc.index:
         assert tb.loc[rid] == pytest.approx(tc.loc[rid])
     lad = L["ladder"]
-    np.testing.assert_allclose(lad["behavioural_inflows"], lad["contractual_inflows"] + lad["behavioural_adj_inflows"])
+    np.testing.assert_allclose(lad["behavioral_inflows"], lad["contractual_inflows"] + lad["behavioral_adj_inflows"])
     np.testing.assert_allclose(lad["contractual_inflows"], L["ladder"]["inflows"])  # contractual view unchanged
     assert L["ladder_summary"]["scenario"].eq("TEST").all()
 
 
 # ------------------------------------------------------------------ assumptions table
 def test_assumptions_table_validates() -> None:
-    """Proves that the shipped behavioural assumptions table loads and contains the BAU and REG_STRESS scenarios."""
+    """Proves that the shipped behavioral assumptions table loads and contains the BAU and REG_STRESS scenarios."""
     s = A.load_settings()
     t = A.load_assumptions(s)
     assert set(A.scenarios(t)) >= {"BAU", "REG_STRESS"}
@@ -191,14 +191,14 @@ def test_projection_bau_flat_and_stress_deteriorates(as_of_inputs, projections) 
     assert n.loc[0, "nsfr"] == pytest.approx(projections["BAU"].nsfr_path.set_index("day").loc[0, "nsfr"])
 
 
-def test_projection_cash_equals_behavioural_ladder(as_of_inputs, projections) -> None:
-    """Proves that the projected cash movement equals the behavioural ladder's flows."""
+def test_projection_cash_equals_behavioral_ladder(as_of_inputs, projections) -> None:
+    """Proves that the projected cash movement equals the behavioral ladder's flows."""
     snap, f, base, _ = as_of_inputs
     s = A.load_settings()
-    params = ladder.behavioural_parameters(snap, f, "REG_STRESS", s, A.load_assumptions(s), base)
+    params = ladder.behavioral_parameters(snap, f, "REG_STRESS", s, A.load_assumptions(s), base)
     L = ladder.build_ladder(snap, f, horizon=90, params=params, scenario="REG_STRESS")
     d = L["ladder_detail"]
-    beh = params.set_index(["table", "record_id"]).reindex(list(zip(d["table"], d["record_id"])))["behaviour"].to_numpy()
+    beh = params.set_index(["table", "record_id"]).reindex(list(zip(d["table"], d["record_id"])))["behavior"].to_numpy()
     sel = (beh != "static") & ~d["forward_start"].astype(bool).to_numpy()
     path = projections["REG_STRESS"].path.set_index("day")
     for day in (1, 5, 10):
@@ -210,7 +210,7 @@ def test_projection_summary_logic() -> None:
     path = pd.DataFrame({"scenario": "X", "day": range(0, 31), "date": [f"d{i}" for i in range(31)],
                          "lcr": [1.205 - 0.01 * i for i in range(31)], "shortfall_usd": 0.0})
     npath = pd.DataFrame({"day": [0, 7, 14, 21, 28, 30], "nsfr": [1.1, 1.08, 1.06, 1.04, 1.02, 1.01]})
-    s = projection.summarise(path, npath, 1.10, 1.05).iloc[0]
+    s = projection.summarize(path, npath, 1.10, 1.05).iloc[0]
     assert s["min_lcr"] == pytest.approx(0.905) and s["day_of_min"] == 30
     assert s["first_day_below_target"] == 11 and s["first_day_below_100pct"] == 21
     assert s["nsfr_end"] == pytest.approx(1.01) and s["first_day_nsfr_below_target"] == 21
