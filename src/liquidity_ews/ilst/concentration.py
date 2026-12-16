@@ -5,8 +5,14 @@ Plain-English summary:
     business sector, region, or other factor", except cash and securities
     issued or guaranteed by the U.S., a U.S. agency or a U.S. GSE. FR 2052a has
     no issuer field, so the issuer, sector, region and currency of each buffer
-    holding come from the firm's securities master: a security attribute table
-    joined to the buffer holdings (FR 2052a I.A records) through a link table.
+    holding come from the firm's securities master, joined to the buffer
+    holdings (FR 2052a I.A records). By default (Decision D-160) that is the
+    front-office securities master of the as-of date
+    (``source_codes.front_office_frame``): each I.A record is traced to the
+    source rows it was added up from, each source row to its collateral item
+    and each collateral item to a security. The issuer data there are
+    SYNTHETIC (Decision D-130). Two optional files in ``config/limits.yaml``
+    (a security attribute table and a holding link table) override the master.
 
     For each scenario and each dimension, the test adds up the discounted value
     (market value after the scenario's haircut) of the NON-EXEMPT holdings in
@@ -21,8 +27,10 @@ Plain-English summary:
 
     Each result row says one of:
 
-    * ``NOT TESTED: no issuer data`` when the attribute or link file is missing
-      (a visible finding, never a pass), or for holdings the files do not cover;
+    * ``NOT TESTED: no issuer data`` when no attribute data can be had for the
+      date (a visible finding, never a pass), or for the part of the buffer that
+      cannot be linked to a security; that part is shown as its own row with
+      its amount, never spread over the linked groups;
     * ``PLACEHOLDER: not approved`` when the limit value is blank (the shares are
       still shown);
     * ``WITHIN LIMIT`` or ``BREACH`` when a value is present.
@@ -32,17 +40,23 @@ Regulatory basis:
     register Q-058 (owner option 3, Decision D-159). CB-1-Q is treated as
     non-exempt pending counsel's confirmation (option 3). The limits live in
     ``config/limits.yaml`` (section ``buffer_concentration``), blank until
-    users enter them.
+    users enter them. Attribute source: Decision D-160.
 
 How it fits:
     Called by :func:`liquidity_ews.ilst.buffer.buffer_requirement` for every
     scenario, so the ILST, the early-warning indicators EWI-07 / EWI-20, the
     validation and the reverse stress all see the same buffer. Output table:
-    ``ilst_buffer_concentration``.
+    ``ilst_buffer_concentration``. The securities master needs the source rows
+    of the date, which ``sources.py`` explains: the deterministic generator is
+    re-run (it never writes to ``data/``) and the rebuilt I.A table must have
+    the same file hash as the stored one. The ILST passes the data folder in
+    ``IlstInputs.data_dir``; a snapshot built in memory without a data folder
+    has no master, so its result reads NOT TESTED.
 """
 
 from __future__ import annotations
 
+import hashlib
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Mapping
@@ -59,8 +73,10 @@ LINK_COLUMNS = ("record_id", "security_id")
 TREATMENTS = ("exclude_excess", "flag_only")
 NOT_TESTED = "NOT TESTED: no issuer data"
 NO_DATA_GROUP = "(no attribute data)"
+#: Group label of the part of the buffer the securities master cannot link to a security (Decision D-160).
+NOT_LINKED_GROUP = "(not linked to the securities master)"
 COLUMNS = ["scenario", "limit_id", "dimension", "group", "non_exempt_value", "buffer_total", "share_of_buffer", "limit_value", "utilisation",
-           "excess", "excluded", "status", "approval_state", "treatment", "escalation", "citation"]
+           "excess", "excluded", "status", "approval_state", "treatment", "escalation", "citation", "attribute_source"]
 
 
 def check_section(sec: Mapping[str, Any], where: str = "limits.yaml buffer_concentration") -> None:
@@ -152,6 +168,140 @@ def load_attributes(st: Mapping[str, Any], as_of: str | None = None) -> pd.DataF
     return link[["record_id", "security_id", "weight"]].merge(attrs[list(ATTRIBUTE_COLUMNS)], on="security_id", how="left")
 
 
+# ============================================================================ the securities master (Decision D-160)
+# Reading tip: a module-level dict such as ``_CURSORS`` lives as long as the Python
+# process, so it works as a cache shared by every call in the same run.
+_CURSORS: dict[tuple, dict[str, Any]] = {}
+_LINKS: dict[tuple[str, str], pd.DataFrame] = {}
+
+
+def _rebuilt_sources(as_of: str, data_dir: Path) -> pd.DataFrame:
+    """The source rows of ``as_of``, rebuilt by re-running the generator, after checking the I.A table against the manifest.
+
+    Why: control (Decisions D-116, D-160). The link from a buffer holding to a
+    security is only evidence if the rebuilt I.A records are the stored ones,
+    so the SHA-256 hash (a fingerprint of the file contents) of the rebuilt I.A
+    table must equal the manifest's hash for that date. The generator settings
+    come from the manifest, as in ``sources.rebuild_source_rows``.
+    Speed: ``sources.rebuild_source_rows`` re-runs the history from the start
+    for each date (about 45 seconds for the last of 250 dates). Here one run of
+    the generator is kept open per data folder and moved forward, so a run over
+    many dates in date order costs one pass. Asking for an earlier date than
+    the last one starts a new pass. Nothing is written to ``data/``.
+    Raises ``sources.SourceRowsError`` when the date is not in the manifest or
+    the hash differs.
+    """
+    from .. import schema, storage, synth
+    from ..config import load_firm_config
+    from ..sources import SourceRowsError
+
+    man = storage.load_manifest(data_dir)
+    entry = next((e for e in man["snapshots"] if e["date"] == as_of), None)
+    if entry is None:
+        raise SourceRowsError(f"{as_of} is not in the manifest of {data_dir}")
+    st = man.get("stress", {})
+    settings = (int(man["seed"]), int(man["history_business_days"]), bool(st.get("enabled", True)), float(st.get("severity", 1.0)),
+                int(st.get("window_business_days") or synth.SynthConfig.stress_window_business_days))
+    key = (str(Path(data_dir).resolve()), settings, str(man.get("generator_version")))
+    cur = _CURSORS.get(key)
+    # Step 1: start a new pass when none is open or the open one is already past the date.
+    if cur is None or (cur["last"] is not None and cur["last"] >= as_of):
+        seed, days, enabled, severity, window = settings
+        bank = synth.SyntheticBank(load_firm_config(ROOT / "config" / "firm.yaml"),
+                                   synth.SynthConfig(seed=seed, history_business_days=days, stress_enabled=enabled, stress_severity=severity,
+                                                     stress_window_business_days=window))
+        cur = {"bank": bank, "it": bank.run(), "last": None}
+        _CURSORS[key] = cur
+    # Step 2: move the generator forward to the date (each day depends on the days before it).
+    tables = None
+    for d, t in cur["it"]:
+        cur["last"] = d.isoformat()
+        if cur["last"] >= as_of:
+            tables = t
+            break
+    if tables is None or cur["last"] != as_of:
+        _CURSORS.pop(key, None)
+        raise SourceRowsError(f"the generator's history does not reach {as_of}")
+    # Step 3: control. Hash the rebuilt I.A table exactly as storage.write_snapshot writes it.
+    text = tables["I.A"].reindex(columns=list(schema.table_columns("I.A"))).to_csv(index=False, lineterminator="\n")
+    got = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    if got != entry["files"].get("I.A"):
+        raise SourceRowsError(f"{as_of}: rebuilt I.A hash {got[:12]} differs from the manifest's {str(entry['files'].get('I.A'))[:12]}; "
+                              "the stored data come from a different seed or generator version")
+    return cur["bank"].last_sources
+
+
+def master_links(as_of: str, data_dir: str | Path) -> pd.DataFrame:
+    """Link each FR 2052a I.A record of ``as_of`` to its securities in the front-office securities master, with weights and attributes.
+
+    Why: the default attribute source of the 252.35(b)(3)(v) tests (Decision
+    D-160). The path is record -> source rows -> collateral item -> security,
+    the same links the workbook shows (Decision D-124). One record can stand
+    for several securities, because the snapshot adds up source rows (FR 2052a
+    Appendix I aggregation); the record's value is then split by the market
+    value of its source rows. A source row with no security (for example cash
+    or a loan) keeps a row with a blank ``security_id``, so its part shows as
+    not linked instead of being guessed.
+    Inputs: the as-of date and the data folder. Output: a DataFrame (a table
+    of rows and columns, from the pandas library) with record_id, security_id,
+    weight and the attribute columns, the same shape as
+    :func:`load_attributes`. Cached per data folder and snapshot.
+    Example: record I.A-000010 with source rows 60 in security SM-00021 and 40
+    in SM-00022 gives weights 0.6 and 0.4.
+    """
+    from .. import source_codes as SC, storage
+
+    data = Path(data_dir)
+    entry = next((e for e in storage.load_manifest(data)["snapshots"] if e["date"] == as_of), {})
+    ck = (str(data.resolve()), str(entry.get("snapshot_sha256")) + as_of)
+    if ck in _LINKS:
+        return _LINKS[ck].copy()
+    fo = SC.front_office_frame(_rebuilt_sources(as_of, data), as_of)
+    # Step 1: the I.A source rows and the security each one holds (through its collateral item).
+    rows = fo.rows[fo.rows["record_id"].astype(str).str.startswith("I.A-")]
+    sec_of = fo.collateral.set_index("collateral_id")["security_id"]
+    link = pd.DataFrame({"record_id": rows["record_id"].astype(str).to_numpy(),
+                         "security_id": rows["collateral_id"].map(sec_of).to_numpy(),
+                         "market_value": pd.to_numeric(rows["market_value"], errors="coerce").fillna(0.0).to_numpy()})
+    # Step 2: add up per record and security; a blank security stays as its own (not linked) row.
+    link["security_id"] = link["security_id"].where(link["security_id"].notna(), "")
+    link = link.groupby(["record_id", "security_id"], as_index=False)["market_value"].sum()
+    # Step 3: weights within each record (equal split if the record has no positive market value).
+    tot = link.groupby("record_id")["market_value"].transform("sum")
+    n = link.groupby("record_id")["record_id"].transform("size")
+    link["weight"] = (link["market_value"] / tot).where(tot > 0, 1.0 / n)
+    link["security_id"] = link["security_id"].replace("", None)
+    out = link[["record_id", "security_id", "weight"]].merge(fo.securities[list(ATTRIBUTE_COLUMNS)], on="security_id", how="left")
+    _LINKS[ck] = out
+    return out.copy()
+
+
+def attribute_data(st: Mapping[str, Any], inputs: Any) -> tuple[pd.DataFrame | None, str]:
+    """The attribute table for one ILST run and a plain description of where it came from (None = no issuer data).
+
+    Why: Decision D-160. The override files in ``config/limits.yaml`` win when
+    either is set (a missing file then gives NOT TESTED, never a silent fall
+    back to the master); otherwise the securities master of the as-of date is
+    used when the run has a data folder.
+    Output: (table or None, source text), for example
+    (table, "securities master 2026-12-10 (synthetic, D-130)").
+    """
+    from .. import storage
+    from ..sources import SourceRowsError
+
+    a, k = st.get("security_attributes_file") or "", st.get("holding_link_file") or ""
+    if a or k:
+        at = load_attributes(st, inputs.as_of)
+        return at, (f"override files {a}; {k}" if at is not None else f"none: override file not found ({a or '(blank)'}; {k or '(blank)'})")
+    data_dir = getattr(inputs, "data_dir", None)
+    if data_dir is None:
+        return None, "none: snapshot without a data folder, so no securities master"
+    try:
+        return master_links(str(inputs.as_of), data_dir), f"securities master {inputs.as_of} (synthetic, D-130)"
+    except (SourceRowsError, storage.StorageError) as e:
+        return None, f"none: securities master not available ({e})"
+
+
 def holdings(inventory: pd.DataFrame, cash: float, haircuts: Mapping[str, float]) -> tuple[pd.DataFrame, float]:
     """Discounted value of each buffer holding under one scenario, and the whole discounted buffer (cash included).
 
@@ -163,15 +313,18 @@ def holdings(inventory: pd.DataFrame, cash: float, haircuts: Mapping[str, float]
     return h, float(cash) + float(h["buffer_value"].sum())
 
 
-def assess(h: pd.DataFrame, total: float, attrs: pd.DataFrame | None, st: Mapping[str, Any], scenario: str = "") -> dict[str, Any]:
+def assess(h: pd.DataFrame, total: float, attrs: pd.DataFrame | None, st: Mapping[str, Any], scenario: str = "",
+           source: str = "", unlinked_group: str = NO_DATA_GROUP) -> dict[str, Any]:
     """Run the concentration tests on one scenario's holdings.
 
     Inputs: the holdings with ``record_id``, ``diversification_exempt`` and
     ``buffer_value`` (see :func:`holdings`), the whole discounted buffer, the
     attribute table of :func:`load_attributes` (None = no issuer data) and the
-    settings. Output: a dict with the result rows, the amount excluded in
-    total, whether the test ran and the share of the non-exempt value the
-    attribute data cover.
+    settings; ``source`` says where the attributes came from and
+    ``unlinked_group`` names the row for the value they do not cover. Output:
+    a dict with the result rows, the amount excluded in total, whether the
+    test ran, the share of the non-exempt value the attribute data cover and
+    that uncovered value (``unlinked_value``).
     Why the exclusion takes the largest amount per holding across dimensions:
     one holding can be in an over-limit issuer group and an over-limit region;
     it is left out once, not twice.
@@ -182,8 +335,9 @@ def assess(h: pd.DataFrame, total: float, attrs: pd.DataFrame | None, st: Mappin
     # Step 1: no issuer data: one visible NOT TESTED row per dimension.
     if attrs is None:
         for dim in DIMENSIONS:
-            rows.append(_row(scenario, limits.get(dim, {}), dim, NO_DATA_GROUP, float(ne["buffer_value"].sum()), total, NOT_TESTED, st))
-        return {"rows": pd.DataFrame(rows, columns=COLUMNS), "excluded_total": 0.0, "tested": False, "coverage": 0.0}
+            rows.append(_row(scenario, limits.get(dim, {}), dim, NO_DATA_GROUP, float(ne["buffer_value"].sum()), total, NOT_TESTED, st, source=source))
+        return {"rows": pd.DataFrame(rows, columns=COLUMNS), "excluded_total": 0.0, "tested": False, "coverage": 0.0,
+                "unlinked_value": float(ne["buffer_value"].sum())}
     # Step 2: one row per holding and security; a record split over several securities is weighted.
     ne = ne.merge(attrs, on="record_id", how="left").reset_index(drop=True)
     ne["buffer_value"] = ne["buffer_value"] * ne["weight"].fillna(1.0)
@@ -201,7 +355,7 @@ def assess(h: pd.DataFrame, total: float, attrs: pd.DataFrame | None, st: Mappin
         g = ne[covered].groupby(key[covered])["buffer_value"].sum()
         for grp, v in g.sort_values(ascending=False).items():
             if LIM.is_blank(lim):
-                rows.append(_row(scenario, e, dim, grp, float(v), total, LIM.PLACEHOLDER, st))
+                rows.append(_row(scenario, e, dim, grp, float(v), total, LIM.PLACEHOLDER, st, source=source))
                 continue
             # Step 3: test against the limit; the excess is the value above limit x buffer.
             L = float(lim)
@@ -211,22 +365,23 @@ def assess(h: pd.DataFrame, total: float, attrs: pd.DataFrame | None, st: Mappin
                 members = covered & (key == grp)
                 alloc = excess * ne.loc[members, "buffer_value"] / float(v)
                 excl.loc[members] = np.maximum(excl.loc[members], alloc)
-            rows.append(_row(scenario, e, dim, grp, float(v), total, status, st, L, excess, excess if apply else 0.0))
-        # Step 4: holdings the files do not cover are reported as NOT TESTED, never passed.
+            rows.append(_row(scenario, e, dim, grp, float(v), total, status, st, L, excess, excess if apply else 0.0, source=source))
+        # Step 4: holdings the attribute data do not cover are reported as NOT TESTED, never passed.
         if (~covered).any():
-            rows.append(_row(scenario, e, dim, NO_DATA_GROUP, float(ne.loc[~covered, "buffer_value"].sum()), total, NOT_TESTED, st))
-    return {"rows": pd.DataFrame(rows, columns=COLUMNS), "excluded_total": float(excl.sum()), "tested": True, "coverage": coverage}
+            rows.append(_row(scenario, e, dim, unlinked_group, float(ne.loc[~covered, "buffer_value"].sum()), total, NOT_TESTED, st, source=source))
+    return {"rows": pd.DataFrame(rows, columns=COLUMNS), "excluded_total": float(excl.sum()), "tested": True, "coverage": coverage,
+            "unlinked_value": float(ne.loc[~covered, "buffer_value"].sum())}
 
 
 def _row(scenario: str, e: Mapping[str, Any], dim: str, grp: str, v: float, total: float, status: str, st: Mapping[str, Any],
-         lim: float | None = None, excess: float = 0.0, excluded: float = 0.0) -> dict[str, Any]:
+         lim: float | None = None, excess: float = 0.0, excluded: float = 0.0, source: str = "") -> dict[str, Any]:
     """One result row (see :data:`COLUMNS`)."""
     share = v / total if total > 0 else np.nan
     return {"scenario": scenario, "limit_id": e.get("id", ""), "dimension": dim, "group": grp, "non_exempt_value": v, "buffer_total": total,
             "share_of_buffer": share, "limit_value": np.nan if lim is None else lim, "utilisation": share / lim if lim else np.nan,
             "excess": excess, "excluded": excluded, "status": status, "approval_state": LIM.approval_state(e) if e else LIM.NOT_APPROVED,
             "treatment": st["treatment"], "escalation": LIM.ESCALATION_NOT_SET if LIM.is_blank(e.get("escalation")) else str(e["escalation"]),
-            "citation": e.get("citation", "12 CFR 252.35(b)(3)(v)")}
+            "citation": e.get("citation", "12 CFR 252.35(b)(3)(v)"), "attribute_source": source}
 
 
 def for_scenario(inputs: Any, scenario: Mapping[str, Any], st: Mapping[str, Any] | None = None, scenario_id: str = "") -> dict[str, Any]:
@@ -235,12 +390,16 @@ def for_scenario(inputs: Any, scenario: Mapping[str, Any], st: Mapping[str, Any]
     Inputs: the :class:`~liquidity_ews.ilst.inputs.IlstInputs`, the scenario's
     YAML content (for its haircuts) and the settings (None = the shipped
     config/limits.yaml). Output: the dict of :func:`assess` plus the whole
-    discounted buffer. Used by the buffer requirement and the reverse stress,
-    so both see the same buffer.
+    discounted buffer and ``attribute_source`` (see :func:`attribute_data`).
+    Used by the buffer requirement and the reverse stress, so both see the
+    same buffer.
     """
     st = st if st is not None else default_settings()
     haircuts = {c: float(v["haircut"]) for c, v in scenario["hqla_monetisation"]["classes"].items()}
     h, total = holdings(inputs.inventory, inputs.cash0, haircuts)
-    res = assess(h, total, load_attributes(st, inputs.as_of), st, scenario_id)
+    attrs, source = attribute_data(st, inputs)
+    group = NOT_LINKED_GROUP if source.startswith("securities master") else NO_DATA_GROUP
+    res = assess(h, total, attrs, st, scenario_id, source, group)
     res["buffer_total"] = total
+    res["attribute_source"] = source
     return res

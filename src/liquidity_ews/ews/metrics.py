@@ -197,7 +197,7 @@ def build_inputs(data_dir: Path, firm: FirmConfig, date: str, ilst_cfg: Any = No
         from ..ilst.run import run_ilst
 
         cfg = ilst_cfg or IS.load_config()
-        il = run_ilst(snap, f, cfg, layers=(PRE,), detail=False, as_of=date)
+        il = run_ilst(snap, f, cfg, layers=(PRE,), detail=False, as_of=date, data_dir=Path(data_dir))
     proj = project_min(snap, f, lr, list(projection_days or []), projection_scenario, as_of=date) if projection_days else None
     lad = LAD.build_ladder(snap, f, horizon=90)["ladder_detail"] if with_ladder else None
     return DateInputs(date, f, snap, lr, nr, sr, il, proj, lad)

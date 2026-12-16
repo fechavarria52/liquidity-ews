@@ -314,8 +314,12 @@ def metrics(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, ev: rules.Ev
 
 
 def run_sensitivities(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, cfg: schema.IlstConfig | None, as_of: str,
-                      sens: list[Sensitivity] | None = None) -> tuple[dict[str, Any], pd.DataFrame]:
-    """Base metrics and one row per sensitivity (values, changes, expected direction, pass/fail)."""
+                      sens: list[Sensitivity] | None = None, data_dir: Any = None) -> tuple[dict[str, Any], pd.DataFrame]:
+    """Base metrics and one row per sensitivity (values, changes, expected direction, pass/fail).
+
+    ``data_dir`` (the snapshot's folder) lets the buffer concentration test find
+    the date's securities master (Decision D-160).
+    """
     # Step 1: evaluate the mapping rules once and compute the base metrics.
     sens = sens if sens is not None else default_sensitivities()
     ev = rules.evaluate(snapshot, rules.RuleContext.from_config(firm), supplementary=True)
@@ -325,7 +329,7 @@ def run_sensitivities(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, cf
     if cfg is not None:
         st = cfg.settings.data
         inp = build_inputs(snapshot, firm, st["asset_classes"], st["buffer"]["include_pledged_undrawn_hqla"], as_of,
-                           payment_services_sub_products=payment_services_exclusions(st["buffer"]))
+                           payment_services_sub_products=payment_services_exclusions(st["buffer"]), data_dir=data_dir)
     base = metrics(snapshot, firm, ev, cfg, as_of, ilst_inputs=inp)
     # Step 2: for each sensitivity, apply its change to copies of the inputs and
     # recompute. A firm change (category) needs the rules re-evaluated, since the

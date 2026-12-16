@@ -41,9 +41,11 @@ def test_daily_run_passes_all_gates(generated, firm, ews_history, tmp_path):
     lg = next(g for g in r.gates if g.name == "limits")
     assert lg.detail["status_counts"] == {"PLACEHOLDER: not approved": 8} and lg.detail["n_limit_breach_records"] == 0
     assert (tmp_path / "out" / "limits.csv").exists()
-    # ILST gate (Decision D-159): with no issuer data, 3 scenarios x 4 dimensions report NOT TESTED, never a pass.
+    # ILST gate (Decisions D-159, D-160): the securities master gives every scenario its issuer data, so all
+    # result rows are tested shares; the limits are blank, so each reads PLACEHOLDER and none is a NOT TESTED row.
     ig = next(g for g in r.gates if g.name == "ilst")
-    assert ig.detail["buffer_concentration"] == {"NOT TESTED: no issuer data": 12}
+    bc = ig.detail["buffer_concentration"]
+    assert set(bc) == {"PLACEHOLDER: not approved"} and bc["PLACEHOLDER: not approved"] >= 12
     ev = [x["event_type"] for x in a.records()]
     assert "EXPLANATION_DRAFT" in ev and ev[-1] == "ENGINE_RUN" and a.records()[-1]["details"]["engine"] == "daily-run"
     assert a.verify_chain().ok

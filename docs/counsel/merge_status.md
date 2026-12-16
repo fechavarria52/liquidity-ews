@@ -46,3 +46,23 @@ buffer concentration and the baseline use limit (config_tab_handoff sections 1 t
 the Q-014 reserve-deduction flag row; new columns for `buffer_discounted_value` /
 `buffer_monetisable_30d` with `=MIN(...)`, `breach_type`, `cfp_trigger`,
 `override_note`; a separate FND-02 banner on the Issues tab.
+
+## Step 3: buffer concentration on the securities master (D-160, done)
+
+`ilst/concentration.py` now takes issuer group, sector, region and currency from the
+front-office securities master of the date by default (record -> source rows ->
+collateral item -> security; split by source-row market value; unlinked part reported
+as its own NOT TESTED row). The data folder reaches it through `IlstInputs.data_dir`.
+The override files of D-159 still win when set. Control: the rebuilt I.A table must
+have the manifest's hash. No `data/` file is written. Result on 2026-12-10 with the
+shipped (blank) limits: every row `PLACEHOLDER: not approved`, 0.0 not linked, 0.0
+excluded, buffer and surplus unchanged (COMBINED surplus 3,995.0).
+
+| Scenario | Discounted buffer | Issuer group (top) | Sector (top) | Region (top) | Currency (top) |
+|---|---|---|---|---|---|
+| IDIOSYNCRATIC | 52,471.4 | Synthetic group I-1 5.27% | Corporate 5.27% | North America 8.83% | USD 8.83% |
+| MARKET_WIDE | 49,418.8 | Synthetic group I-1 4.30% | Corporate 4.30% | North America 7.73% | USD 7.73% |
+| COMBINED | 49,418.8 | Synthetic group I-1 4.30% | Corporate 4.30% | North America 7.73% | USD 7.73% |
+
+Tests: `tests/test_concentration.py` (+5), `tests/test_validation.py` and
+`tests/test_daily.py` expectations moved from NOT TESTED to tested / PLACEHOLDER.

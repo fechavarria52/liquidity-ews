@@ -53,6 +53,7 @@ reverse-stress solver:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Mapping
 
 import numpy as np
@@ -102,6 +103,9 @@ class IlstInputs:
     excluded: pd.DataFrame
     snapshot_hash: str | None = None
     notes: list[str] = field(default_factory=list)
+    #: Data folder the snapshot was read from; the buffer concentration test finds the date's
+    #: securities master through it (Decision D-160). None for a snapshot built in memory.
+    data_dir: Path | None = None
 
     def contractual_daily(self, affiliate: bool | None = None) -> np.ndarray:
         """Signed contractual flows per day 0..365 (``affiliate`` None = all, True/False = intragroup affiliate flows only / excluded)."""
@@ -152,11 +156,13 @@ def payment_services_exclusions(buffer_settings: Mapping[str, Any]) -> tuple[str
 
 def build_inputs(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, asset_classes: Mapping[str, Mapping],
                  include_pledged_undrawn_hqla: bool = True, as_of: str | None = None, snapshot_hash: str | None = None,
-                 payment_services_sub_products: tuple[str, ...] = ()) -> IlstInputs:
+                 payment_services_sub_products: tuple[str, ...] = (), data_dir: str | Path | None = None) -> IlstInputs:
     """Ingest one snapshot for the ILST (see module docstring).
 
     ``payment_services_sub_products`` (from :func:`payment_services_exclusions`)
     removes pledged-undrawn HQLA at those I.A.2 sub-products (Decision D-141).
+    ``data_dir`` is the folder the snapshot came from, kept so the buffer
+    concentration test can find the date's securities master (Decision D-160).
     """
     as_of = as_of or str(firm.as_of_date)
     # Step 1: the contractual ladder for 365 days, the same as the forecast ladder (Decision D-87).
@@ -261,7 +267,8 @@ def build_inputs(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, asset_c
     ex = rec[rec["owner"] == "excluded"][["table", "record_id", "product", "amount_usd", "reason"]]
     return IlstInputs(as_of=as_of, firm=firm, pieces=_tag_pieces(pieces, rec), records=rec, contingent=cont.reset_index(drop=True), cash0=cash0,
                       cash_detail=cash, inventory=inv.reset_index(drop=True), non_hqla_mv=float(nonh["amount_usd"].sum()), capacity=capacity,
-                      excluded=ex.reset_index(drop=True), snapshot_hash=snapshot_hash, notes=notes)
+                      excluded=ex.reset_index(drop=True), snapshot_hash=snapshot_hash, notes=notes,
+                      data_dir=Path(data_dir) if data_dir is not None else None)
 
 
 def _tag_pieces(pieces: pd.DataFrame, rec: pd.DataFrame) -> pd.DataFrame:

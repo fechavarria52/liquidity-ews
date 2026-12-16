@@ -493,7 +493,7 @@ def cmd_ilst(args: argparse.Namespace) -> int:
     t0 = time.time()
     snap = storage.read_snapshot(data, d)
     res = run_ilst(snap, history.firm_for_date(firm, d), cfg, args.scenario, layers, reverse=args.reverse_stress, detail=True, as_of=d,
-                   snapshot_hash=_snapshot_hash(data, d), target_days=args.target_days)
+                   snapshot_hash=_snapshot_hash(data, d), target_days=args.target_days, data_dir=data)
     out = _results_dir(args, data, "ilst", d) if not args.out_dir else _results_dir(args, data)
     frames = res.frames()
     if args.horizon:

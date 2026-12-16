@@ -191,7 +191,8 @@ def daily_run(data: Path, firm: FirmConfig, date: str | None, audit: AuditLog, *
         from .ilst.engine import PRE
         from .ilst.run import log_run, run_ilst
 
-        res = run_ilst(storage.read_snapshot(data, date), history.firm_for_date(firm, date), IS.load_config(), layers=(PRE,), detail=False, as_of=date)
+        res = run_ilst(storage.read_snapshot(data, date), history.firm_for_date(firm, date), IS.load_config(), layers=(PRE,), detail=False, as_of=date,
+                       data_dir=data)
         log_run(res, audit, actor)
         b = res.buffer
         # The buffer concentration tests (Decision D-159): status counts, so a NOT TESTED result is visible in the gate.

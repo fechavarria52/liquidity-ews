@@ -264,7 +264,7 @@ def stability_checks(data_dir: Path, firm: FirmConfig, date: str, cfg: schema.Il
     ilst_rows = []
     for d in sample:
         snap = storage.read_snapshot(data_dir, d)
-        r = IR.run_ilst(snap, history.firm_for_date(firm, d), cfg, layers=(E.PRE,), detail=False, as_of=d)
+        r = IR.run_ilst(snap, history.firm_for_date(firm, d), cfg, layers=(E.PRE,), detail=False, as_of=d, data_dir=data_dir)
         hl = r.headline().set_index("scenario")
         ilst_rows.append({"date": d, **{f"survival_pre_{s}": hl.loc[s, "survival_pre"] for s in hl.index}, "binding_scenario": r.buffer["binding_scenario"],
                           "buffer_surplus": float(r.buffer["surplus"]), "need_30d": float(r.buffer["need"])})

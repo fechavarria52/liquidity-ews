@@ -146,12 +146,18 @@ class IlstRunResult:
 
 def run_ilst(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, cfg: IlstConfig, scenarios: list[str] | None = None,
              layers: tuple[str, ...] = (PRE, POST), reverse: bool = False, detail: bool = True, as_of: str | None = None,
-             snapshot_hash: str | None = None, target_days: int | None = None, inputs: IlstInputs | None = None) -> IlstRunResult:
-    """Run the ILST for one date (see the module docstring)."""
+             snapshot_hash: str | None = None, target_days: int | None = None, inputs: IlstInputs | None = None,
+             data_dir: Any = None) -> IlstRunResult:
+    """Run the ILST for one date (see the module docstring).
+
+    ``data_dir`` is the folder the snapshot was read from; the buffer
+    concentration test uses it to find the date's securities master
+    (Decision D-160). Without it that test reads NOT TESTED.
+    """
     as_of = as_of or str(firm.as_of_date)
     st = cfg.settings.data
     inp = inputs or build_inputs(snapshot, firm, st["asset_classes"], st["buffer"]["include_pledged_undrawn_hqla"], as_of, snapshot_hash,
-                                 payment_services_exclusions(st["buffer"]))
+                                 payment_services_exclusions(st["buffer"]), data_dir=data_dir)
     sids = scenarios or cfg.scenario_ids()
     # Step 1: fail early on an unknown scenario id (``cfg.scenario`` raises).
     for s in sids:

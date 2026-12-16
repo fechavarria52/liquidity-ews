@@ -101,7 +101,8 @@ INVENTORY = [
 SEVERITY_ORDER = {"HIGH": 0, "MEDIUM": 1, "LOW": 2, "INFO": 3}
 
 
-def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims: pd.DataFrame) -> pd.DataFrame:
+def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims: pd.DataFrame,
+              conc: dict[str, Any] | None = None) -> pd.DataFrame:
     """Turn failed checks and sensitivity results into graded findings.
 
     Why: the grading rules are fixed in Decision D-97, for example a failed benchmark
@@ -111,8 +112,9 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
 
     Inputs: the checks table, the sensitivities table, the base metrics and the
     limitations table, each a DataFrame (a table of rows and columns, from the
-    pandas library) except ``base`` (a dict). Output: one row per finding, sorted
-    most severe first.
+    pandas library) except ``base`` (a dict), and ``conc``, the buffer
+    concentration result of :func:`_concentration_summary` (None = not run).
+    Output: one row per finding, sorted most severe first.
     Example: the buffer surplus is 1,000 and the worst adverse sensitivity lowers it
     by 600, so ``share`` = 0.6, above 0.5, giving finding F-SENS-BUFFER (MEDIUM).
     """
@@ -199,14 +201,31 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
     add("HIGH", "F-ENTITY-SCOPE", REG.ENTITY_FINDING_TITLE, f"Raised as internal finding {REG.ENTITY_FINDING_ID} (OPEN): {REG.ENTITY_FINDING_TEXT}",
         "Q-001; D-156; " + REG.ENTITY_FINDING_ID)
     # Buffer concentration by issuer, sector, region and currency (counsel register Q-058, option 3,
-    # Decision D-159): without a security attribute file the test is NOT TESTED, which is a finding, not a pass.
+    # Decisions D-159, D-160). NOT TESTED is a finding, not a pass; a tested result stays a finding while
+    # the limits are not approved, any part of the buffer is not linked or a limit is breached.
+    from .. import limits as RL  # the limit statuses; ``LIM`` in this module is the limitations table
     from ..ilst import concentration as CONC
-    cst = CONC.default_settings()
-    if not cst["security_attributes_file"] or not cst["holding_link_file"]:
+    if conc is None or not conc["tested"]:
+        src = conc["source"] if conc else "not run"
         add("MEDIUM", "F-BUFFER-CONC", f"Buffer concentration by issuer, sector, region and currency: {CONC.NOT_TESTED}",
-            "FR 2052a has no issuer field and no security attribute file is set (config/limits.yaml buffer_concentration), so the "
+            f"FR 2052a has no issuer field and no attribute data were available (attribute source: {src}), so the "
             "252.35(b)(3)(v) test on non-exempt buffer assets cannot run; CB-1-Q is treated as non-exempt pending counsel's confirmation.",
-            "Q-058; D-159")
+            "Q-058; D-159; D-160")
+    else:
+        rows = conc["rows"]
+        linked = rows[rows["status"] != CONC.NOT_TESTED]
+        top = "; ".join(f"{d}: {g.loc[g['share_of_buffer'].idxmax(), 'group']} {g['share_of_buffer'].max():.1%}"
+                        for d, g in linked.groupby("dimension", sort=False)) if not linked.empty else "none"
+        n_ph, n_br = int((rows["status"] == RL.PLACEHOLDER).sum()), int((rows["status"] == RL.BREACH).sum())
+        state = "limits not approved (PLACEHOLDER)" if n_ph else (f"{n_br} limit breach(es)" if n_br else "within the approved limits")
+        if n_ph or n_br or conc["unlinked_value"] > 0:
+            add("MEDIUM", "F-BUFFER-CONC", f"Buffer concentration by issuer, sector, region and currency: tested on the securities master; {state}",
+                f"Attribute source: {conc['source']}. Largest share of the discounted buffer per dimension (any scenario): {top}. "
+                f"Not linked to a security (largest over scenarios): {conc['unlinked_value']:,.1f} USD mn. "
+                f"Excluded from the buffer: {conc['excluded_value']:,.1f} USD mn. The issuer, issuer group, sector, region and currency data are "
+                "synthetic (D-130), so the shares describe the generator, not a real portfolio; limits BCL-01 to BCL-04 need owner approval in "
+                "config/limits.yaml. CB-1-Q is treated as non-exempt pending counsel's confirmation.",
+                "Q-058; D-159; D-160")
     add("LOW", "F-SYNTH", "All evidence is on synthetic data", "Outcomes and stability results describe the generator, not a real balance sheet.", "D-20..D-29")
     if not lims.empty:
         add("INFO", "F-LIMITS", f"{len(lims)} documented limitations / open assumptions in decisions.md", "See the limitations table.", "decisions.md")
@@ -214,6 +233,25 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
     out = pd.DataFrame(f)
     out["_o"] = out["severity"].map(SEVERITY_ORDER)
     return out.sort_values(["_o", "finding_id"]).drop(columns="_o").reset_index(drop=True)
+
+
+def _concentration_summary(inputs: Any, cfg: Any) -> dict[str, Any]:
+    """The buffer concentration tests of every ILST scenario on the report date, summed up for the findings.
+
+    Why: finding F-BUFFER-CONC must say what the test found, not only whether a
+    file is configured (Decisions D-159, D-160). The tests run on the same
+    inputs as the ILST, through :func:`liquidity_ews.ilst.concentration.for_scenario`.
+    Output: a dict with ``tested`` (every scenario tested), ``source`` (where
+    the attributes came from), ``rows`` (all result rows), ``unlinked_value``
+    (largest over scenarios) and ``excluded_value`` (largest over scenarios).
+    """
+    from ..ilst import concentration as CONC
+
+    res = [CONC.for_scenario(inputs, cfg.scenario(sid).data, None, sid) for sid in cfg.scenario_ids()]
+    return {"tested": all(r["tested"] for r in res), "source": res[0]["attribute_source"] if res else "not run",
+            "rows": pd.concat([r["rows"] for r in res], ignore_index=True) if res else pd.DataFrame(columns=CONC.COLUMNS),
+            "unlinked_value": max((r["unlinked_value"] for r in res), default=0.0),
+            "excluded_value": max((r["excluded_total"] for r in res), default=0.0)}
 
 
 def _band_comparison(data_dir: Path) -> pd.DataFrame:
@@ -249,10 +287,10 @@ def run_validation(data_dir: str | Path, firm: FirmConfig, date: str | None = No
     cfg = schema.load_config(ilst_settings)
     st = cfg.settings.data
     inputs = build_inputs(snap, f, st["asset_classes"], st["buffer"]["include_pledged_undrawn_hqla"], date,
-                          payment_services_sub_products=payment_services_exclusions(st["buffer"]))
+                          payment_services_sub_products=payment_services_exclusions(st["buffer"]), data_dir=data_dir)
     # Step 2: run the four test families (sensitivities, benchmarks, outcomes,
     # stability) and the before / after band comparison.
-    base, sens = S.run_sensitivities(snap, f, cfg, date)
+    base, sens = S.run_sensitivities(snap, f, cfg, date, data_dir=data_dir)
     bm = C.benchmark_checks(data_dir, firm, date, cfg, inputs)
     oa, oa_tab = C.outcomes_analysis(data_dir)
     band_cmp = _band_comparison(data_dir)
@@ -266,7 +304,7 @@ def run_validation(data_dir: str | Path, firm: FirmConfig, date: str | None = No
                     TOLERANCES["sensitivity_direction"], bool(r.direction_ok)) for r in sens.itertuples(index=False) if r.expected != S.NEUTRAL]
     chk = pd.DataFrame(bm + srows + oa + stab)
     lims = LIM.load()
-    fnd = _findings(chk, sens, base, lims)
+    fnd = _findings(chk, sens, base, lims, _concentration_summary(inputs, cfg))
     inv = pd.DataFrame(INVENTORY, columns=["component", "module", "classification", "rationale"])
     sens_cols = ["sensitivity", "family", "expected", "lcr", "d_lcr", "nsfr", "d_nsfr",
                  *[c for c in sens.columns if c.startswith(("survival_pre_", "d_survival_pre_"))], "buffer_surplus_binding", "d_buffer_surplus_binding",

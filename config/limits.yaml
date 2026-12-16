@@ -150,8 +150,8 @@ limits:
 # (register Q-058) and is not one of these limits.
 buffer_concentration:
   treatment: exclude_excess   # exclude_excess: the amount above a limit is left out of the buffer | flag_only: reported, buffer unchanged
-  security_attributes_file: ""   # USER-ENTERED path (blank = no issuer data)
-  holding_link_file: ""          # USER-ENTERED path (blank = no issuer data)
+  security_attributes_file: ""   # USER-ENTERED override path (blank = the date's front-office securities master, D-160)
+  holding_link_file: ""          # USER-ENTERED override path (blank = the date's front-office securities master, D-160)
   limits:
     - id: BCL-01
       label: "Buffer concentration by issuer group"

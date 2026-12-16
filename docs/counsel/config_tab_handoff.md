@@ -60,8 +60,8 @@ Illustrative values for a demonstration: `docs/counsel/examples/limits_example.y
 | Config sheet field | YAML key | Who sets it | Allowed values | Shown when blank |
 |---|---|---|---|---|
 | Treatment of an amount above a limit | `buffer_concentration.treatment` | user (default shipped) | `exclude_excess` (default: excess taken off the buffer) or `flag_only` (reported, buffer unchanged) | never blank; a missing key means `exclude_excess` |
-| Security attribute file | `buffer_concentration.security_attributes_file` | user | path, relative to the repository root or absolute | `NOT TESTED: no issuer data` on every test |
-| Holding link file | `buffer_concentration.holding_link_file` | user | path, as above | `NOT TESTED: no issuer data` on every test |
+| Security attribute file | `buffer_concentration.security_attributes_file` | user | path, relative to the repository root or absolute | the date's front-office securities master is used (override only; D-160) |
+| Holding link file | `buffer_concentration.holding_link_file` | user | path, as above | the date's front-office securities master is used (override only; D-160) |
 | BCL-01 to BCL-04 limit id, label, dimension, unit, citation | `buffer_concentration.limits[i].id / label / dimension / unit / citation` | engine (read-only) | dimension `issuer_group`, `sector`, `region`, `currency`; unit `share` | never blank |
 | **Value** | `buffer_concentration.limits[i].value` | **user** | decimal share of the scenario's discounted buffer (0.10 = 10%) | `PLACEHOLDER: not approved`, share still shown; never the illustrative 25% |
 | **Owner** | `...limits[i].owner` | **user** | text | `NOT APPROVED` |
@@ -133,6 +133,11 @@ The counsel register (`docs/counsel/liquidity_counsel_register.md` / `.csv`) kee
 it to FND-01.
 
 ## 5. Securities master columns needed for the buffer concentration tests (Decision D-159)
+
+Status after the merge: the EUC master now has `issuer_group`, `sector`, `region` and
+`currency` (D-130), and the engine reads the master directly through the source rows
+and the collateral master (D-160), so no export file is needed. The table below is kept
+as the record of what was asked.
 
 What the EUC branch's securities master has (`source_codes.py`, Step 4):
 `security_id, security_name, asset_type, issuer, maturity_date, rating`. The issuer is

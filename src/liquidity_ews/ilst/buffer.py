@@ -68,8 +68,9 @@ Implementation:
   by issuer group, sector, region and currency (Decision D-159). With the
   treatment ``exclude_excess`` an amount above an approved limit is taken off
   the governing buffer (``buffer_before_concentration`` and
-  ``concentration_excluded`` are reported); without issuer data the tests
-  report NOT TESTED and the buffer is unchanged;
+  ``concentration_excluded`` are reported); the issuer data come from the
+  date's securities master by default (Decision D-160); without issuer data the
+  tests report NOT TESTED and the buffer is unchanged;
 * binding scenario = the one with the smallest surplus (buffer - need).
 
     Decisions D-84 (text), D-140 (peak need measure), D-141 (governing buffer), D-85 (IHC variant), D-80 (all
@@ -231,8 +232,13 @@ def buffer_requirement(inputs: IlstInputs, cfg: IlstConfig, runs: dict[str, Any]
                      "buffer_before_concentration": buf_before, "concentration_excluded": excl})
         if not ct["tested"]:
             findings.append(Finding("warning", "BUFFER_CONCENTRATION_NOT_TESTED", f"{sid}: {CONC.NOT_TESTED}: issuer, sector, region and currency concentration of the "
-                                    f"non-exempt buffer ({float(ct['rows']['non_exempt_value'].iloc[0]):,.1f}) is not tested; no security attribute file is set in "
-                                    "config/limits.yaml buffer_concentration (D-159)", float(ct["rows"]["non_exempt_value"].iloc[0]), "12 CFR 252.35(b)(3)(v)"))
+                                    f"non-exempt buffer ({float(ct['rows']['non_exempt_value'].iloc[0]):,.1f}) is not tested; attribute source: "
+                                    f"{ct['attribute_source']} (D-159, D-160)", float(ct["rows"]["non_exempt_value"].iloc[0]), "12 CFR 252.35(b)(3)(v)"))
+        elif ct["unlinked_value"] > 0:
+            # Decision D-160: a part of the non-exempt buffer the securities master cannot link to a
+            # security is reported with its amount, never spread over the linked groups.
+            findings.append(Finding("warning", "BUFFER_CONCENTRATION_UNLINKED", f"{sid}: {ct['unlinked_value']:,.1f} of the non-exempt buffer is not linked to a "
+                                    f"security ({ct['attribute_source']}); that part is NOT TESTED (D-160)", ct["unlinked_value"], "12 CFR 252.35(b)(3)(v)"))
         for r in ct["rows"][ct["rows"]["status"] == "BREACH"].itertuples(index=False):
             findings.append(Finding("warning", "BUFFER_CONCENTRATION_LIMIT", f"{sid}: {r.limit_id} {r.dimension} {r.group} is {r.share_of_buffer:.1%} of the buffer (limit "
                                     f"{r.limit_value:.1%}); excess {r.excess:,.1f} {'excluded from the buffer' if r.excluded > 0 else 'flagged only'} (D-159)", r.excess, "12 CFR 252.35(b)(3)(v)"))
