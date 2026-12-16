@@ -255,8 +255,11 @@ def test_indicator_formula_logic_matches_engine_on_every_date():
         spec = ts.indicator(ind)
         met = metrics.get((rec["date"], ind), mh.iloc[0:0])
         got = _workbook_status(th[th["indicator_id"] == ind], met, ind, spec.get("source") == "manual", spec.get("available_metrics") or [])
-        # pandas reads the status word "N/A" from CSV as a missing value.
-        exp = rec["status"] if isinstance(rec["status"], str) else "N/A"
+        # The formulas rebuild the threshold logic only, so compare with the status
+        # before the deposit-baseline use limit (D-158, D-161). pandas reads the
+        # status word "N/A" from CSV as a missing value.
+        raw = rec.get("status_raw")
+        exp = raw if isinstance(raw, str) else (rec["status"] if isinstance(rec["status"], str) else "N/A")
         if got != exp:
             bad.append((rec["date"], ind, exp, got))
     assert not bad, bad[:10]

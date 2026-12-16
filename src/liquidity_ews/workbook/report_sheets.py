@@ -660,6 +660,13 @@ def sheet_indicators(ctx: Ctx) -> None:
             "Status by formula (column T) recomputes each status from the metrics (section 3) and the rules (section 2); column U checks it against the engine, "
             "and the Reconciliation tab repeats the check. Governed status is the engine's (an approved override can differ).")
     dash = T["ews_dashboard"]
+    # The engine status before the deposit-baseline use limit (D-158). The formulas
+    # rebuild the threshold logic only, so they are checked against this (D-161).
+    sh_all = T.get("ews_status_history")
+    raw_status: dict = {}
+    if sh_all is not None and "status_raw" in sh_all.columns:
+        today = sh_all[sh_all["date"].astype(str) == str(inp.as_of)]
+        raw_status = {r.indicator_id: r.status_raw for r in today.itertuples() if isinstance(r.status_raw, str)}
     cat = inp.indicators.set_index("id")
     ts = load_thresholds()
     th = T["thresholds"].reset_index(drop=True)
@@ -693,10 +700,11 @@ def sheet_indicators(ctx: Ctx) -> None:
                 f'SUMIFS({m_val}, {m_ind}, {ind}, {m_met}, {metric}))')
 
     # ---- 1. indicators
-    w.section(5, "1. Catalog and as-of status (status recomputed by formula in column T)", 23)
+    w.section(5, "1. Catalog and as-of status (status recomputed by formula in column T)", 24)
     hdr = ["Indicator", "Name", "Category", "Formula (catalog)", "Formula in plain words", "Primary metric", "Value", "Prior value", "Computed status (engine)", "Governed status",
            "Rule fired", "Top driver", "Green rule (catalogue)", "Amber rule", "Red rule", "Regulatory hook", "Source", "Metrics available",
-           "Worst fired severity", "Status by formula", "Status check", "Value (engine)", "Extra availability metrics (config)"]
+           "Worst fired severity", "Status by formula", "Status check", "Value (engine)", "Extra availability metrics (config)",
+           "Status before use limit (engine)"]
     w.header(6, 1, hdr)
     for i, d in enumerate(dash.to_dict("records")):
         rr = r0 + i
@@ -725,14 +733,20 @@ def sheet_indicators(ctx: Ctx) -> None:
         w.put(rr, 19, f"=SUMPRODUCT(MAX(({t_ind}=$A{rr})*({t_sev}+1)))-1", "formula", F_INT)
         w.put(rr, 20, f'=IF($S{rr}>=0, CHOOSE($S{rr}+1, "GREEN", "AMBER", "RED", "BREACH"), '
                       f'IF($R{rr}>0, "GREEN", IF($Q{rr}="manual", "NOT_PROVIDED", "N/A")))', "formula")
-        w.put(rr, 21, f'=IF($T{rr}=$I{rr}, "PASS", "FAIL")', "check")
+        # The formula recomputes the status from the threshold rules alone, so it is
+        # checked against the engine status BEFORE the deposit-baseline use limit
+        # (column X, D-158); the capped status stays in column I (Decision D-161).
+        w.put(rr, 21, f'=IF($T{rr}=$X{rr}, "PASS", "FAIL")', "check")
         w.put(rr, 22, _f(d["value"]), "engine", fmt)
         w.put(rr, 23, "|".join(spec.get("available_metrics") or []))
-        ctx.rec("Indicators", f"{ind} status recomputed from its metrics and thresholds", "D-99", A(S, "T", rr), d["computed_status"], "text")
+        raw = raw_status.get(ind) or d["computed_status"]
+        w.put(rr, 24, raw, "engine")
+        ctx.rec("Indicators", f"{ind} status recomputed from its metrics and thresholds (before the use limit)", "D-99", A(S, "T", rr), raw, "text")
         if spec.get("primary_metric") in ("lcr", "nsfr"):
             ctx.rec("Indicators", f"{ind} value ({spec['primary_metric'].upper()}, linked to its formula tab)", "D-129", A(S, "G", rr), float(d["value"]), "ratio")
     status_colours(ws, f"I{r0}:J{r1}")
     status_colours(ws, f"T{r0}:T{r1}")
+    status_colours(ws, f"X{r0}:X{r1}")
     pass_fail(ws, f"U{r0}:U{r1}")
     # ---- 2. threshold rules
     w.section(th_h - 1, "2. Threshold rules (ILLUSTRATIVE - UNCALIBRATED): metric value, fires?, status if fired", 15)
