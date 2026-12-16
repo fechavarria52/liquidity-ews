@@ -95,3 +95,43 @@ file by file.
   Reconciliation PASS (870 checks, 0 failed, largest difference 5.8E-11). The stored
   `data/workbook/` file was not overwritten.
 - `audit verify`: `data/audit` OK (908 records, unchanged). The scratch logs are also OK.
+
+## Step 5: US English (done, commit "US English spelling in the files added or changed by the counsel work")
+
+Scope: the files in `git diff --name-only b6626aa..counsel-owner-items`, except the
+issued counsel register (`docs/counsel/liquidity_counsel_register.md` / `.csv`).
+Changed: comments, docstrings, string literals that are sentences (they contain a
+space), markdown outside code spans, YAML comments, the EWI-18.A3 rule text and the CSV
+free text. `docs/issues_log.csv`, `docs/model_inventory.csv` and
+`docs/interim_controls.csv` were rewritten with `registers.write_csvs`, so they still
+equal the generator byte for byte. Every changed literal was searched for in files
+outside the scope. The only match a test uses was the AI scope caveat in `README.md`
+line 58, which `tests/test_band_governance.py` checks word for word, so that line
+changed too.
+
+Left unchanged on purpose: these are identifiers, file names, config keys, column
+names or values that code compares. The EUC author does the project-wide rename later.
+- columns `utilisation` (limits, buffer concentration) and `parameterisation` (band
+  comparison, evidence CSVs); `catalogue()` in `ews/status.py`;
+- `FAVOURABLE = "favourable"` in `validation/sensitivity.py` (a value written to outputs
+  and compared in code); the ladder component values `behavioural` and `monetisation` in
+  `cli.py`;
+- config keys and values `hqla_monetisation`, `monetisable_30d`,
+  `buffer_monetisable_30d`, `lower_of_discounted_and_monetisable_30d`,
+  `band_parameterisation_version`; finding codes `BUFFER_GOVERNED_BY_MONETISATION`,
+  `BUFFER_NOT_MONETISABLE_30D`, `MONETISATION_LIMIT`; file names
+  `behavioural_assumptions.csv`, `ilst_monetisation.csv`;
+- test inputs `colour` in `tests/test_config.py` and `tests/test_ilst.py` (a deliberately
+  unknown key);
+- files outside the scope (for example the rest of `README.md`,
+  `docs/workbook_guide.md`, the workbook modules) and `docs/evidence/` (it has only the
+  column names above).
+
+## Step 6: full test suite (done)
+
+`PYTHONPATH=src python -m pytest -q` ran once on the final code, workbook tests
+included: 356 tests, 355 passed, 1 failed, 0 skipped, 21 min 27 s. The failure was
+`tests/test_band_governance.py::test_ai_caveat_finding_and_interim_control_text_present_in_docs`:
+README did not repeat the converted caveat. After the README fix, that file passed
+(8 of 8). The ratios and the ILST were then re-run for 2026-12-10 on the final code:
+LCR 1.0059, NSFR 1.0219, wSTWF 62,633.3, COMBINED surplus 3,995.0.
