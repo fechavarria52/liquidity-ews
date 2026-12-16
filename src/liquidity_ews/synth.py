@@ -1176,7 +1176,7 @@ def _comments(ent: str) -> pd.DataFrame:
         ("I.O", "I.O.9", None, "Synthetic: other contractual inflows are fee receivables from custody clients."),
         ("I.S", "I.S.6", None, "Synthetic: other secured loans (rehypothecatable) are term loans to an insurer secured by IG corporate bonds."),
         ("I.S", "I.S.8", None, "Synthetic: residential mortgages, CRE and auto loans secured by the financed property."),
-        ("I.U", "I.U.6", None, "Synthetic: C&I term loans, consumer installment loans, fund finance and municipal loans."),
+        ("I.U", "I.U.6", None, "Synthetic: C&I term loans, consumer instalment loans, fund finance and municipal loans."),
         ("O.W", "O.W.19", None, "Synthetic: other unsecured financing is a deferred purchase price payable."),
         ("O.D", "O.D.14", None, "Synthetic: third-party deposits placed by a fintech partner on behalf of retail customers."),
         ("O.D", "O.D.15", None, "Synthetic: official checks, money orders and merchant credits."),
