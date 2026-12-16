@@ -29,7 +29,7 @@ How the figures were produced (branch `counsel-changes`, base commit b6626aa):
 
 ILST, as-of 2026-12-10:
 
-| Scenario | Survival PRE (days) | Survival POST | Need measure | Need | Buffer | Buffer monetisable in 30 days | Surplus | Status |
+| Scenario | Survival PRE (days) | Survival POST | Need measure | Need | Buffer | Buffer monetizable in 30 days | Surplus | Status |
 |---|---|---|---|---|---|---|---|---|
 | COMBINED (binding) | 42 | >365 | day30 | 44,948.5 | 49,418.8 | 48,943.5 | 4,470.3 | SURPLUS |
 | IDIOSYNCRATIC | 98 | >365 | day30 | 33,653.6 | 52,471.4 | 52,471.4 | 18,817.8 | SURPLUS |
@@ -61,7 +61,7 @@ The configured average wSTWF ($60bn, `config/firm.yaml`) still sets the category
 
 ILST, as-of 2026-12-10, after:
 
-| Scenario | Survival PRE (days) | Survival POST | Need measure | Need | Buffer (governing) | Buffer discounted value | Buffer monetisable in 30 days | Surplus | Status |
+| Scenario | Survival PRE (days) | Survival POST | Need measure | Need | Buffer (governing) | Buffer discounted value | Buffer monetizable in 30 days | Surplus | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | COMBINED (binding) | 42 | >365 | peak | 44,948.5 | 48,943.5 | 49,418.8 | 48,943.5 | 3,995.0 | SURPLUS |
 | IDIOSYNCRATIC | 98 | >365 | peak | 33,653.6 | 52,471.4 | 52,471.4 | 52,471.4 | 18,817.8 | SURPLUS |
@@ -74,7 +74,7 @@ Reconciliation after: 250 dates pass, 0 fail, 2,327,840 checks, max variance $0.
 | Change | Effect on the headline figures |
 |---|---|
 | Q-055 (D-140) need measured at the peak | none: the peak need equals the day-30 need in every scenario (peak on day 30) |
-| Q-057 (D-141) governing buffer = lower of discounted and 30-day monetisable | COMBINED and MARKET_WIDE buffer 49,418.8 to 48,943.5 (-475.3); COMBINED surplus 4,470.3 to 3,995.0; MARKET_WIDE surplus 30,979.7 to 30,504.4; IDIOSYNCRATIC unchanged |
+| Q-057 (D-141) governing buffer = lower of discounted and 30-day monetizable | COMBINED and MARKET_WIDE buffer 49,418.8 to 48,943.5 (-475.3); COMBINED surplus 4,470.3 to 3,995.0; MARKET_WIDE surplus 30,979.7 to 30,504.4; IDIOSYNCRATIC unchanged |
 | Q-061 (D-142) buffer shortfall as BREACH, no downgrade by override | none on the figures (no shortfall) |
 | Q-062 (D-143) actual versus projected breach types | none on the figures |
 | Q-014 (D-144) reserve requirement not deducted twice | none (requirement is 0.0) |
@@ -85,7 +85,7 @@ Reconciliation after: 250 dates pass, 0 fail, 2,327,840 checks, max variance $0.
 | Q-038 (D-149) aged-fail receivables | none on any date (no failed O.S.8 receivables) |
 | Q-039 (D-150) Open brokered retail at 0% | none on any date (no Open retail O.D.8) |
 | Q-047 (D-151) Open fund shares at 85% | none on any date (no E-5 to E-10) |
-| Q-052 (D-152) margin asset factors from the CSV | none (behaviour unchanged) |
+| Q-052 (D-152) margin asset factors from the CSV | none (behavior unchanged) |
 | Q-011 (D-153) 180 - 270 Days in column C | wSTWF +1,243.9 on 2026-12-10 (3 records); BAU mean +2,627.7; max +4,019.1 on one date; EWI-14 AMBER more often |
 | Q-013 (D-154) non-HQLA dollar rolls in item 4 | none (no such records) |
 | Step 2 parameter move | none: time series identical on all 250 dates |

@@ -54,7 +54,7 @@ GATES = ("input", "reconciliation", "ratios", "forecast", "ilst", "indicators", 
 
 
 # Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
-# behaviour to what follows); it makes a dataclass (a simple named container for
+# behavior to what follows); it makes a dataclass (a simple named container for
 # related fields).
 @dataclass
 class Gate:

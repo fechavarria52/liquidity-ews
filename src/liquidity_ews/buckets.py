@@ -187,9 +187,9 @@ def _days_lookup(max_days: int = 4000) -> tuple[str, ...]:
 
 
 def buckets_for_days_array(days: "list[int] | object") -> list[str]:
-    """Vectorised :func:`bucket_for_days` for an iterable of positive ints (fast path).
+    """Vectorized :func:`bucket_for_days` for an iterable of positive ints (fast path).
 
-    "Vectorised" here means "for a whole list at once"; it uses the lookup
+    "Vectorized" here means "for a whole list at once"; it uses the lookup
     table above instead of searching the ranges for every value.
     "# type: ignore" below silences a type-checker warning; it changes nothing at run time.
     """
@@ -209,7 +209,7 @@ def bucket_midpoint_days(label: str) -> float | None:
     ``>5 Yr`` uses 7 years (2555 days) by convention; Perpetual returns None.
     Used for weighted-average-maturity indicators (EWI-17).
 
-    Example: "61 - 67 Days" -> 64.0. The 2555-day figure is a modelling
+    Example: "61 - 67 Days" -> 64.0. The 2555-day figure is a modeling
     convention for an indicator, not a regulatory parameter.
     """
     lo, hi = bucket_range(label)

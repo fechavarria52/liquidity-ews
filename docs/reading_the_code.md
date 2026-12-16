@@ -62,7 +62,7 @@ the place to start reading; the docstring there gives the paragraph-level detail
 | 252.35(b) / 252.157(c) liquidity buffer | `src/liquidity_ews/ilst/buffer.py` | `buffer_requirement`, `buffer_assets` |
 | Reverse stress (Decision D-89) | `src/liquidity_ews/ilst/reverse.py` | `solve_survival`, `solve_buffer`, `bisect` |
 | 252.34(e)(2)(iii) cash-flow projections (spec 04 B.2.1) | `src/liquidity_ews/forecast/ladder.py` | `build_ladder` |
-| Spec 04 B.2.3 behavioural projection | `src/liquidity_ews/forecast/projection.py` | `run_projection` |
+| Spec 04 B.2.3 behavioral projection | `src/liquidity_ews/forecast/projection.py` | `run_projection` |
 | Spec 04 B.1 early-warning indicators | `src/liquidity_ews/ews/metrics.py` | `compute_date_metrics` |
 | Spec 04 B.3.6 overall state and escalation tiers | `src/liquidity_ews/ews/status.py` | `overall`, `TIERS` |
 | Spec 04 B.3.2 driver attribution (Decision D-100) | `src/liquidity_ews/ews/attribution.py` | `attribute` |
@@ -89,7 +89,7 @@ These are the terms explained in brackets in the code comments, collected in one
 | comment | A line starting with `#`; ignored by Python, written for people. |
 | class | A template for objects that hold data and the functions that act on it. |
 | dataclass | A simple named container for related fields (`@dataclass`). `frozen=True` means the fields cannot be changed after creation. |
-| decorator | A line starting with `@` above a function or class that adds behaviour to it. |
+| decorator | A line starting with `@` above a function or class that adds behavior to it. |
 | type hint | A label for the expected kind of value, such as `amount: float` or `-> str`. `A | None` means "an A, or nothing". |
 | dict | A lookup table of key to value, written `{"key": value}`. |
 | list, tuple | An ordered sequence; a tuple cannot be changed after creation. |
@@ -105,7 +105,7 @@ These are the terms explained in brackets in the code comments, collected in one
 | Series | One column of a DataFrame. |
 | boolean mask | A True / False value per row, used to keep only the rows where it is True: `df[df["amount"] > 0]`. |
 | `groupby(...).agg(...)` / `.sum()` | Group rows that share values and total each group, like a pivot table. |
-| vectorised | Applied to a whole column at once instead of row by row. |
+| vectorized | Applied to a whole column at once instead of row by row. |
 | NaN | "Not a number": the marker for a missing value in pandas. |
 | CSV | Comma-separated values: a plain-text table, one row per line. |
 | YAML | A plain-text format for settings files (`config/*.yaml`). |
@@ -128,7 +128,7 @@ These are the terms explained in brackets in the code comments, collected in one
 | stub | A stand-in object used in a test instead of a real service. |
 | system of record | The source whose numbers count (here the Python engine). |
 | EUC | End-user computing: a tool such as a spreadsheet outside the main system, which needs its own controls. |
-| 1LoD / 2LoD | First and second lines of defence. |
+| 1LoD / 2LoD | First and second lines of defense. |
 
 Regulatory shorthand used in code names: OAP (outflow adjustment percentage), TNCO (total
 net cash outflows), MMA (maturity mismatch add-on), ASF / RSF (available / required stable

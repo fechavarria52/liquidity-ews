@@ -111,7 +111,7 @@ def test_holding_without_attributes_is_not_tested():
 
 
 def test_check_section_rejects_unknown_treatment_and_dimension():
-    """Proves that a misspelt treatment or dimension stops the run instead of skipping a test."""
+    """Proves that a misspelled treatment or dimension stops the run instead of skipping a test."""
     with pytest.raises(LIM.LimitError):
         C.check_section(_settings("exclude"))
     bad = _settings()

@@ -17,10 +17,10 @@ For a treasury or liquidity-risk reviewer. Every number is computed from a daily
 - Level 2 cap excess = max(0, L2A + L2B − 0.6667 × L1).
 - Level 2B cap excess = max(0, L2B − Level 2 cap excess − 0.1765 × (L1 + L2A)).
 - *Unadjusted* excess = the two cap excesses on the actual holdings.
-- *Adjusted* excess = the same formula after **unwinding** every secured funding, secured lending and asset exchange that matures within 30 days (§249.21(f)): cash lent comes back, collateral goes back, etc. This stops a firm from window-dressing its Level 1 share with short repos. Collateralised derivatives are not unwound because FR 2052a gives them no maturity (D-47).
+- *Adjusted* excess = the same formula after **unwinding** every secured funding, secured lending and asset exchange that matures within 30 days (§249.21(f)): cash lent comes back, collateral goes back, etc. This stops a firm from window-dressing its Level 1 share with short repos. Collateralized derivatives are not unwound because FR 2052a gives them no maturity (D-47).
 - HQLA amount = L1 + L2A + L2B − the larger of the two excesses.
 
-**Outflows and inflows (§249.32, §249.33).** Each record's amount × its rate from App VI. The uncovered part of an under-collateralised secured transaction is treated as unsecured with the counterparty's own category (e.g. 100% to a financial firm, 40% to a non-financial corporate) rather than at the secured rate (D-44). Transactions between consolidated entities are excluded (§249.32(m), §249.33(i)).
+**Outflows and inflows (§249.32, §249.33).** Each record's amount × its rate from App VI. The uncovered part of an under-collateralized secured transaction is treated as unsecured with the counterparty's own category (e.g. 100% to a financial firm, 40% to a non-financial corporate) rather than at the secured rate (D-44). Transactions between consolidated entities are excluded (§249.32(m), §249.33(i)).
 
 **Inflow cap (§249.30(a)).** Inflows count up to 75% of outflows.
 
@@ -81,13 +81,13 @@ The stress episode takes the LCR below the 110% internal target and briefly belo
 
 ## 6. Forecast (spec 04 Part B.2) — `liquidity_ews.forecast`
 
-**Contractual ladder** (`ladder.py`). Every contractual cash flow by calendar day 0..90 (up to 365), discrete and cumulative, with summary points overnight / 7d / 30d / 90d (/ 180d / 365d). A flow reported in a range bucket (e.g. "61–67 days") is spread evenly over its days and flagged. Stocks and contingent items are listed separately with the reason they are not on the ladder. A **behavioural adjustment** component (deposits that stay, rollovers, run-off of open balances, commitment draws) is kept in separate, labelled columns, so the contractual view is never overwritten.
+**Contractual ladder** (`ladder.py`). Every contractual cash flow by calendar day 0..90 (up to 365), discrete and cumulative, with summary points overnight / 7d / 30d / 90d (/ 180d / 365d). A flow reported in a range bucket (e.g. "61–67 days") is spread evenly over its days and flagged. Stocks and contingent items are listed separately with the reason they are not on the ladder. A **behavioral adjustment** component (deposits that stay, rollovers, run-off of open balances, commitment draws) is kept in separate, labeled columns, so the contractual view is never overwritten.
 
 **Assumptions** (`config/assumptions/behavioural_assumptions.csv`, version `2026.12-v1`). BAU: illustrative run-off and rollover rates, flagged for owner approval. REG_STRESS: each record's own Part 249 rate over 30 days (i.e. "what if the LCR stress actually happened"), extended to 90 days by a multiplier; committed facilities purchased give no inflow (D-72).
 
 **Projection** (`projection.py`). For each day the as-of snapshot is rolled forward with those assumptions, the net cash is booked to reserves (selling HQLA if reserves run out) and the **same LCR and NSFR engines** recompute the ratio: daily LCR to day 30 and 90, weekly NSFR. Reported: minimum, day of minimum, first day below the internal target (110% LCR / 105% NSFR) and below 100%, and the first day reserves and saleable HQLA are exhausted (survival horizon).
 
-From 2026-12-10: BAU stays flat at 100.6% (by construction: a like-for-like book, D-75). REG_STRESS falls below 100% on day 1, reaches 12% on day 23 and HQLA is exhausted on **day 36**; NSFR 92.8% at day 30. Contractual cumulative gap + HQLA at 30 days is −79bn (non-maturity deposits are contractually callable on day 1); with the behavioural adjustment it is +54.9bn in BAU and +8.7bn in REG_STRESS (−11.4bn at 90 days).
+From 2026-12-10: BAU stays flat at 100.6% (by construction: a like-for-like book, D-75). REG_STRESS falls below 100% on day 1, reaches 12% on day 23 and HQLA is exhausted on **day 36**; NSFR 92.8% at day 30. Contractual cumulative gap + HQLA at 30 days is −79bn (non-maturity deposits are contractually callable on day 1); with the behavioral adjustment it is +54.9bn in BAU and +8.7bn in REG_STRESS (−11.4bn at 90 days).
 
 **Deposit baseline** (`baseline.py`). Per deposit segment: median of the last four same-weekday balances, moved forward by an exponentially weighted average of daily changes, with bands from the 5th–95th percentile of past forecast errors. Short histories fall back to the assumptions table. A segment is flagged when the balance is below the lower band two business days running.
 
@@ -106,10 +106,10 @@ From 2026-12-10: BAU stays flat at 100.6% (by construction: a like-for-like book
 
 **Ladder and ownership.**
 - The ILST starts from the contractual component of the FR 2052a ladder (`forecast.ladder`, days 0..365). Open maturities sit on day 0; range buckets are spread evenly.
-- Each flow record belongs to exactly one behavioural module, or is contractual-only, or is excluded with a reason (D-81, `ilst_record_map`).
+- Each flow record belongs to exactly one behavioral module, or is contractual-only, or is excluded with a reason (D-81, `ilst_record_map`).
 - Contractual flows are never changed. Each module adds its own signed adjustment, so the stressed flow is contractual + Σ module adjustments.
 
-**Behavioural modules.** Each module is pluggable (`register_module`) and has its own parameters.
+**Behavioral modules.** Each module is pluggable (`register_module`) and has its own parameters.
 
 | Module | Records | Parameters | Closed form (cumulative, through day h) |
 |---|---|---|---|
@@ -119,7 +119,7 @@ From 2026-12-10: BAU stays flat at 100.6% (by construction: a like-for-like book
 | `facility_drawdown` | O.O.4–7, 17–18 | draw curve D(d) per segment | −U·D(h); I.O.4 purchased lines give nothing within 30 days (252.35(a)(5)(iii)) |
 | `collateral_triggers` | O.O.8–16, S.DC.13/15/16, O.D trigger deposits | notches (0–4), downgrade day, posting days, MTM share, deliverables share, trigger-deposit run-off | the configured notch picks one cumulative product (O.O.13–16 plus O.O.9–12), posted evenly (D-91) |
 
-**Monetisation and survival.**
+**Monetization and survival.**
 - The HQLA inventory is unencumbered I.A.1 under treasury control. HQLA pledged to a central bank or FHLB with no credit drawn (I.A.2) is added, per 252.35(b)(3)(ii).
 - The inventory is grouped into asset classes: L1_UST, L1_OTHER, L2A and L2B.
 - Each scenario gives every class a haircut, a **daily cap** on market value and a settlement lag.
@@ -128,16 +128,16 @@ From 2026-12-10: BAU stays flat at 100.6% (by construction: a like-for-like book
 
 **Outputs.**
 - `ilst_daily`: daily cumulative waterfall, days 0..365.
-- `ilst_waterfall`: per horizon. Lines run opening liquidity → contractual → each behavioural module → [management actions] → monetisation by class → closing position, and sum exactly to the closing position.
+- `ilst_waterfall`: per horizon. Lines run opening liquidity → contractual → each behavioral module → [management actions] → monetization by class → closing position, and sum exactly to the closing position.
 - `ilst_summary`, `ilst_contributions` (per record and module, the lineage), `ilst_monetisation` and `ilst_findings`.
 
 ### 7.1 Reg YY buffer (`ilst/buffer.py`)
 
 The rule text was read on eCFR on 2026-12-11 and is VERIFIED (D-84).
-- **Need.** Under 252.35(b)(2), the net stressed cash-flow need is cash-flow need minus cash-flow sources over the 30-day horizon. It uses the PRE-action stressed flows through day 30, before monetisation, because monetisation draws on the buffer and management actions are not buffer assets.
+- **Need.** Under 252.35(b)(2), the net stressed cash-flow need is cash-flow need minus cash-flow sources over the 30-day horizon. It uses the PRE-action stressed flows through day 30, before monetization, because monetization draws on the buffer and management actions are not buffer assets.
   - `peak` (the largest cumulative need on any day 0..30) is the default since D-140 (register Q-055), the conservative reading of (b)(1) "sufficient to meet" the need; `day30`, the literal (b)(2) figure, is reported beside it and can be selected in `config/ilst/settings.yaml`.
 - **IHC need** (252.157(c)(2)). It is external need plus internal need. Internal need = max(0, the largest daily cumulative net intragroup outflow). Intragroup flows secured by highly liquid assets are left out (D-85).
-- **Buffer.** Cash plus Σ market value × (1 − scenario haircut) of unencumbered highly liquid assets (the discounted value). Since D-141 (register Q-057) the governing buffer is the lower of that and the amount that can be monetised within 30 days under the scenario's caps and settlement lags; the discounted value is reported beside it. Pledged-undrawn HQLA at payment-services sub-products can be left out by a switch, off by default.
+- **Buffer.** Cash plus Σ market value × (1 − scenario haircut) of unencumbered highly liquid assets (the discounted value). Since D-141 (register Q-057) the governing buffer is the lower of that and the amount that can be monetized within 30 days under the scenario's caps and settlement lags; the discounted value is reported beside it. Pledged-undrawn HQLA at payment-services sub-products can be left out by a switch, off by default.
 - **Constraints applied:**
   - no value from lines of credit within 30 days;
   - a diversification test by asset class on the non-exempt part (U.S. Treasury, agency and GSE are exempt, (b)(3)(v));
@@ -146,9 +146,9 @@ The rule text was read on eCFR on 2026-12-11 and is VERIFIED (D-84).
 
 ### 7.2 Reverse stress (`ilst/reverse.py`)
 
-- A multiplier m scales every behavioural module of a scenario. Rates become min(1, m·rate) and collateral becomes m·amount. Contractual flows and monetisation are not scaled.
+- A multiplier m scales every behavioral module of a scenario. Rates become min(1, m·rate) and collateral becomes m·amount. Contractual flows and monetization are not scaled.
 - Bisection on [0, 20] to a tolerance of 1e-4 finds two values: m where survival first falls below the target (30 days, PRE and POST), and m where the need equals the buffer (PRE).
-- The solver checks the bracket first. It reports 0 if the target is breached with no behavioural shock, and `>20` if it is not reached.
+- The solver checks the bracket first. It reports 0 if the target is breached with no behavioral shock, and `>20` if it is not reached.
 - The **binding driver** is the module whose shock adds the most outflow at the breaking point, measured as module(m) − module(0) (D-89).
 
 ### 7.3 Management actions (`config/ilst/actions.yaml`)
@@ -159,7 +159,7 @@ The rule text was read on eCFR on 2026-12-11 and is VERIFIED (D-84).
   - curtailment of wholesale re-lending (D-88);
   - sale of non-HQLA securities with a 25% haircut and a 3-day lag.
 - Each action has a haircut, a daily cap, a start day and a priority.
-- Actions form a **separate layer**. Every scenario is run PRE (HQLA monetisation only) and POST (with actions; HQLA sales rank after repo and FHLB). The two runs are reported side by side and never blended.
+- Actions form a **separate layer**. Every scenario is run PRE (HQLA monetization only) and POST (with actions; HQLA sales rank after repo and FHLB). The two runs are reported side by side and never blended.
 
 ### 7.4 Results on the generated data (illustrative parameters)
 
@@ -181,7 +181,7 @@ The rule text was read on eCFR on 2026-12-11 and is VERIFIED (D-84).
 - **How it works.**
   - Each run re-reads the raw snapshot CSVs with the standard-library `csv` module and parses every amount as an exact `Decimal`.
   - It re-aggregates independently of the engines: FX, factors from the mapping CSVs, weighting, sums by rule, by §249.32/33 paragraph or NSFR factor, and the totals including the Level 2 caps, unwind, add-on table, TNCO, ASF/RSF, §249.107 derivative terms and ratios.
-  - It compares the result with the engine's itemised output at the record, rule, category and total levels.
+  - It compares the result with the engine's itemized output at the record, rule, category and total levels.
   - It also checks:
     - row counts against the engine load and the manifest;
     - the completeness identity per table and product (scored + informational + reported unmapped = raw, by count and amount, with no engine record missing from the raw file);
@@ -241,10 +241,10 @@ Headline on 2026-12-10:
 ## 12. Limits a reviewer should know
 
 - Synthetic data, fixed FX rates (D-41); the 40% / 15% caps and the inflow cap never bind on this firm, so they are tested only on hand-built cases.
-- Derivatives are not part of the §249.21(f) unwind (D-47); OAP transition periods are not modelled (D-53).
+- Derivatives are not part of the §249.21(f) unwind (D-47); OAP transition periods are not modeled (D-53).
 - I.U.7 cash items in process of collection are 0% inflows (judgment, D-51).
 - The REG_STRESS projection past the survival day is mechanical (negative reserves, negative LCR) and should be read as "funding gap", not as a ratio (D-73).
-- BAU behavioural rates are illustrative, not calibrated to the firm's history.
+- BAU behavioral rates are illustrative, not calibrated to the firm's history.
 - ILST parameters, haircuts, caps and action capacities are illustrative (D-80); the ILST has no outcomes analysis. Collateral released by unrolled secured funding is not added back (D-82). The IHC internal need is tested only on hand-built data, and the 14-day branch buffer is out of scope (D-85).
 - The audit log is tamper-evident, not tamper-proof (D-90). The validation shares the code base with the first line (D-97).
 - Consolidated entity only (D-156, internal finding FND-02): subsidiary HQLA and ASF above the subsidiary's own needs is nil unless transferability is evidenced (policy position), but the engine has no subsidiary net cash outflows or RSF, so the 249.22(b)(3) and 249.109(a) limits are assumed not to bind and the 249.22(b)(4) foreign-subsidiary limit is not applied (audit finding F-A-09, open). The dataset is an internal early-warning dataset, not an FR 2052a filing. The reporting-entity dimension (counsel Q-001 option 3) is a planned later step.
@@ -252,8 +252,8 @@ Headline on 2026-12-10:
 
 ## 13. Early-warning indicators (step 4) — `liquidity_ews.ews`
 
-- **Inputs.** For each date: the snapshot, the LCR / NSFR / wSTWF engines, the ILST (PRE actions; buffer coverage, survival horizon per scenario, buffer surplus), the contractual ladder and, in a daily run, the BAU roll-forward (projected LCR / NSFR / surplus at day 30; skipped in history runs because the BAU roll-forward is flat by construction, D-105). Market indicators (CDS, share price, ratings / outlook, negative press) come only from the optional manual CSV `data/inputs/market_indicators.csv` and are labelled "manual input"; absent means `NOT_PROVIDED`, never green.
-- **Thresholds.** `config/thresholds.yaml` (version `EWS-2026.12-v2` since the deposit-baseline use limit, D-158; SHA-256 logged on every run) holds level and trend rules per indicator. They are **ILLUSTRATIVE - UNCALIBRATED**: catalogue placeholders, some moved just outside the synthetic business-as-usual range (D-103). LCR: amber < 110% (the forecast internal target), red < 105%; NSFR: amber < 110%, red < 103%. **BREACH** whenever LCR or NSFR < 100% actual or projected where the firm is subject (otherwise RED, labelled internal LCR-equivalent).
+- **Inputs.** For each date: the snapshot, the LCR / NSFR / wSTWF engines, the ILST (PRE actions; buffer coverage, survival horizon per scenario, buffer surplus), the contractual ladder and, in a daily run, the BAU roll-forward (projected LCR / NSFR / surplus at day 30; skipped in history runs because the BAU roll-forward is flat by construction, D-105). Market indicators (CDS, share price, ratings / outlook, negative press) come only from the optional manual CSV `data/inputs/market_indicators.csv` and are labeled "manual input"; absent means `NOT_PROVIDED`, never green.
+- **Thresholds.** `config/thresholds.yaml` (version `EWS-2026.12-v2` since the deposit-baseline use limit, D-158; SHA-256 logged on every run) holds level and trend rules per indicator. They are **ILLUSTRATIVE - UNCALIBRATED**: catalog placeholders, some moved just outside the synthetic business-as-usual range (D-103). LCR: amber < 110% (the forecast internal target), red < 105%; NSFR: amber < 110%, red < 103%. **BREACH** whenever LCR or NSFR < 100% actual or projected where the firm is subject (otherwise RED, labeled internal LCR-equivalent).
 - **Overall state and escalation (B.3.6).** BREACH (tier 3) if any BREACH; RED (tier 2) if any RED or 3+ AMBER in one category; AMBER (tier 1) if any AMBER; else GREEN. Notification, authority and SLA (8h / 2h / 1h) per tier. The system never declares a CFP stage.
 - **Attribution (B.3.2).** Each flagged or changed indicator is decomposed versus t-1 and t-5 by table, product, counterparty type, currency and maturity bucket; additive metrics directly, ratios as dN/D0 - N0 dD/D0^2 per group with an explicit residual, so contributions + residual = change. Top 5 groups per dimension.
 - **History (2025-12-12 .. 2026-12-10, 250 dates).** Pre-stress: GREEN 182, AMBER 35, RED 8 days (an LCR dip to 106.7% on 2026-10-30 and three single-day trend reds). Stress window (from 2026-11-04): AMBER 3, RED 20, BREACH 2 days. Order: LCR / surplus amber 11-04, LCR change and derivatives collateral amber 11-06, LCR red / ILST survival and buffer coverage amber 11-09, NSFR amber 11-12, OBS draws 11-13, concentration 11-16, uninsured deposits 11-17, NSFR change red 12-01, LCR BREACH 2026-12-07 (99.0%) and 2026-12-09.
@@ -261,26 +261,26 @@ Headline on 2026-12-10:
 ## 14. Explanations and review (step 4) — `liquidity_ews.explain`, `liquidity_ews.review`
 
 - **Explanations.** For each flagged indicator an allow-listed payload (definition, values, status, rule fired, thresholds, aggregated attribution, forecast / ILST summary, previous explanation, reviewer comments; no record- or counterparty-level data) goes to a drafter: the deterministic template drafter (default) or, only when the optional `anthropic` SDK and `ANTHROPIC_API_KEY` are present, the Anthropic API drafter (default model `claude-opus-5-5`). Automated checks C3 (numbers, status words, drivers, label, no CFP / approval recommendation); a failed draft shows "explanation unavailable" and the template / manual path. All 269 flagged indicator-dates of the history pass C3 with the template drafter.
-- **AI scope caveat.** Footnote 3 of SR 26-2 carves generative AI and agentic AI out of its scope (the guidance applies to "traditional statistical and quantitative models and non-generative, non-agentic AI models"; spec 04 A.4.1). The AI explanation layer (liquidity_ews.explain) is therefore governed under the firm's internal AI / end-user-computing (EUC) risk controls rather than SR 26-2. Controls implemented here: (1) no write path - the drafter receives a JSON string and returns text that is stored only in an explanation text field; no code path leads from a draft to any number, status, threshold or assumption; (2) automated C3 checks on every draft (numbers match the payload within rounding, status words equal the stored status, only listed drivers are named, mandatory label, no CFP / approval recommendation); (3) human approval of every output - each draft is labelled "AI-drafted; not reviewed" until a reviewer acknowledges or edits it, and RED / BREACH items also need 2nd-line approval; (4) logging - model id, prompt template version, payload hash, output hash and check results go to the hash-chained audit log; (5) template fallback - a failed draft is marked "explanation unavailable" and the deterministic template / manual path is used; (6) input minimisation - an allow-listed payload with no record-level or counterparty-level data.
+- **AI scope caveat.** Footnote 3 of SR 26-2 carves generative AI and agentic AI out of its scope (the guidance applies to "traditional statistical and quantitative models and non-generative, non-agentic AI models"; spec 04 A.4.1). The AI explanation layer (liquidity_ews.explain) is therefore governed under the firm's internal AI / end-user-computing (EUC) risk controls rather than SR 26-2. Controls implemented here: (1) no write path - the drafter receives a JSON string and returns text that is stored only in an explanation text field; no code path leads from a draft to any number, status, threshold or assumption; (2) automated C3 checks on every draft (numbers match the payload within rounding, status words equal the stored status, only listed drivers are named, mandatory label, no CFP / approval recommendation); (3) human approval of every output - each draft is labeled "AI-drafted; not reviewed" until a reviewer acknowledges or edits it, and RED / BREACH items also need 2nd-line approval; (4) logging - model id, prompt template version, payload hash, output hash and check results go to the hash-chained audit log; (5) template fallback - a failed draft is marked "explanation unavailable" and the deterministic template / manual path is used; (6) input minimization - an allow-listed payload with no record-level or counterparty-level data.
 - **Review.** 1LoD decisions (acknowledge, edit explanation, escalate, override status, rerun request) and 2LoD approvals by a different user; overrides need reason code, justification and expiry and set a governed status beside the unchanged computed status; sign-off records with the B.3.5 fields in the hash-chained audit log; SLA due / met. CFP stages are recorded only when a CFP_AUTHORITY user enters one. The stress-window decisions shipped with the data are synthetic examples.
 - **Daily run.** `daily-run` gates: input (manifest hashes, schema) -> reconciliation -> ratios -> forecast -> ILST -> indicators -> limits -> attribution -> explanations -> review queue; it stops at the first failed gate and logs the gate report.
 
 ## 15. Deposit-baseline band widening and governance registers (step 4)
 
 - **Interim compensating control IC-01.** The step-3 validation found the 5-95% bands too narrow (pre-stress coverage 84-88% vs 90%, Kupiec rejects). `baseline.band_inflation` = 1.25 widens both band offsets (in log space) by 25%: the smallest grid value giving pre-stress coverage >= 90% at every horizon. Pre-stress coverage moves from 87.6 / 86.3 / 84.9 / 83.7% to 94.4 / 93.1 / 91.5 / 91.0% at 1 / 5 / 20 / 30 days; Kupiec now rejects at 1 / 5 / 20 days in the conservative direction (lower-tail exceedances 2.9-4.0% vs 5%) and passes at 30 days (p = 0.92). The validation criterion is unchanged. Status: interim compensating control / conservative parameterization pending empirical backtesting against actual deposit outflow data. Logged as an ASSUMPTION_CHANGE audit record and in the reviewer sign-off data; recorded in the model inventory (MI-06) and the issues log (ISS-04).
-- **Model inventory.** `docs/model_inventory.md` / `.csv`: deposit baseline, behavioural run-off / projection, ILST and the buffer meet the SR 26-2 model definition; the LCR and NSFR engines are deterministic rule-based calculations excluded from it; SR 10-6 is cited alongside (para 15 behavioural assumptions, para 12 liquid asset reserves / cash-flow projections, para 35 early-warning indicators, para 41-42 controls).
+- **Model inventory.** `docs/model_inventory.md` / `.csv`: deposit baseline, behavioral run-off / projection, ILST and the buffer meet the SR 26-2 model definition; the LCR and NSFR engines are deterministic rule-based calculations excluded from it; SR 10-6 is cited alongside (para 15 behavioral assumptions, para 12 liquid asset reserves / cash-flow projections, para 35 early-warning indicators, para 41-42 controls).
 - **Internal finding FND-01 (OPEN).** The validation module (2nd line) and the first-line engines share one repository, one code base and one author; this requires structural separation before production sign-off. Remediation plan and target: `docs/issues_log.md`.
 - **Interim control IC-02: deposit-baseline use limit (D-158, counsel register Q-067 option 3).** A user setting in `config/thresholds.yaml` (`settings.baseline_use_limit`; default enabled, cap AMBER, corroboration off, excluded from CFP-trigger logic). While it is on, a status that only the baseline band rules of EWI-09 / EWI-11 drive (rules on `band_flag`, `band_breach_low`, `band_breach_extreme`) is capped at the cap, never below what the indicator's other rules give; `status_raw` keeps the uncapped status beside `status`, and every capped status is logged (`USE_LIMIT_APPLIED`). Such a status does not count towards the "3 ambers make RED" rule or the `cfp_trigger` flag. Optional: `require_corroboration_for_red` keeps a RED when another listed deposit indicator is at least `corroboration_min_status` from its own rules. On the shipped history the cap changes 3 indicator-days from RED to AMBER (EWI-11 on 2026-09-01 and 2026-12-01, EWI-09 on 2026-10-19) and one overall day from RED to AMBER (2026-09-01); `docs/evidence/use_limit_status_changes.csv`.
-- **Recalibration routine.** `baseline-recalibrate` takes a deposit history CSV (`date, segment, balance[, label]`), re-runs the baseline, re-estimates the band multiplier, re-runs the Kupiec backtest and writes a before / after report that states whether the use limit MAY or MAY NOT be lifted (criterion of D-104 at every horizon, on ACTUAL data only). It never lifts the limit; `baseline-use-limit decide --decision LIFT` records the human decision (`MODEL_USE_DECISION`), and a person then changes the setting. On the synthetic history (`docs/evidence/baseline_recalibration_synthetic/`, labelled SYNTHETIC) the re-estimated multiplier is again 1.25 and Kupiec still rejects at 1, 5 and 20 days: MAY NOT BE LIFTED.
-- **Organisational step.** Naming an independent validator and a 252.34(d) reviewer outside both development and funding execution is a step the firm must take (counsel register Q-067); the engine cannot do it, and FND-01 stays OPEN.
+- **Recalibration routine.** `baseline-recalibrate` takes a deposit history CSV (`date, segment, balance[, label]`), re-runs the baseline, re-estimates the band multiplier, re-runs the Kupiec backtest and writes a before / after report that states whether the use limit MAY or MAY NOT be lifted (criterion of D-104 at every horizon, on ACTUAL data only). It never lifts the limit; `baseline-use-limit decide --decision LIFT` records the human decision (`MODEL_USE_DECISION`), and a person then changes the setting. On the synthetic history (`docs/evidence/baseline_recalibration_synthetic/`, labeled SYNTHETIC) the re-estimated multiplier is again 1.25 and Kupiec still rejects at 1, 5 and 20 days: MAY NOT BE LIFTED.
+- **Organizational step.** Naming an independent validator and a 252.34(d) reviewer outside both development and funding execution is a step the firm must take (counsel register Q-067); the engine cannot do it, and FND-01 stays OPEN.
 - **Internal finding FND-02 (OPEN, standing).** Reporting-entity scope: see section 12 and Decision D-156.
 
 ## 16. Liquidity risk limits (12 CFR 252.34(g)): `liquidity_ews.limits`
 
 Counsel register Q-064, owner option 2, Decision D-157. Limits are a separate control from the early-warning thresholds: senior management establishes them within the board-approved tolerance and reviews compliance at least quarterly (252.34(c)(5), (g)(1)); the thresholds of `config/thresholds.yaml` stay monitoring triggers.
 
-- **File.** `config/limits.yaml`, one entry per 252.34(g)(2) dimension recorded in the register: id, label, dimension, metric and its definition, direction (ceiling or floor), unit, value, owner, approval date, escalation route and citation. Every value, owner, approval date and escalation route ships **blank**: they are entered by users on the workbook Config sheet (`docs/counsel/config_tab_handoff.md`). A blank limit is reported as `PLACEHOLDER: not approved`, never as a pass. A value without an owner and approval date is evaluated and labelled `NOT APPROVED`. Illustrative values for tests and a demonstration are in `docs/counsel/examples/limits_example.yaml` (not limits).
-- **Measurement.** Each limit uses an early-warning metric, so the limit and its indicator measure the same thing. Utilisation = metric / limit (ceiling) or limit / metric (floor); headroom = limit - metric (ceiling) or metric - limit (floor). Every breach writes a `LIMIT_BREACH` audit record with the escalation route; the `limits` gate of the daily run evaluates the as-of date, and the result is in the report tables (`limits_asof`).
+- **File.** `config/limits.yaml`, one entry per 252.34(g)(2) dimension recorded in the register: id, label, dimension, metric and its definition, direction (ceiling or floor), unit, value, owner, approval date, escalation route and citation. Every value, owner, approval date and escalation route ships **blank**: they are entered by users on the workbook Config sheet (`docs/counsel/config_tab_handoff.md`). A blank limit is reported as `PLACEHOLDER: not approved`, never as a pass. A value without an owner and approval date is evaluated and labeled `NOT APPROVED`. Illustrative values for tests and a demonstration are in `docs/counsel/examples/limits_example.yaml` (not limits).
+- **Measurement.** Each limit uses an early-warning metric, so the limit and its indicator measure the same thing. Utilization = metric / limit (ceiling) or limit / metric (floor); headroom = limit - metric (ceiling) or metric - limit (floor). Every breach writes a `LIMIT_BREACH` audit record with the escalation route; the `limits` gate of the daily run evaluates the as-of date, and the result is in the report tables (`limits_asof`).
 - **Which indicator monitors which limit.**
 
 | Limit | 252.34(g)(2) dimension | Metric | Monitoring indicators |

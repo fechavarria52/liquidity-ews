@@ -1,7 +1,7 @@
 # Counsel items that need the owner's decision
 
 Plain-English summary: four CHANGE items in `docs/counsel/liquidity_counsel_register.md`
-were not implemented, because each needs new data or an organisational decision that the
+were not implemented, because each needs new data or an organizational decision that the
 engine cannot make for itself. For each one this note gives what counsel recommends, why
 it cannot be done in code alone, and two or three options with their effort and effect.
 Citations are as recorded in the register entry; nothing here is new law. Effort is a
@@ -120,15 +120,15 @@ suffice even if they built the model; a shared repository with the independent D
 re-aggregation may be partial independence for a prototype; IC-01 may be an acceptable
 recalibration without a further limit. Counsel does not recommend relying on them.
 
-**Why it cannot be done here.** Who validates and who reviews is an organisational
+**Why it cannot be done here.** Who validates and who reviews is an organizational
 decision, and the remediation date and the chosen use limit need the model owner's and the
 validator's agreement. Better backtesting needs actual deposit outflow data.
 
 **Options.**
 
-1. *Organisational fix only.* Name an independent validator and 252.34(d) reviewer (second
+1. *Organizational fix only.* Name an independent validator and 252.34(d) reviewer (second
    line or internal audit), document the scope under 252.34(d)(2), and keep the code as is.
-   Effort: small for the engine, organisational for the firm. Effect: closes FND-01 on
+   Effort: small for the engine, organizational for the firm. Effect: closes FND-01 on
    counsel's reading; the baseline still drives RED statuses.
 2. *Option 1 plus a use limit in code.* Add a configurable cap so that a status driven only
    by the deposit-baseline band is at most AMBER (or needs a second indicator before RED)

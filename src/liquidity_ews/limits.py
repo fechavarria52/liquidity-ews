@@ -5,7 +5,7 @@ Plain-English summary:
     review at least quarterly; an early-warning threshold is only a
     monitoring trigger. This module reads the limit file, takes each limit's
     metric for a date from the early-warning metrics, and reports, per limit,
-    the metric value, the limit, the utilisation (how much of the limit is
+    the metric value, the limit, the utilization (how much of the limit is
     used), the headroom (how far it is from the limit) and a status:
 
     * ``PLACEHOLDER: not approved`` when the limit value is blank (the shipped
@@ -15,12 +15,12 @@ Plain-English summary:
     * ``NOT AVAILABLE`` when the metric could not be computed for the date.
 
     A limit with a value but no owner or approval date is still evaluated and
-    is labelled ``NOT APPROVED``. Every breach is written to the audit chain as
+    is labeled ``NOT APPROVED``. Every breach is written to the audit chain as
     a ``LIMIT_BREACH`` record with the escalation route.
 
     Worked example: a ceiling of 0.20 on the single-counterparty share and a
-    metric value of 0.15 give utilisation 0.75 (75%), headroom 0.05 and
-    ``WITHIN LIMIT``; a value of 0.25 gives utilisation 1.25, headroom -0.05
+    metric value of 0.15 give utilization 0.75 (75%), headroom 0.05 and
+    ``WITHIN LIMIT``; a value of 0.25 gives utilization 1.25, headroom -0.05
     and ``BREACH``.
 
 Regulatory basis:
@@ -174,15 +174,15 @@ def approval_state(e: Mapping[str, Any]) -> str:
 
 
 def evaluate_value(metric_value: float | None, limit_value: Any, direction: str = "max") -> dict[str, Any]:
-    """Status, utilisation and headroom of one metric value against one limit value.
+    """Status, utilization and headroom of one metric value against one limit value.
 
     Why: the limit test itself. A blank limit gives PLACEHOLDER (never a pass);
     a missing metric gives NOT AVAILABLE (never a pass).
     Inputs: the metric value, the limit value (blank allowed) and the direction
     (``max`` = ceiling, ``min`` = floor). Output: a dict with status,
-    utilisation and headroom.
-    Example: ceiling 40,000, metric 30,000: utilisation 0.75, headroom 10,000,
-    WITHIN LIMIT. Floor 270 days, metric 250 days: utilisation 1.08 (270 / 250),
+    utilization and headroom.
+    Example: ceiling 40,000, metric 30,000: utilization 0.75, headroom 10,000,
+    WITHIN LIMIT. Floor 270 days, metric 250 days: utilization 1.08 (270 / 250),
     headroom -20, BREACH.
     """
     if is_blank(limit_value):

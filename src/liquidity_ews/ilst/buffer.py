@@ -32,7 +32,7 @@ Regulatory basis:
   (pledged to a central bank / GSE with no credit extended still counts,
   (b)(3)(ii)), fair value discounted for credit risk and price volatility
   ((b)(3)(iii)), under the control of the liquidity function and shown to be
-  monetisable under each scenario ((b)(3)(iv)), no significant concentrations
+  monetizable under each scenario ((b)(3)(iv)), no significant concentrations
   except cash and securities issued or guaranteed by the U.S., a U.S. agency or
   a U.S. GSE ((b)(3)(v)).
 * 252.157(c)(2) (IHC): need = **external** need (needs minus sources from
@@ -45,8 +45,8 @@ Regulatory basis:
 Implementation:
 
 * cash-flow need and sources = the PRE-management-action stressed flows of the
-  ILST (contractual + behavioural modules) through day 30, *before* HQLA
-  monetisation (the buffer is what monetisation draws on) and without management
+  ILST (contractual + behavioral modules) through day 30, *before* HQLA
+  monetization (the buffer is what monetization draws on) and without management
   actions (they are not buffer assets);
 * ``need_measure`` ``peak`` (default since Decision D-140: largest cumulative
   need on any day 0..30, never below the day-30 figure; the conservative reading
@@ -54,8 +54,8 @@ Implementation:
   cumulative need on day 30); both are always reported and a finding is raised
   when the peak exceeds day 30;
 * discounted buffer value = opening cash + sum over asset classes of market
-  value x (1 - the scenario's monetisation haircut) ((b)(3)(iii)); the part
-  monetisable within 30 days under the scenario's daily caps and settlement lags
+  value x (1 - the scenario's monetization haircut) ((b)(3)(iii)); the part
+  monetizable within 30 days under the scenario's daily caps and settlement lags
   ((b)(3)(iv)(B)) is reported beside it;
 * the governing buffer (column ``buffer``) is the lower of the two
   (``governing_value: lower_of_discounted_and_monetisable_30d``, Decision D-141,
@@ -105,14 +105,14 @@ def regime(inputs: IlstInputs) -> str:
 
 
 def buffer_assets(inputs: IlstInputs, cfg: IlstConfig, scenario: dict[str, Any]) -> pd.DataFrame:
-    """The buffer by asset class: market value, haircut, buffer value, the part monetisable within 30 days.
+    """The buffer by asset class: market value, haircut, buffer value, the part monetizable within 30 days.
 
     Why: 252.35(b)(3)(iii) discounts fair value for credit risk and price
-    volatility; (b)(3)(iv) requires the assets to be monetisable under the
+    volatility; (b)(3)(iv) requires the assets to be monetizable under the
     scenario. Haircuts, daily caps and settlement lags come from the scenario
     YAML (``config/ilst/``, illustrative, Decision D-80).
     Example: 20bn of Level 2A, haircut 15%, daily cap 1bn, settlement lag 2
-    days: buffer value 17bn; monetisable in 30 days = min(20, 1 x 29) x 0.85 = 17bn.
+    days: buffer value 17bn; monetizable in 30 days = min(20, 1 x 29) x 0.85 = 17bn.
     """
     mon = scenario["hqla_monetisation"]["classes"]
     st = cfg.settings.data
@@ -142,7 +142,7 @@ def governing_buffer(discounted: float, monetisable_30d: float, buffer_settings:
     lower of the two (register Q-057, Decision D-141; a recommendation, the rule
     states no 30-day cap). ``governing_value: discounted_value`` keeps the
     alternative reading.
-    Example: discounted 49,418.8, monetisable in 30 days 48,943.5: governing
+    Example: discounted 49,418.8, monetizable in 30 days 48,943.5: governing
     48,943.5 on basis "monetisable_30d".
     """
     if buffer_settings["governing_value"] == "discounted_value" or monetisable_30d >= discounted:
@@ -213,7 +213,7 @@ def buffer_requirement(inputs: IlstInputs, cfg: IlstConfig, runs: dict[str, Any]
         ba = buffer_assets(inputs, cfg, scen).assign(scenario=sid)
         assets.append(ba)
         # Step 2a: the governing buffer is the lower of the discounted value and the 30-day
-        # monetisable amount (Decision D-141); both stay reported.
+        # monetizable amount (Decision D-141); both stay reported.
         disc = float(ba["buffer_value"].sum())
         mon30 = float(ba["monetisable_30d"].sum())
         buf, basis = governing_buffer(disc, mon30, st)
@@ -242,14 +242,14 @@ def buffer_requirement(inputs: IlstInputs, cfg: IlstConfig, runs: dict[str, Any]
         for r in ct["rows"][ct["rows"]["status"] == "BREACH"].itertuples(index=False):
             findings.append(Finding("warning", "BUFFER_CONCENTRATION_LIMIT", f"{sid}: {r.limit_id} {r.dimension} {r.group} is {r.share_of_buffer:.1%} of the buffer (limit "
                                     f"{r.limit_value:.1%}); excess {r.excess:,.1f} {'excluded from the buffer' if r.excluded > 0 else 'flagged only'} (D-159)", r.excess, "12 CFR 252.35(b)(3)(v)"))
-        # Step 3: warnings: peak need above day-30 need; buffer not monetisable in time; concentration (252.35(b)(3)(v)).
+        # Step 3: warnings: peak need above day-30 need; buffer not monetizable in time; concentration (252.35(b)(3)(v)).
         if npk > n30 + 1e-6:
             findings.append(Finding("warning", "BUFFER_PEAK_ABOVE_DAY30", f"{sid}: peak 30-day need {npk:,.1f} (day {peak_day}) exceeds the day-30 need {n30:,.1f}", npk - n30, "12 CFR 252.35(b)(2)"))
         if basis == "monetisable_30d":
-            findings.append(Finding("info", "BUFFER_GOVERNED_BY_MONETISATION", f"{sid}: buffer {disc:,.1f} at discounted value, of which {mon30:,.1f} can be monetised within 30 days; "
+            findings.append(Finding("info", "BUFFER_GOVERNED_BY_MONETISATION", f"{sid}: buffer {disc:,.1f} at discounted value, of which {mon30:,.1f} can be monetized within 30 days; "
                                     f"the surplus is measured on {mon30:,.1f} (D-141)", disc - mon30, "12 CFR 252.35(b)(3)(iii)-(iv)"))
         if mon30 < need:
-            findings.append(Finding("warning", "BUFFER_NOT_MONETISABLE_30D", f"{sid}: only {mon30:,.1f} of the buffer can be monetised within 30 days under the scenario's daily caps (need {need:,.1f})", mon30, "12 CFR 252.35(b)(3)(iv)"))
+            findings.append(Finding("warning", "BUFFER_NOT_MONETISABLE_30D", f"{sid}: only {mon30:,.1f} of the buffer can be monetized within 30 days under the scenario's daily caps (need {need:,.1f})", mon30, "12 CFR 252.35(b)(3)(iv)"))
         lim = float(st["concentration_limit"])
         conc = ba[ba["non_exempt_share_of_buffer"] > lim]
         for r in conc.itertuples(index=False):

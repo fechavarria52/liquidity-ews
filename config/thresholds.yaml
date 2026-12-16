@@ -1,6 +1,6 @@
 # EWS threshold set (spec 04 B.1 / indicators.csv). ILLUSTRATIVE AND UNCALIBRATED.
 #
-# Every value below is a placeholder taken from the catalogue (indicators.csv) or, where the catalogue
+# Every value below is a placeholder taken from the catalog (indicators.csv) or, where the catalog
 # leaves a limit to the firm ("approved limit", "$ limit", "target"), set from the synthetic history and
 # marked "placeholder". None has been calibrated against the firm's risk tolerance, stress-test results
 # or history, and none is approved. Senior management sets the limits (252.34(c)(5)); the ALCO / risk
@@ -11,10 +11,10 @@
 # (-0.05 = -5pp), percentage changes as decimals (-0.02 = -2%), USD millions, days.
 # Rule kinds: level (value of the day) / trend (change, z-score, consecutive days, baseline band).
 #
-# TUNING NOTE (step 4, D-103). A first run with the catalogue values left the synthetic firm AMBER or RED on
+# TUNING NOTE (step 4, D-103). A first run with the catalog values left the synthetic firm AMBER or RED on
 # every business-as-usual day (overall RED on 144 of 225 pre-stress days; EWI-15/16/18/20/25 amber or red on
 # almost every day; docs/evidence/ews_status_counts_catalogue_thresholds.csv). Only the rules marked
-# "TUNED" below were moved, and only where the synthetic BAU distribution sat inside the catalogue's amber /
+# "TUNED" below were moved, and only where the synthetic BAU distribution sat inside the catalog's amber /
 # red band; the data were not changed. Tuned values are placed just outside the observed BAU range - a fit to
 # synthetic data, NOT a calibration to the firm's risk tolerance.
 version: "EWS-2026.12-v2"
@@ -201,7 +201,7 @@ indicators:
       - {id: EWI-18.R2, status: RED, kind: trend, metric: os30_d5d_pct, op: "<", value: -0.30, text: "rollover failure: short-term secured funding down more than 30% in 5 days (TUNED from 15%: BAU swings to -29%)"}
       - {id: EWI-18.A1, status: AMBER, kind: level, metric: nonhqla_share, op: ">=", value: 0.48, text: "48% or more of short-term secured funding against non-HQLA (TUNED from 20%: BAU 16-47%, FHLB advances)"}
       - {id: EWI-18.A2, status: AMBER, kind: trend, metric: d_share_5d, op: ">=", value: 0.15, text: "non-HQLA share up 15pp or more in 5 days (TUNED from 5pp)"}
-      - {id: EWI-18.A3, status: AMBER, kind: trend, metric: os30_d5d_pct, op: "<", value: -0.15, text: "short-term secured funding down more than 15% in 5 days (catalogue rollover-failure level, kept as AMBER)"}
+      - {id: EWI-18.A3, status: AMBER, kind: trend, metric: os30_d5d_pct, op: "<", value: -0.15, text: "short-term secured funding down more than 15% in 5 days (catalog rollover-failure level, kept as AMBER)"}
   EWI-19:
     primary_metric: max_gap_ratio
     display: pct

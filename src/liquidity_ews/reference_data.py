@@ -13,7 +13,7 @@ Regulatory basis:
     supplementary rules are this project's additions (Decision D-50).
 
 How it fits:
-    Used by vocab.py, schema.py, rules.py, the engines, the EWS catalogue and the
+    Used by vocab.py, schema.py, rules.py, the engines, the EWS catalog and the
     workbook.
 
 Details:
@@ -71,7 +71,7 @@ class ReferenceDataError(RuntimeError):
 
 
 # Reading tip: ``@lru_cache`` is a decorator (a line starting with @ that adds
-# behaviour to the function below) that remembers results, so each file is read
+# behavior to the function below) that remembers results, so each file is read
 # from disk only once per run.
 @lru_cache(maxsize=None)
 def _read_text(name: str) -> str:
@@ -110,7 +110,7 @@ def products() -> pd.DataFrame:
 
 
 def fields() -> pd.DataFrame:
-    """Field list per table with the Appendix I mandatory/dependent colour."""
+    """Field list per table with the Appendix I mandatory/dependent color."""
     return load("fields")
 
 
@@ -175,5 +175,5 @@ def parameter(name: str) -> float:
 
 
 def indicators() -> pd.DataFrame:
-    """The 25 early-warning indicators (design catalogue, spec 04 Part B)."""
+    """The 25 early-warning indicators (design catalog, spec 04 Part B)."""
     return load("indicators")

@@ -146,7 +146,7 @@ def test_escalation_rerun_and_cfp_stage_only_by_human_authority(env):
 
 
 def test_synthetic_seeds_are_labelled_and_chain_intact(ews_history, tmp_path):
-    """Proves that seeded decisions are labelled synthetic and the audit chain still verifies."""
+    """Proves that seeded decisions are labeled synthetic and the audit chain still verifies."""
     res, _ = ews_history
     q = W.build_queue(res.status, res.overall, res.run_id)
     a = AuditLog(tmp_path)

@@ -63,7 +63,7 @@ def test_survival_day_and_buffer_by_arithmetic(tmp_path, firm):
 
 
 def test_contractual_behavioural_separation_sums_to_total(tmp_path, firm):
-    """Proves that contractual flows plus each behavioural module equal the total stressed flow every day."""
+    """Proves that contractual flows plus each behavioral module equal the total stressed flow every day."""
     snap = snapshot(deposits=[{"maturity_amount": 1000.0, "maturity_bucket": "Open"}, {"maturity_amount": 300.0, "maturity_bucket": "Day 20"}],
                     wholesale=[{"maturity_amount": 100.0, "maturity_bucket": "Day 3"}],
                     inflows=[{"maturity_amount": 80.0, "maturity_bucket": "Day 10"}],
@@ -95,7 +95,7 @@ def test_contractual_behavioural_separation_sums_to_total(tmp_path, firm):
 
 
 def test_monetisation_daily_cap_binds(tmp_path, firm):
-    """Proves that HQLA monetisation stops at the daily cap, so the cash path follows the capped schedule."""
+    """Proves that HQLA monetization stops at the daily cap, so the cash path follows the capped schedule."""
     snap = snapshot(deposits=[{"maturity_amount": 1000.0, "maturity_bucket": "Open"}],
                     wholesale=[{"maturity_amount": 100.0, "maturity_bucket": "Day 3"}])
     out = [50 * min(d, 10) + (100 if d >= 3 else 0) for d in range(366)]
@@ -195,7 +195,7 @@ def test_reverse_stress_reproduces_breaking_point(tmp_path, firm):
 
 def test_reverse_stress_breaks_at_zero(tmp_path, firm):
     """Proves that a firm already short without any stress is reported as breaking at multiplier 0."""
-    # an inflow-free firm whose committed-line purchased cannot help, and a contractual outflow with no behaviour: owned by contractual_only (O.O.22)
+    # an inflow-free firm whose committed-line purchased cannot help, and a contractual outflow with no behavior: owned by contractual_only (O.O.22)
     snap = snapshot(oo=[{"product": "O.O.22", "maturity_amount": 500.0, "maturity_bucket": "Day 5"}])
     cfg, inp = _setup(tmp_path, firm, snap, [scenario()])
     bp = R.solve_survival(inp, cfg, "S1", PRE, 30)
@@ -274,7 +274,7 @@ def test_schema_settings_actions_and_hash(tmp_path):
     s["modules"]["deposit_decay"]["segments"][0]["curve"] = {30: 0.2}
     (tmp_path / "S1.yaml").write_text(yaml.safe_dump(s))
     assert schema.load_config(p).config_hash() != h1
-    # scenario monetisation classes must match the settings
+    # scenario monetization classes must match the settings
     s["hqla_monetisation"]["classes"].pop("L2B")
     (tmp_path / "S1.yaml").write_text(yaml.safe_dump(s))
     with pytest.raises(schema.IlstConfigError, match="must equal"):
@@ -312,7 +312,7 @@ def test_generated_severity_ordering_and_outputs(generated, firm):
     rm = res.record_map()
     assert not rm.duplicated(["table", "record_id"]).any()
     assert (rm.loc[rm["owner"] == "excluded", "reason"] != "").all()
-    # a zero multiplier removes the behavioural shock: stressed flows = contractual + full reversal of demand amounts
+    # a zero multiplier removes the behavioral shock: stressed flows = contractual + full reversal of demand amounts
     r0 = run_scenario(res.inputs, cfg, "COMBINED", PRE, 0.0)
     # (only the day-0 reversal of open trigger deposits remains: with no shock they stay)
     p = res.inputs.pieces
@@ -367,9 +367,9 @@ def test_shipped_settings_use_peak_need_measure():
 
 
 def test_governing_buffer_is_lower_of_discounted_and_monetisable(tmp_path, firm):
-    """Proves that the surplus is measured on min(discounted value, 30-day monetisable amount) (D-141, register Q-057)."""
+    """Proves that the surplus is measured on min(discounted value, 30-day monetizable amount) (D-141, register Q-057)."""
     # Cash 100 and UST 200 at a 10% haircut, daily cap 5 from day 0 (lag 0): sellable in 30 days = min(200, 5 x 31) = 155.
-    # Discounted buffer = 100 + 200 x 0.9 = 280; monetisable = 100 + 155 x 0.9 = 239.5. CP of 250 matures day 3 and does not roll.
+    # Discounted buffer = 100 + 200 x 0.9 = 280; monetizable = 100 + 155 x 0.9 = 239.5. CP of 250 matures day 3 and does not roll.
     snap = snapshot(wholesale=[{"maturity_amount": 250.0, "maturity_bucket": "Day 3"}])
     cfg, inp = _setup(tmp_path, firm, snap, [scenario(wholesale_curve={1: 1.0}, haircut=0.10, cap=5.0)])
     row = B.buffer_requirement(inp, cfg)["by_scenario"].iloc[0]

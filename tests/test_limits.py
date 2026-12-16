@@ -3,7 +3,7 @@
 Why it matters to a reviewer:
     Limits are approved controls, distinct from the early-warning thresholds.
     These tests check that a blank limit is never reported as a pass, that a
-    present limit gives the hand-worked utilisation, headroom and status, that a
+    present limit gives the hand-worked utilization, headroom and status, that a
     breach is written to the audit chain with its escalation route, and that the
     shipped file covers every 252.34(g)(2) dimension with every user field blank.
 """
@@ -40,14 +40,14 @@ def _entry(**kw) -> dict:
 
 
 def test_ceiling_gives_hand_worked_utilisation_headroom_and_status():
-    """Proves that a 0.20 ceiling gives utilisation 0.75 and headroom 0.05 at 0.15 (within) and 1.25 / -0.05 at 0.25 (breach)."""
+    """Proves that a 0.20 ceiling gives utilization 0.75 and headroom 0.05 at 0.15 (within) and 1.25 / -0.05 at 0.25 (breach)."""
     r = LIM.evaluate_value(0.15, 0.20, "max")
     assert r["status"] == LIM.WITHIN and math.isclose(r["utilisation"], 0.75) and math.isclose(r["headroom"], 0.05)
     r = LIM.evaluate_value(0.25, 0.20, "max")
     assert r["status"] == LIM.BREACH and math.isclose(r["utilisation"], 1.25) and math.isclose(r["headroom"], -0.05)
     # Exactly at the ceiling is within the limit.
     assert LIM.evaluate_value(0.20, 0.20, "max")["status"] == LIM.WITHIN
-    # A floor of 270 days with 250 days: utilisation 270 / 250 = 1.08, headroom 250 - 270 = -20, breach.
+    # A floor of 270 days with 250 days: utilization 270 / 250 = 1.08, headroom 250 - 270 = -20, breach.
     r = LIM.evaluate_value(250.0, 270.0, "min")
     assert r["status"] == LIM.BREACH and math.isclose(r["utilisation"], 1.08) and math.isclose(r["headroom"], -20.0)
 
@@ -109,12 +109,12 @@ def test_duplicate_limit_ids_are_refused(tmp_path):
 
 
 def test_example_file_is_labelled_illustrative_and_evaluates():
-    """Proves that the illustrative example file is labelled as not limits, keeps the shipped ids and gives evaluated statuses."""
+    """Proves that the illustrative example file is labeled as not limits, keeps the shipped ids and gives evaluated statuses."""
     ex, ship = LIM.load(EXAMPLE), LIM.load()
     assert "NOT LIMITS" in ex.data["approval_status"] and "ILLUSTRATIVE" in ex.version
     assert [e["id"] for e in ex.limits] == [e["id"] for e in ship.limits]
     df = LIM.evaluate({"EWI-15|max_counterparty_type_share": 0.397289}, ex, "2026-12-10").set_index("limit_id")
-    # 0.397289 against the illustrative 0.35: utilisation 1.1351, headroom -0.0473.
+    # 0.397289 against the illustrative 0.35: utilization 1.1351, headroom -0.0473.
     assert df.loc["LIM-03", "status"] == LIM.BREACH and math.isclose(df.loc["LIM-03", "utilisation"], 0.397289 / 0.35)
     assert df.loc["LIM-02", "approval_state"] == LIM.APPROVED and df.loc["LIM-01", "status"] == LIM.NOT_AVAILABLE
 

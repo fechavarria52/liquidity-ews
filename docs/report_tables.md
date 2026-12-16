@@ -20,7 +20,7 @@ Shapes below are for as-of 2026-12-10 on the shipped synthetic data (250 dates).
 | Table | Grain | Rows x cols (2026-12-10) | Description | Source |
 | --- | --- | --- | --- | --- |
 | `table_index` | table | 31 x 7 | This index: every table, its grain, description, source and shape | - |
-| `run_info` | key | 21 x 2 | Run identity for the as-of date: run ids, threshold-set version / hash / calibration status, band parameterisation, audit head, disclaimers | results/ews/ews_run.json, config, audit log |
+| `run_info` | key | 21 x 2 | Run identity for the as-of date: run ids, threshold-set version / hash / calibration status, band parameterization, audit head, disclaimers | results/ews/ews_run.json, config, audit log |
 | `ews_dashboard` | indicator | 29 x 30 | As-of status per indicator: computed status, governed status (beside it), value, prior, rule fired, top driver, explanation and review state | results/ews + explanations + review |
 | `ews_overall_history` | date | 250 x 17 | Overall EWS state, escalation tier, notification / authority (B.3.6), counts by status, reasons; CFP stage is never declared by the system | results/ews/ews_overall.csv |
 | `ews_status_history` | date x indicator | 7250 x 22 | Tidy indicator status history (computed status, value, prior value, rule fired, top driver) | results/ews/ews_status.csv |
@@ -37,14 +37,14 @@ Shapes below are for as-of 2026-12-10 on the shipped synthetic data (250 dates).
 | `review_queue_history` | item | 269 x 35 | Review queue items of every date with their state | review queue from results/ews + audit log |
 | `review_log` | audit record | 19 x 42 | Sign-off log (B.3.5 fields): REVIEW_DECISION / REVIEW_APPROVAL / OVERRIDE records; synthetic seeds flagged | audit log |
 | `ratios_timeseries` | date | 250 x 67 | LCR / NSFR / wSTWF history from the ratio engines | results/ratios_timeseries.csv |
-| `band_comparison` | parameterisation x sample x horizon | 24 x 15 | Deposit-baseline band widening before (m=1.00) / after: coverage, exceedances, Kupiec, band width | results/backtest/band_comparison.csv |
+| `band_comparison` | parameterization x sample x horizon | 24 x 15 | Deposit-baseline band widening before (m=1.00) / after: coverage, exceedances, Kupiec, band width | results/backtest/band_comparison.csv |
 | `backtest_metrics` | sample x segment x horizon | 408 x 15 | Deposit-baseline backtest metrics with the current (widened) bands | results/backtest/backtest_metrics.csv |
 | `forecast_projection_summary` | scenario x day | 4 x 16 | Forecast roll-forward summary for the as-of date | results/forecast/2026-12-10/projection_summary.csv |
 | `ilst_headline` | scenario x layer | 3 x 9 | ILST survival horizon / headline for the as-of date | results/ilst/2026-12-10/ilst_headline.csv |
 | `ilst_buffer` | scenario | 3 x 15 | ILST liquidity buffer requirement and surplus for the as-of date | results/ilst/2026-12-10/ilst_buffer.csv |
 | `ilst_buffer_concentration` | scenario x dimension x group | 24 x 18 on 2026-12-10 after the next `ilst` run (not in the stored results yet) | Reg YY buffer concentration by issuer group, sector, region and currency (from the date's securities master by default, NOT TESTED without issuer data, PLACEHOLDER when the limit is blank, D-159, D-160) | results/ilst/2026-12-10/ilst_buffer_concentration.csv |
 | `daily_run_gates` | gate | 9 x 5 | Gate results of the daily run for the as-of date (input, reconciliation, ratios, forecast, ILST, indicators, attribution, explanations, review queue) | results/daily/2026-12-10/daily_run_gates.json |
-| `limits_asof` | limit | 8 x 20 | 252.34(g) limits for the as-of date: metric, limit value, utilisation, headroom, status (PLACEHOLDER when blank), approval state, escalation (D-157) | results/daily/<as_of>/limits.csv (else results/limits/<as_of>/limits.csv) |
+| `limits_asof` | limit | 8 x 20 | 252.34(g) limits for the as-of date: metric, limit value, utilization, headroom, status (PLACEHOLDER when blank), approval state, escalation (D-157) | results/daily/<as_of>/limits.csv (else results/limits/<as_of>/limits.csv) |
 | `limits_ewi_map` | indicator x limit | 12 x 5 | Which early-warning indicator monitors which 252.34(g) limit (config/limits.yaml, D-157) | config/limits.yaml |
 | `audit_summary` | event type | 11 x 3 | Audit-log record counts by event type and the hash-chain verification result | audit log |
 | `model_inventory` | component | 16 x 12 | Model inventory (docs/model_inventory.csv): classification, SR 26-2 mapping, owner / validator placeholders, limitations, compensating controls | docs/model_inventory.csv |

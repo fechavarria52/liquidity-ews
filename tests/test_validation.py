@@ -32,7 +32,7 @@ def sens(generated, firm):
 
 
 def test_sensitivities_directionally_correct(sens):
-    """Proves that no adverse shock improves, and no favourable shock worsens, LCR, NSFR, survival or surplus."""
+    """Proves that no adverse shock improves, and no favorable shock worsens, LCR, NSFR, survival or surplus."""
     base, t = sens
     t = t.set_index("sensitivity")
     assert t["direction_ok"].all(), t.loc[~t["direction_ok"], "direction_violations"]
@@ -55,7 +55,7 @@ def test_sensitivities_directionally_correct(sens):
     oap = t.loc["OAP_CATEGORY_100PCT"]
     assert oap["d_lcr"] < 0 and oap["d_nsfr"] < 0 and oap["d_buffer_surplus_binding"] == 0
     assert oap["lcr"] == pytest.approx(base["lcr"] * 0.85, rel=1e-9)  # TNCO scales by 100/85
-    # downgrade notch: only the ILST moves, never favourably
+    # downgrade notch: only the ILST moves, never favorably
     n = t.loc["ILST_DOWNGRADE_+1_NOTCH"]
     assert n["d_lcr"] == 0 and n["d_buffer_surplus_binding"] <= 0
 

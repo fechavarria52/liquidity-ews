@@ -88,7 +88,7 @@ def load_history(path: str | Path) -> tuple[pd.DataFrame, str]:
 
 
 def history_from_snapshots(data_dir: str | Path) -> pd.DataFrame:
-    """The deposit history of the stored snapshots in the input layout, labelled SYNTHETIC.
+    """The deposit history of the stored snapshots in the input layout, labeled SYNTHETIC.
 
     Used to prove the routine on the synthetic data (the label makes the output
     say so). Output: a long table with columns date, segment, balance, label.

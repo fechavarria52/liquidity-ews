@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[2]
 #: name -> (grain, description)
 TABLES: dict[str, tuple[str, str]] = {
     "table_index": ("table", "This index: every table, its grain, description, source and shape"),
-    "run_info": ("key", "Run identity for the as-of date: run ids, threshold-set version / hash / calibration status, band parameterisation, audit head, disclaimers"),
+    "run_info": ("key", "Run identity for the as-of date: run ids, threshold-set version / hash / calibration status, band parameterization, audit head, disclaimers"),
     "ews_dashboard": ("indicator", "As-of status per indicator: computed status, governed status (beside it), value, prior, rule fired, top driver, explanation and review state"),
     "ews_overall_history": ("date", "Overall EWS state, escalation tier, notification / authority (B.3.6), counts by status, reasons; CFP stage is never declared by the system"),
     "ews_status_history": ("date x indicator", "Tidy indicator status history (computed status, value, prior value, rule fired, top driver)"),
@@ -52,14 +52,14 @@ TABLES: dict[str, tuple[str, str]] = {
     "review_queue_history": ("item", "Review queue items of every date with their state"),
     "review_log": ("audit record", "Sign-off log (B.3.5 fields): REVIEW_DECISION / REVIEW_APPROVAL / OVERRIDE records; synthetic seeds flagged"),
     "ratios_timeseries": ("date", "LCR / NSFR / wSTWF history from the ratio engines"),
-    "band_comparison": ("parameterisation x sample x horizon", "Deposit-baseline band widening before (m=1.00) / after: coverage, exceedances, Kupiec, band width"),
+    "band_comparison": ("parameterization x sample x horizon", "Deposit-baseline band widening before (m=1.00) / after: coverage, exceedances, Kupiec, band width"),
     "backtest_metrics": ("sample x segment x horizon", "Deposit-baseline backtest metrics with the current (widened) bands"),
     "forecast_projection_summary": ("scenario x day", "Forecast roll-forward summary for the as-of date"),
     "ilst_headline": ("scenario x layer", "ILST survival horizon / headline for the as-of date"),
     "ilst_buffer": ("scenario", "ILST liquidity buffer requirement and surplus for the as-of date"),
     "ilst_buffer_concentration": ("scenario x dimension x group", "Reg YY buffer concentration by issuer group, sector, region and currency (from the date's securities master by default, NOT TESTED without issuer data, PLACEHOLDER when the limit is blank, D-159, D-160)"),
     "daily_run_gates": ("gate", "Gate results of the daily run for the as-of date (input, reconciliation, ratios, forecast, ILST, indicators, attribution, explanations, review queue)"),
-    "limits_asof": ("limit", "252.34(g) limits for the as-of date: metric, limit value, utilisation, headroom, status (PLACEHOLDER when blank), approval state, escalation (D-157)"),
+    "limits_asof": ("limit", "252.34(g) limits for the as-of date: metric, limit value, utilization, headroom, status (PLACEHOLDER when blank), approval state, escalation (D-157)"),
     "limits_ewi_map": ("indicator x limit", "Which early-warning indicator monitors which 252.34(g) limit (config/limits.yaml, D-157)"),
     "audit_summary": ("event type", "Audit-log record counts by event type and the hash-chain verification result"),
     "model_inventory": ("component", "Model inventory (docs/model_inventory.csv): classification, SR 26-2 mapping, owner / validator placeholders, limitations, compensating controls"),
@@ -72,7 +72,7 @@ TABLES: dict[str, tuple[str, str]] = {
 DISCLAIMERS = [
     "Synthetic data: all figures describe a synthetic Category III firm, not a real balance sheet.",
     "EWS thresholds are ILLUSTRATIVE - UNCALIBRATED placeholders, not approved risk tolerances.",
-    "The system never declares a CFP stage; any stage shown was entered by an authorised human (synthetic examples are labelled).",
+    "The system never declares a CFP stage; any stage shown was entered by an authorized human (synthetic examples are labeled).",
     "Explanations are drafts (AI-drafted or template) and are not reviewed until a reviewer acts; they never change numbers or statuses.",
     "Review decisions in the stress window are SYNTHETIC EXAMPLES (details.synthetic = true).",
     # Counsel register Q-001, owner option 1 (Decision D-156; internal finding FND-02).

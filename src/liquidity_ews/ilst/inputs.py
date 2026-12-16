@@ -40,7 +40,7 @@ reverse-stress solver:
 * ``cash0`` - opening liquidity: unrestricted reserve balances (I.A.3, all
   currencies at the fixed synthetic FX rates, D-41) less the reserve balance
   requirement.
-* ``inventory`` - highly liquid securities available to monetise: unencumbered
+* ``inventory`` - highly liquid securities available to monetize: unencumbered
   I.A.1 under treasury control in an HQLA collateral class, plus (if configured)
   HQLA pledged to a central bank / FHLB with no credit extended (I.A.2,
   12 CFR 252.35(b)(3)(ii)); each mapped to an asset class of the settings.
@@ -85,7 +85,7 @@ MODULE_OF_TABLE = {"O.D": "deposit_decay", "O.W": "wholesale_rollover", "O.S": "
 
 
 # Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
-# behaviour) making the class a dataclass (a simple named container for related fields).
+# behavior) making the class a dataclass (a simple named container for related fields).
 @dataclass
 class IlstInputs:
     """Everything the ILST scenarios share for one as-of date (see the module docstring for each field)."""
@@ -199,10 +199,10 @@ def build_inputs(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, asset_c
     owner = owner.mask(rec["consolidated_intragroup"], "excluded")
     reason = reason.mask(rec["consolidated_intragroup"], "intragroup between consolidated entities (no consolidated cash flow)")
     owner = owner.mask(rec["affiliate"] & ~rec["consolidated_intragroup"], "contractual_only")
-    reason = reason.mask(rec["affiliate"] & ~rec["consolidated_intragroup"], "affiliate (intragroup outside the consolidation scope): contractual, no behavioural shock")
+    reason = reason.mask(rec["affiliate"] & ~rec["consolidated_intragroup"], "affiliate (intragroup outside the consolidation scope): contractual, no behavioral shock")
     fwd = rec["forward"] & rec["in_ladder"] & ~rec["consolidated_intragroup"] & ~rec["affiliate"]
     owner = owner.mask(fwd, "contractual_only")
-    reason = reason.mask(fwd, "forward-starting: contractual (no behavioural change, D-70)")
+    reason = reason.mask(fwd, "forward-starting: contractual (no behavioral change, D-70)")
     perp = (rec["maturity_bucket"] == buckets.PERPETUAL) & ~rec["consolidated_intragroup"]
     reason = reason.mask(perp & (owner != "excluded"), "perpetual: no cash flow within 365 days")
     notin = ~rec["in_ladder"] & ~rec["consolidated_intragroup"]

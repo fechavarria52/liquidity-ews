@@ -13,7 +13,7 @@ Plain-English summary:
 Regulatory basis:
     12 CFR 252.35 (BHC) / 252.157 (IHC); 12 CFR 252.34(c)(6) and
     252.35(a)(7)(ii) for the approval note on illustrative parameters
-    (Decision D-80); Decisions D-81, D-82 (collateral release not modelled),
+    (Decision D-80); Decisions D-81, D-82 (collateral release not modeled),
     D-88 (PRE / POST never blended).
 
 How it fits:
@@ -29,9 +29,9 @@ Outputs:
 are the CSV outputs (and step-4 workbook tables):
 
 * ``ilst_summary`` - per scenario and layer: survival horizon, net stressed
-  outflow / closing position / monetisation at each planning horizon;
+  outflow / closing position / monetization at each planning horizon;
 * ``ilst_waterfall`` - per scenario, layer and horizon: opening liquidity ->
-  contractual -> each behavioural shock -> [management actions] -> monetisation
+  contractual -> each behavioral shock -> [management actions] -> monetization
   -> closing position (sums exactly to the closing position);
 * ``ilst_daily`` - the daily cumulative waterfall, day 0..365;
 * ``ilst_buffer`` / ``ilst_buffer_assets`` - Reg YY buffer requirement;
@@ -67,7 +67,7 @@ ILLUSTRATIVE_NOTE = ("All ILST shock parameters, haircuts, daily caps, managemen
 
 
 # Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
-# behaviour) making the class a dataclass (a simple named container for related fields).
+# behavior) making the class a dataclass (a simple named container for related fields).
 @dataclass
 class IlstRunResult:
     """Everything one ILST run produced. ``runs`` is keyed by (scenario id, layer), e.g. ("COMBINED", "PRE")."""
@@ -118,7 +118,7 @@ class IlstRunResult:
         return rec[cols]
 
     def frames(self) -> dict[str, pd.DataFrame]:
-        """All result tables of the run, keyed by output name (headline, summary, waterfall, daily, detail, monetisation, configuration)."""
+        """All result tables of the run, keyed by output name (headline, summary, waterfall, daily, detail, monetization, configuration)."""
         wf = pd.concat([r.waterfall() for r in self.runs.values()], ignore_index=True)
         daily = pd.concat([r.daily() for r in self.runs.values()], ignore_index=True)
         det = [r.detail for r in self.runs.values() if r.detail is not None]
@@ -178,7 +178,7 @@ def run_ilst(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, cfg: IlstCo
     if not exc.empty:
         findings.append(Finding("info", "ILST_EXCLUDED_RECORDS", f"{len(exc)} flow-table records not on the ILST ladder (Appendix V double counts, non-cash exchanges, consolidated intragroup); see ilst_record_map",
                                 float(exc["amount_usd"].sum()), "D-70; D-81"))
-    findings.append(Finding("assumption", "ILST_COLLATERAL_RELEASE", "collateral released by secured funding that is not rolled is not added back to monetisable HQLA (conservative)", None, "D-82"))
+    findings.append(Finding("assumption", "ILST_COLLATERAL_RELEASE", "collateral released by secured funding that is not rolled is not added back to monetizable HQLA (conservative)", None, "D-82"))
     findings += buf["findings"]
     # Step 5: breaches for the audit log: survival below ``survival_target_days`` (settings.yaml) and any buffer shortfall.
     target = int(target_days if target_days is not None else st["survival_target_days"])

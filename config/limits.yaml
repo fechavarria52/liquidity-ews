@@ -12,8 +12,8 @@
 # limit values come from senior management, not from this code, and are entered by users on the workbook
 # Config sheet (docs/counsel/config_tab_handoff.md lists the fields). A limit with a blank value is reported as
 # "PLACEHOLDER: not approved", never as within limit or breached. When a value is present the engine evaluates
-# it, reports utilisation and headroom, and writes every breach to the audit chain (LIMIT_BREACH) with its
-# escalation route. A value without an owner and an approval date is evaluated but labelled NOT APPROVED.
+# it, reports utilization and headroom, and writes every breach to the audit chain (LIMIT_BREACH) with its
+# escalation route. A value without an owner and an approval date is evaluated but labeled NOT APPROVED.
 # An example file with illustrative values (for tests and a demonstration only) is
 # docs/counsel/examples/limits_example.yaml; its numbers are not limits.
 #

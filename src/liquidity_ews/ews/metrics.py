@@ -34,7 +34,7 @@ engine results (LCR, NSFR, wSTWF, ILST PRE run, BAU projection, contractual
 ladder) into
 
 * ``metrics`` - ``{(indicator_id, metric): value}``: the *level* metrics of the
-  catalogue (trend metrics such as Δ5d or the 60-day z-score are derived later
+  catalog (trend metrics such as Δ5d or the 60-day z-score are derived later
   from the history, :mod:`liquidity_ews.ews.trend`);
 * ``components`` - one frame per indicator with the additive pieces of its
   *attribution base* (:data:`BASES`): either a ratio N / D (rows with
@@ -70,7 +70,7 @@ from ..config import WSTWF_CAT4_THRESHOLD_BN, WSTWF_DAILY_THRESHOLD_BN, FirmConf
 from ..forecast import assumptions as FA
 from ..forecast import ladder as LAD
 
-# The attribution dimensions: every component row is labelled by these six columns,
+# The attribution dimensions: every component row is labeled by these six columns,
 # so a change can be broken down "by table", "by product", "by currency" and so on.
 DIMS = ("table", "product", "counterparty", "currency", "maturity_bucket", "detail")
 # Column layout of a component table: side (N = numerator, D = denominator,
@@ -117,7 +117,7 @@ WSTWF_THRESHOLDS_MN = (WSTWF_CAT4_THRESHOLD_BN * 1000.0, WSTWF_DAILY_THRESHOLD_B
 
 
 # Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
-# behaviour to what follows); it makes the class a dataclass (a simple named
+# behavior to what follows); it makes the class a dataclass (a simple named
 # container for related fields). ``field(default_factory=list)`` gives each new
 # object its own empty list.
 @dataclass
@@ -221,7 +221,7 @@ def _frame(df: pd.DataFrame, side: str, value: np.ndarray | pd.Series, detail: o
 
 
 def _row(side: str, value: float, label: str, detail: str = NA) -> pd.DataFrame:
-    """One non-record component row (e.g. caps, add-on), labelled in the ``table`` dimension."""
+    """One non-record component row (e.g. caps, add-on), labeled in the ``table`` dimension."""
     r = {"side": side, **{d: NA for d in DIMS}, "value": float(value)}
     r["table"] = f"({label})"
     r["product"] = f"({label})"
@@ -268,7 +268,7 @@ def _usd(df: pd.DataFrame, col: str) -> pd.DataFrame:
     """Add a ``usd`` column: the amount in ``col`` converted to USD at the fixed synthetic FX rates (Decisions D-29, D-41).
 
     Reading tip: ``.map(usd_rate)`` applies the function to every value of the
-    column at once (vectorised, applied to the whole column instead of row by row).
+    column at once (vectorized, applied to the whole column instead of row by row).
     """
     out = df.copy()
     rate = out["currency"].map(usd_rate) if "currency" in out.columns else 1.0
@@ -340,7 +340,7 @@ def tnco_components(r: L.LcrResult, side: str = "D") -> pd.DataFrame:
 
 
 def _ilst_need_components(run: Any, side: str, sign: float = 1.0, day: int = 30) -> pd.DataFrame:
-    """Net stressed need of an ILST PRE run on ``day`` split into contractual + each behavioural module (D = need >= 0).
+    """Net stressed need of an ILST PRE run on ``day`` split into contractual + each behavioral module (D = need >= 0).
 
     The need is never negative, so if flows are net positive a "need floored at
     zero" row brings the total back to 0. ``sign`` = -1 is used where the need is
@@ -364,11 +364,11 @@ def _ilst_need_components(run: Any, side: str, sign: float = 1.0, day: int = 30)
 
 
 def _buffer_components(inp: DateInputs, scenario: str, side: str) -> pd.DataFrame:
-    """Reg YY liquidity buffer of one ILST scenario, one row per asset class (cash labelled I.A.3, other assets I.A)."""
+    """Reg YY liquidity buffer of one ILST scenario, one row per asset class (cash labeled I.A.3, other assets I.A)."""
     ba = inp.ilst.buffer["assets"]
     ba = ba[ba["scenario"] == scenario]
     rows = [_row(side, float(r.buffer_value), f"buffer {r.asset_class}", str(r.asset_class)) for r in ba.itertuples(index=False)]
-    # When the 30-day monetisable amount governs (Decision D-141), one more row takes the
+    # When the 30-day monetizable amount governs (Decision D-141), one more row takes the
     # discounted values down to the governing buffer, so the rows still add up to it.
     bs = inp.ilst.buffer["by_scenario"].set_index("scenario")
     # An approved concentration excess left out of the buffer (Decision D-159) gets its own row.
@@ -377,7 +377,7 @@ def _buffer_components(inp: DateInputs, scenario: str, side: str) -> pd.DataFram
         rows.append(_row(side, -excl, "concentration excess excluded from the buffer", "CONCENTRATION_EXCLUDED"))
     limit = float(bs.loc[scenario, "buffer"]) + excl - float(ba["buffer_value"].sum())
     if abs(limit) > 1e-9:
-        rows.append(_row(side, limit, "buffer limited to the 30-day monetisable amount", "MONETISATION_LIMIT"))
+        rows.append(_row(side, limit, "buffer limited to the 30-day monetizable amount", "MONETISATION_LIMIT"))
     c = _cat(rows)
     for i in range(len(c)):
         if c.loc[i, "detail"] != "MONETISATION_LIMIT":
@@ -387,7 +387,7 @@ def _buffer_components(inp: DateInputs, scenario: str, side: str) -> pd.DataFram
 
 # ----------------------------------------------------------------------------- indicators
 def compute_date_metrics(inp: DateInputs, cfg: Mapping[str, Any] | None = None) -> tuple[dict[tuple[str, str], float], dict[str, pd.DataFrame]]:
-    """Level metrics and attribution components of all 25 catalogue indicators for one date.
+    """Level metrics and attribution components of all 25 catalog indicators for one date.
 
     Inputs: a :class:`DateInputs` and the ``settings`` section of
     config/thresholds.yaml. Output: ``M``, a dict keyed by (indicator id, metric

@@ -278,7 +278,7 @@ def test_maturity_days_later_of_rule() -> None:
     got = lcr.maturity_days(rec)
     exp = [12, np.nan, 7, 3, 1, np.nan, np.nan, np.nan]
     np.testing.assert_array_equal(got, np.array(exp, dtype=float))
-    # an open collateralised operational deposit under §249.32(j)(1) is not day 1 (§249.31(a)(4) carve-out)
+    # an open collateralized operational deposit under §249.32(j)(1) is not day 1 (§249.31(a)(4) carve-out)
     op = pd.DataFrame({"component": ["OUTFLOW", "OUTFLOW"], "cfr_cite": ["§249.32(j)(1)(ii)"] * 2, "maturity_bucket": ["Open", "Open"],
                        "effective_maturity_bucket": [None, None], "mma": ["Y_OPEN_DAY1"] * 2, "product": ["O.D.4", "O.D.6"]})
     got = lcr.maturity_days(op)
@@ -307,9 +307,9 @@ def test_outflow_adjustment_percentage(firm, category, wstwf, sub75, expected) -
         assert r.ratio == pytest.approx(100.0 / (expected * net))
 
 
-# ------------------------------------------------------------------ under-collateralised secured transactions
+# ------------------------------------------------------------------ under-collateralized secured transactions
 def test_undercollateralised_secured_funding_routed_by_counterparty(firm) -> None:
-    """Proves that the unsecured excess of under-collateralised secured funding is routed to the unsecured outflow rate of its counterparty."""
+    """Proves that the unsecured excess of under-collateralized secured funding is routed to the unsecured outflow rate of its counterparty."""
     s = snap(I_A=[reserves(1000)], O_S=[
         repo(100, 60, L1_CC, "Day 5", cp="Bank"),  # 0% on 60; excess 40 -> (h)(2) 100%
         repo(100, 70, L2A_CC, "Day 5", cp="Non-Financial Corporate"),  # 15% on 70; excess 30 -> (h)(1)(ii) 40%
@@ -329,7 +329,7 @@ def test_undercollateralised_secured_funding_routed_by_counterparty(firm) -> Non
 
 
 def test_undercollateralised_secured_lending_excess_is_unsecured_inflow(firm) -> None:
-    """Proves that the uncollateralised excess of secured lending is an unsecured inflow: 0% x 80 + 50% x 20 = 10."""
+    """Proves that the uncollateralized excess of secured lending is an unsecured inflow: 0% x 80 + 50% x 20 = 10."""
     s = snap(I_A=[reserves(1000)], O_D=[dep("O.D.6", "Bank", 1000.0, "Day 30")],
              I_S=[{"product": "I.S.1", "maturity_amount": 100.0, "maturity_bucket": "Day 5", "collateral_class": L1_CC, "collateral_value": 80.0,
                    "unencumbered": "Y", "treasury_control": "Y", "internal": "N", "counterparty": "Non-Financial Corporate", "settlement": "Bilateral"}])
@@ -337,7 +337,7 @@ def test_undercollateralised_secured_lending_excess_is_unsecured_inflow(firm) ->
     assert r.inflows == pytest.approx(0.0 * 80 + 0.50 * 20)  # (f)(1)(iii) 0% + (d)(2) 50% on the excess
 
 
-# ------------------------------------------------------------------ itemisation
+# ------------------------------------------------------------------ itemization
 def test_every_line_has_rule_and_cite(firm) -> None:
     """Proves that every LCR line and record carries a rule id and a §249 cite (traceability)."""
     s = snap(I_A=[reserves(100), sec(50, L2A_CC)], O_D=[RETAIL_STABLE, dep("O.D.6", "Bank", 10.0)], O_S=[repo(100, 60, L1_CC, "Day 5")],
@@ -401,7 +401,7 @@ def test_property_inflow_cap(firm) -> None:
 
 
 def test_undercollateralised_operational_deposit_excess_at_operational_rate(firm) -> None:
-    """Collateralised operational deposit (O.D.4) with Collateral Value < balance: excess at the (h)(3)/(h)(4) rate."""
+    """Collateralized operational deposit (O.D.4) with Collateral Value < balance: excess at the (h)(3)/(h)(4) rate."""
     s = snap(I_A=[reserves(1000)], O_D=[
         dep("O.D.4", "Non-Financial Corporate", 100.0, "Open", insured="FDIC", collateral_class=L1_CC, collateral_value=60.0, rehypothecated="Y"),
         dep("O.D.4", "Non-Financial Corporate", 100.0, "Open", insured="Uninsured", collateral_class=L1_CC, collateral_value=60.0, rehypothecated="Y"),

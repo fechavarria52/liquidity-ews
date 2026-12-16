@@ -29,13 +29,13 @@ which is the lineage decision):
   so a 10% higher run-off assumption lowers the available stable funding consistently;
 * haircut shifts of +/-5 percentage points by HQLA level: LCR factor ``1 - h`` moves by
   -/+0.05 (clipped to [0, 1]; a Level 1 haircut cannot fall below 0) on holdings and
-  unwind-adjusted amounts; ILST monetisation haircuts move by the same amount. NSFR RSF
+  unwind-adjusted amounts; ILST monetization haircuts move by the same amount. NSFR RSF
   factors are regulatory weights, not market haircuts, and are left unchanged;
 * ILST inflow shock: the relending share ``r`` (inflows not received) moves as
   ``1 - (1 - r)(1 + s)``.
 
 Expected direction: an adverse shock must not improve any metric (LCR, NSFR, survival
-days, buffer surplus); a favourable shock must not worsen any. Equality passes (a metric a
+days, buffer surplus); a favorable shock must not worsen any. Equality passes (a metric a
 shock does not touch is reported unchanged).
 
 Regulatory basis:
@@ -74,14 +74,14 @@ NONE_DAYS = 366  # survival beyond the 365-day horizon
 
 
 # Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
-# behaviour to what follows); it turns the class into a dataclass (a simple named
+# behavior to what follows); it turns the class into a dataclass (a simple named
 # container for related fields), writing the set-up code automatically.
 @dataclass
 class Sensitivity:
     """One named sensitivity: what it changes and which way the metrics should move.
 
     Fields: ``sid`` (id such as ``DEP_RUNOFF_+10%``), ``family``, ``description``,
-    ``direction`` (adverse / favourable / switch), and up to four ways to apply it:
+    ``direction`` (adverse / favorable / switch), and up to four ways to apply it:
     ``matches`` changes the rule factors, ``firm`` changes the firm configuration,
     ``lcr_options`` / ``nsfr_options`` switch an engine option, ``ilst`` edits each
     ILST scenario. ``affects`` lists the frameworks it touches.
@@ -92,7 +92,7 @@ class Sensitivity:
     sid: str
     family: str
     description: str
-    direction: str  # adverse / favourable / switch (no expected sign)
+    direction: str  # adverse / favorable / switch (no expected sign)
     matches: Callable[[pd.DataFrame], pd.DataFrame] | None = None
     firm: Callable[[FirmConfig], FirmConfig] | None = None
     lcr_options: lcr.LcrOptions | None = None
@@ -205,15 +205,15 @@ def _relend(s: float) -> Callable[[dict], None]:
     return f
 
 
-# Which ILST monetisation classes belong to each HQLA level (L1 = Level 1, L2A =
+# Which ILST monetization classes belong to each HQLA level (L1 = Level 1, L2A =
 # Level 2A, L2B = Level 2B), matching the class names in config/ilst/*.yaml.
 ILST_CLASS_LEVEL = {"L1": ("L1_UST", "L1_OTHER"), "L2A": ("L2A",), "L2B": ("L2B",)}
 
 
 def _ilst_haircut(level: str, d: float) -> Callable[[dict], None]:
-    """Build a function that moves the ILST monetisation haircut of one HQLA level by ``d``, within [0, 1]."""
+    """Build a function that moves the ILST monetization haircut of one HQLA level by ``d``, within [0, 1]."""
     def f(doc: dict) -> None:
-        """Edit the monetisation classes of one scenario document in place."""
+        """Edit the monetization classes of one scenario document in place."""
         for c in ILST_CLASS_LEVEL[level]:
             if c in doc["hqla_monetisation"]["classes"]:
                 k = doc["hqla_monetisation"]["classes"][c]
@@ -239,7 +239,7 @@ def default_sensitivities(shock: float = 0.10, haircut_pp: float = 0.05) -> list
     supervisory parameters). The $80bn in the OAP switch is the D-96 test value,
     chosen to sit above the $75bn Category III threshold in config.py.
 
-    Output: a list of :class:`Sensitivity`, adverse and favourable in pairs, then
+    Output: a list of :class:`Sensitivity`, adverse and favorable in pairs, then
     the switches.
     """
     S = Sensitivity
@@ -257,7 +257,7 @@ def default_sensitivities(shock: float = 0.10, haircut_pp: float = 0.05) -> list
     ]
     pp = f"{haircut_pp * 100:.0f}pp"
     for lvl in ("L1", "L2A", "L2B"):
-        out.append(S(f"HAIRCUT_{lvl}_+{pp}", "HQLA haircut", f"{lvl} haircut +{pp} (LCR factor and ILST monetisation haircut)", ADVERSE,
+        out.append(S(f"HAIRCUT_{lvl}_+{pp}", "HQLA haircut", f"{lvl} haircut +{pp} (LCR factor and ILST monetization haircut)", ADVERSE,
                      matches=_haircut(lvl, haircut_pp), ilst=_ilst_haircut(lvl, haircut_pp), affects=("LCR", "ILST")))
         out.append(S(f"HAIRCUT_{lvl}_-{pp}", "HQLA haircut", f"{lvl} haircut -{pp} (clipped at 0)", FAVOURABLE,
                      matches=_haircut(lvl, -haircut_pp), ilst=_ilst_haircut(lvl, -haircut_pp), affects=("LCR", "ILST")))

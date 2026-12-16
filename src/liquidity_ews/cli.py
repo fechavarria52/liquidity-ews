@@ -429,7 +429,7 @@ def cmd_forecast(args: argparse.Namespace) -> int:
 
 
 def cmd_backtest(args: argparse.Namespace) -> int:
-    """``backtest``: deposit-baseline forecasts for every origin date against realised balances (MAPE, bias, coverage, Kupiec)."""
+    """``backtest``: deposit-baseline forecasts for every origin date against realized balances (MAPE, bias, coverage, Kupiec)."""
     from .forecast import assumptions as fa, backtest, baseline
 
     data = _data_dir(args)
@@ -516,7 +516,7 @@ def cmd_ilst(args: argparse.Namespace) -> int:
         print("30-day waterfall (USD mn; blank = line not in that layer):")
         print(w30.round(0).to_string(na_rep=""))
         if res.reverse is not None:
-            print("Reverse stress (multiplier on behavioural shocks):")
+            print("Reverse stress (multiplier on behavioral shocks):")
             print(res.reverse[["scenario", "layer", "target", "multiplier_label", "status", "driver", "detail"]].to_string(index=False))
     for f in res.findings:
         if f.severity != "info":
@@ -652,7 +652,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--appendix-only", action="store_true", help="Fed-derived mapping rules only (step-2 view; default adds supplementary_rules.csv)")
     c.set_defaults(func=cmd_coverage)
 
-    r = sub.add_parser("ratios", help="LCR / NSFR / wSTWF for one date (full itemisation) or all dates (time series)")
+    r = sub.add_parser("ratios", help="LCR / NSFR / wSTWF for one date (full itemization) or all dates (time series)")
     _common(r)
     r.add_argument("--date", help="YYYY-MM-DD (default: latest)")
     r.add_argument("--all", action="store_true", help="every snapshot -> tidy time series")
@@ -671,7 +671,7 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--out-dir", type=Path, help="default: <data>/results/forecast/<date>")
     f.set_defaults(func=cmd_forecast)
 
-    b = sub.add_parser("backtest", help="deposit-baseline vintages for every origin, realised outcomes, MAPE / bias / coverage / Kupiec")
+    b = sub.add_parser("backtest", help="deposit-baseline vintages for every origin, realized outcomes, MAPE / bias / coverage / Kupiec")
     _common(b)
     b.add_argument("--settings", type=Path, default=None, help="forecast settings YAML (default: config/forecast.yaml)")
     b.add_argument("--out-dir", type=Path, help="default: <data>/results/backtest")

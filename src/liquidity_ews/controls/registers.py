@@ -35,10 +35,10 @@ AI_SCOPE_CAVEAT = (
     "(1) no write path - the drafter receives a JSON string and returns text that is stored only in an explanation text field; no code path "
     "leads from a draft to any number, status, threshold or assumption; (2) automated C3 checks on every draft (numbers match the payload "
     "within rounding, status words equal the stored status, only listed drivers are named, mandatory label, no CFP / approval "
-    "recommendation); (3) human approval of every output - each draft is labelled \"AI-drafted; not reviewed\" until a reviewer acknowledges "
+    "recommendation); (3) human approval of every output - each draft is labeled \"AI-drafted; not reviewed\" until a reviewer acknowledges "
     "or edits it, and RED / BREACH items also need 2nd-line approval; (4) logging - model id, prompt template version, payload hash, output "
     "hash and check results go to the hash-chained audit log; (5) template fallback - a failed draft is marked \"explanation unavailable\" "
-    "and the deterministic template / manual path is used; (6) input minimisation - an allow-listed payload with no record-level or "
+    "and the deterministic template / manual path is used; (6) input minimization - an allow-listed payload with no record-level or "
     "counterparty-level data."
 )
 
@@ -64,7 +64,7 @@ ENTITY_FINDING_TEXT = (
     "or material-entity submission is produced.")
 
 INTERIM_CONTROL_ID = "IC-01"
-INTERIM_CONTROL_TEXT = (f"Deposit-baseline band widening (forecast.yaml baseline.band_inflation = 1.25, parameterisation BL-2026.12-v2-conservative): "
+INTERIM_CONTROL_TEXT = (f"Deposit-baseline band widening (forecast.yaml baseline.band_inflation = 1.25, parameterization BL-2026.12-v2-conservative): "
                         f"{INTERIM_CONTROL_LABEL}.")
 
 # Interim control IC-02: the deposit-baseline use limit (counsel register Q-067, owner option 3,
@@ -101,17 +101,17 @@ INVENTORY: list[dict[str, str]] = [
     {"inventory_id": "MI-04", "component": "Mapping-rule evaluator and contractual cash-flow ladder", "module": "liquidity_ews.rules; liquidity_ews.forecast.ladder",
      "classification": "deterministic calculation", "sr26_2_mapping": SR26_EXCL, "sr10_6_anchor": "para 12 (cash-flow projections, mismatches / gaps); para 15 (time buckets)",
      "status": "IN USE (prototype)", "limitations": "Range buckets spread evenly (convention)", "compensating_controls": "Ladder-vs-table reconciliation; rule tests", "linked_issues": ""},
-    {"inventory_id": "MI-05", "component": "Behavioural run-off assumptions and roll-forward projection (BAU, REG_STRESS)", "module": "liquidity_ews.forecast.projection / assumptions",
+    {"inventory_id": "MI-05", "component": "Behavioral run-off assumptions and roll-forward projection (BAU, REG_STRESS)", "module": "liquidity_ews.forecast.projection / assumptions",
      "classification": "model", "sr26_2_mapping": SR26_MODEL,
-     "sr10_6_anchor": "para 15 (behavioural assumptions, e.g. for retail and brokered deposits, reasonable, documented and periodically approved); para 12 (cash-flow projections)",
+     "sr10_6_anchor": "para 15 (behavioral assumptions, e.g. for retail and brokered deposits, reasonable, documented and periodically approved); para 12 (cash-flow projections)",
      "status": "IN USE - illustrative, uncalibrated", "limitations": "Run-off rates are assumptions, not estimated from deposit outflow history; BAU roll-forward is flat by construction (D-75)",
      "compensating_controls": "Assumption files hashed and change-logged (ASSUMPTION_CHANGE); sensitivity analysis in the validation report", "linked_issues": "ISS-03; ISS-04"},
     {"inventory_id": "MI-06", "component": "Deposit baseline forecast (median + EWMA drift, empirical bands)", "module": "liquidity_ews.forecast.baseline / band_calibration",
      "classification": "model", "sr26_2_mapping": SR26_MODEL,
-     "sr10_6_anchor": "para 15 (behavioural deposit assumptions documented and periodically approved); para 35 (early-warning indicators)",
+     "sr10_6_anchor": "para 15 (behavioral deposit assumptions documented and periodically approved); para 35 (early-warning indicators)",
      "status": "IN USE with interim compensating control IC-01", "limitations": "Bands fitted in-sample on synthetic history; Kupiec still rejects at 1/5/20 days, now in the conservative direction (too few exceedances)",
      "compensating_controls": f"{INTERIM_CONTROL_ID}: {INTERIM_CONTROL_TEXT} {USE_LIMIT_CONTROL_ID}: {USE_LIMIT_CONTROL_TEXT}", "linked_issues": "ISS-04"},
-    {"inventory_id": "MI-07", "component": "ILST behavioural shock modules, monetisation and management actions (Reg YY 252.35)", "module": "liquidity_ews.ilst",
+    {"inventory_id": "MI-07", "component": "ILST behavioral shock modules, monetization and management actions (Reg YY 252.35)", "module": "liquidity_ews.ilst",
      "classification": "model", "sr26_2_mapping": SR26_MODEL,
      "sr10_6_anchor": "para 12 (target amounts of unencumbered liquid asset reserves); para 17 (horizons intraday to beyond one year); stress-testing paragraphs of SR 10-6 not recorded in spec 04 - UNVERIFIED",
      "status": "IN USE - illustrative, uncalibrated", "limitations": "No empirical calibration or outcomes analysis possible (no observed stress outflows)",
@@ -157,7 +157,7 @@ ISSUE_COLUMNS = ["issue_id", "type", "severity", "title", "description", "source
 ISSUES: list[dict[str, str]] = [
     {"issue_id": FINDING_ID, "type": FINDING_TYPE, "severity": "HIGH", "title": FINDING_TITLE, "description": FINDING_TEXT,
      "source": "Validation finding F-INDEP / limitation V-LIM-01; owner requirement (step 4)", "status": "OPEN",
-     "remediation_plan": ("0) Organisational step for the firm (counsel register Q-067, D-158): name an independent validator and a 252.34(d) reviewer "
+     "remediation_plan": ("0) Organizational step for the firm (counsel register Q-067, D-158): name an independent validator and a 252.34(d) reviewer "
                           "outside both the development line and the funding-execution functions, and document the review scope under 252.34(d)(2); "
                           "1) Move the validation module to a separate repository owned by Model Risk / 2nd line with its own access rights; "
                           "2) independent re-implementation of the benchmark and backtest code by a validator who did not write the engines; "
@@ -204,7 +204,7 @@ ISSUES: list[dict[str, str]] = [
      "status": "OPEN", "remediation_plan": "Re-run validation and threshold calibration on firm data.", "target_date": "placeholder: production onboarding",
      "compensating_controls": "-", "linked_inventory": "MI-01; MI-02; MI-16"},
     {"issue_id": "ISS-09", "type": "Limitation", "severity": "MEDIUM", "title": "EWS thresholds illustrative and uncalibrated",
-     "description": "Thresholds are catalogue placeholders, some tuned to the synthetic BAU distribution (D-103); not approved risk tolerances (252.34(a)(1)(i)).",
+     "description": "Thresholds are catalog placeholders, some tuned to the synthetic BAU distribution (D-103); not approved risk tolerances (252.34(a)(1)(i)).",
      "source": "step 4 (D-103)", "status": "OPEN", "remediation_plan": "Calibrate to the firm's risk tolerance; ALCO / risk committee approval; annual recalibration (B.3.7 C9).",
      "target_date": "placeholder: 2027-03-31", "compensating_controls": "Threshold set versioned and hashed; calibration label on every output", "linked_inventory": "MI-09"},
     {"issue_id": "ISS-10", "type": "Limitation", "severity": "LOW", "title": "LLM drafter not exercised in this environment",

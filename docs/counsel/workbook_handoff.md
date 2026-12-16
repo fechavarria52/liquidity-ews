@@ -10,15 +10,15 @@ D-109). Each entry names the sheet, the cells or formula and the exact change.
 
 - ILST sheet, buffer section, column F ("Need", BHC rows): the formula
   `=IF(C{r}="day30",D{r},E{r})` already follows the engine's `need_measure` (column C),
-  so it picks the peak (column E) now. No formula change needed. Suggest relabelling
+  so it picks the peak (column E) now. No formula change needed. Suggest relabeling
   the section note so it does not say "30-day need" as if it were the day-30 figure.
 
-## Q-057 (D-141): governing buffer is min(discounted value, 30-day monetisable amount)
+## Q-057 (D-141): governing buffer is min(discounted value, 30-day monetizable amount)
 
 - ILST sheet, buffer section, column I: it holds the engine value `ilst_buffer.buffer`,
   which is now the governing figure, so column J (`=I{r}-H{r}`, surplus) still ties.
   The header "Buffer (HQLA after haircuts; engine)" is no longer accurate. Change it to
-  "Buffer, governing (lower of discounted value and 30-day monetisable; engine)".
+  "Buffer, governing (lower of discounted value and 30-day monetizable; engine)".
 - Recommended addition (keeps the independent check meaningful): two more columns per
   scenario row from `ilst_buffer`: `buffer_discounted_value` and
   `buffer_monetisable_30d`, and make column I a formula `=MIN(Dv{r},Mv{r})` (where Dv

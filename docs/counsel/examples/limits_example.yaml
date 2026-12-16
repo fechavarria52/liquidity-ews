@@ -1,5 +1,5 @@
 # ILLUSTRATIVE EXAMPLE ONLY - NOT LIMITS (Decision D-157).
-# Same layout as config/limits.yaml, with made-up values so the tests and a demonstration can show utilisation,
+# Same layout as config/limits.yaml, with made-up values so the tests and a demonstration can show utilization,
 # headroom and a breach. None of these numbers was set or approved by senior management; do not copy them into
 # config/limits.yaml. LIM-02 carries an example owner and date to show the APPROVED label; the others show NOT APPROVED.
 # Demonstration: PYTHONPATH=src python -m liquidity_ews limits --date 2026-12-10 --limits docs/counsel/examples/limits_example.yaml

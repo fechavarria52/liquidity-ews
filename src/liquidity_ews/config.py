@@ -80,7 +80,7 @@ class ConfigError(ValueError):
 
 
 # Reading tip: ``@dataclass(frozen=True)`` is a decorator (a line starting with @
-# that adds behaviour to the definition below) making the class a dataclass (a
+# that adds behavior to the definition below) making the class a dataclass (a
 # simple named container for related fields) that cannot be changed once built.
 @dataclass(frozen=True)
 class LegalEntity:
@@ -435,7 +435,7 @@ def _parse_date(v: Any) -> dt.date:
     raise ConfigError(f"as_of_date must be an ISO date, got {v!r}")
 
 
-# The only keys allowed under ``firm:``; a misspelt key is an error, not silently ignored.
+# The only keys allowed under ``firm:``; a misspelled key is an error, not silently ignored.
 _FIRM_KEYS = {
     "name", "category", "entity_type", "avg_wstwf_bn", "reserve_balance_requirement_mn", "as_of_date",
     "reporting_currency", "reporting_entity", "reporting_entity_type", "is_consolidated_sub_of_cat3_ge75",
@@ -458,7 +458,7 @@ def _transition_from_dict(d: Any) -> AdjustmentTransition | None:
 
 def firm_from_dict(d: dict[str, Any]) -> FirmConfig:
     """Build a :class:`FirmConfig` from the ``firm:`` mapping of the YAML file (unknown keys are an error)."""
-    # Step 1: reject misspelt or unknown keys, so a typo cannot silently fall back to a default.
+    # Step 1: reject misspelled or unknown keys, so a typo cannot silently fall back to a default.
     # Reading tip: ``set(d) - _FIRM_KEYS`` is set difference: the keys in the file that are not allowed.
     unknown = set(d) - _FIRM_KEYS
     if unknown:

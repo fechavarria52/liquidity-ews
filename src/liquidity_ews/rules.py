@@ -138,7 +138,7 @@ _TABLE_CODE = re.compile(r"\(([A-Z]{1,2}\.[A-Z]{1,2})\)\s*$")
 
 # ===================================================================== model
 # Reading tip: ``@dataclass(frozen=True)`` is a decorator (a line starting with
-# @ that adds behaviour to the definition below) that makes the class a
+# @ that adds behavior to the definition below) that makes the class a
 # dataclass (a simple named container for related fields) which cannot be
 # changed after creation. Parsed rules are frozen so nothing can alter them.
 @dataclass(frozen=True)
@@ -461,7 +461,7 @@ def _parse_mma(rule_id: str, notes: str) -> str:
         return "Y_OPEN_DAY1"
     if "excluded" in detail:
         return "Y_OPEN_EXCLUDED"
-    raise RuleParseError(f"{rule_id}: unrecognised MMA detail {m.group(0)!r}")
+    raise RuleParseError(f"{rule_id}: unrecognized MMA detail {m.group(0)!r}")
 
 
 def _field_column(rule_id: str, key: str) -> str:
@@ -1017,7 +1017,7 @@ COVERAGE_REASONS: dict[str, str] = {
 
 
 def _reasons(fw: str, rec: pd.DataFrame, mapped_tables: set[str], mapped_pids: set[str]) -> np.ndarray:
-    """Vectorised coverage reason for unmatched records (first applicable reason wins, D-35)."""
+    """Vectorized coverage reason for unmatched records (first applicable reason wins, D-35)."""
     t = rec["table"].astype(object).to_numpy()
     p = rec["product"].astype(object).to_numpy()
     mb = rec["maturity_bucket"].astype(object).to_numpy()

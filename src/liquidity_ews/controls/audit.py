@@ -1,4 +1,4 @@
-"""Keep an append-only, hash-chained audit log of runs, assumption changes, overrides, breaches and sign-offs (2nd line of defence evidence).
+"""Keep an append-only, hash-chained audit log of runs, assumption changes, overrides, breaches and sign-offs (2nd line of defense evidence).
 
 Plain-English summary:
     Every important event (an engine run, a change to an assumptions file, a
@@ -63,7 +63,7 @@ Event types (:data:`EVENT_TYPES`) and when they are written automatically:
   run: input snapshot hash, code version (git SHA, dirty flag), config and
   assumption hashes, outputs hash;
 * ``ASSUMPTION_CHANGE`` - a governed assumption / configuration file
-  (behavioural assumptions, forecast settings, ILST configs) has a hash
+  (behavioral assumptions, forecast settings, ILST configs) has a hash
   different from the last registered one: diff of old vs new, who, why,
   version (``ASSUMPTION_REGISTERED`` the first time a file is seen);
 * ``OVERRIDE`` - a manual override: reason code, justification, expiry,
@@ -284,7 +284,7 @@ class AuditLog:
                            summary=summary, prev_hash=prev)
                 if rec["actor"] is None:
                     rec["actor"] = default_actor()
-                rec = json.loads(canonical(rec))  # normalise types (dates, numpy) exactly as hashed
+                rec = json.loads(canonical(rec))  # normalize types (dates, numpy) exactly as hashed
                 rec["record_hash"] = record_hash(rec)
                 seq, prev = rec["seq"], rec["record_hash"]
                 out.append(rec)

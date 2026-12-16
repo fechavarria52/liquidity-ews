@@ -81,7 +81,7 @@ AGENT_SP2 = ("OTC - Centralized (Agent)", "Exchange-traded (Agent)")
 
 
 # Reading tip: ``@dataclass(frozen=True)`` is a decorator (a line starting with
-# @ that adds behaviour to the definition below). It makes the class a dataclass
+# @ that adds behavior to the definition below). It makes the class a dataclass
 # (a simple named container for related fields) that cannot be changed after
 # it is created.
 @dataclass(frozen=True)
@@ -90,7 +90,7 @@ class NsfrOptions:
 
     Why: Appendix VIII (the Fed's FR 2052a-to-NSFR mapping) and 12 CFR 249
     disagree in a few places. The rule text is the law, so it is the default;
-    the App VIII behaviour is kept available so the difference can be shown.
+    the App VIII behavior is kept available so the difference can be shown.
     Any non-default switch is reported as an ``APPENDIX_VIII_SWITCHES`` finding.
     """
 
@@ -438,7 +438,7 @@ def _encumbrance_class(rec: pd.DataFrame) -> np.ndarray:
     """Label each RSF record with its §249.106(c)/(d)/(a)(2) encumbrance class, read from its rule's cite.
 
     ``np.select([cond1, cond2, ...], [label1, label2, ...], default=...)``
-    gives each row the label of the first condition that is True: a vectorised
+    gives each row the label of the first condition that is True: a vectorized
     (whole column at once) if / elif / else.
     """
     cite = rec["cfr_cite"].astype(str)
@@ -770,7 +770,7 @@ def compute_nsfr(
     # (every record scored or explained, Decision D-35, D-50).
     if (not options.excess_vm_provided or options.dfc_topup == "appendix" or not options.segregated_is_unencumbered or not options.interest_follows_rule_text
             or not options.aged_fail_receivables or options.open_brokered_retail_is_transactional or not options.open_fund_equity_is_perpetual):
-        findings.append(Finding("info", "APPENDIX_VIII_SWITCHES", f"non-default switches (App VIII behaviour): {dataclasses.asdict(options)}", None, "spec 03 §14.A"))
+        findings.append(Finding("info", "APPENDIX_VIII_SWITCHES", f"non-default switches (App VIII behavior): {dataclasses.asdict(options)}", None, "spec 03 §14.A"))
     cov = rules.coverage_report(evaluation, "NSFR")
     unexpl = cov[cov["reason"].isin(rules.UNEXPLAINED_REASONS)] if not cov.empty else cov
     if not unexpl.empty:

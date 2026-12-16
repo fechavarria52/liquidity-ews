@@ -1,14 +1,14 @@
 """Benchmark / challenger checks, outcomes analysis and stability checks (2LoD).
 
 Plain-English summary:
-    This module holds the second line of defence (2LoD, the independent model
+    This module holds the second line of defense (2LoD, the independent model
     validation function) tests that are not sensitivities. There are three families:
 
     * benchmark / challenger checks (BM-nn): re-perform a result another way and
       compare, for example the Decimal re-aggregation of the LCR from the raw CSVs,
       or "projection day 0 must equal today's actual LCR";
     * outcomes analysis (OA-...): compare the deposit baseline forecasts with what
-      actually happened (a backtest, testing a forecast against realised values);
+      actually happened (a backtest, testing a forecast against realized values);
     * stability checks (ST-...): ratios should not jump between nearby dates outside
       the stress window, two identical runs must give identical results, and a 1%
       shock must move ratios by less than 1 percentage point.
@@ -100,8 +100,8 @@ def benchmark_checks(data_dir: Path, firm: FirmConfig, date: str, cfg: schema.Il
     rows.append(_row("BM-02", "benchmark", "Projection day 0 reproduces the actual LCR, HQLA and TNCO (every assumptions scenario)", "max relative difference", worst, "<= 1e-9", worst <= 1e-9))
     # Step 3 (BM-03): ILST (internal liquidity stress test) identities, every day,
     # scenario and layer:
-    #   contractual flow + each behavioural module + fixed actions = stressed flow;
-    #   opening cash + stressed flow + monetisation proceeds = closing cash.
+    #   contractual flow + each behavioral module + fixed actions = stressed flow;
+    #   opening cash + stressed flow + monetization proceeds = closing cash.
     # E.PRE / E.POST are the layers before and after management actions.
     worst = 0.0
     for sid in cfg.scenario_ids():
@@ -112,7 +112,7 @@ def benchmark_checks(data_dir: Path, firm: FirmConfig, date: str, cfg: schema.Il
             worst = max(worst, float((parts - pd.Series(r.stressed_cum[: len(dl)])).abs().max()))
             fund = r.funding.proceeds.sum(axis=1).cumsum().to_numpy()[: len(dl)]
             worst = max(worst, float(np.abs(r.cash0 + r.stressed_cum[: len(dl)] + fund - r.funding.closing[: len(dl)]).max()))
-    rows.append(_row("BM-03", "benchmark", "ILST: contractual + each behavioural module (+ actions) = stressed flow; opening + flow + monetisation = closing, every day / scenario / layer",
+    rows.append(_row("BM-03", "benchmark", "ILST: contractual + each behavioral module (+ actions) = stressed flow; opening + flow + monetization = closing, every day / scenario / layer",
                      "max abs difference USD mn", worst, "<= 1e-6", worst <= 1e-6))
     # Step 4 (BM-04): the ILST contractual component must equal the forecast
     # ladder's contractual cash flow (same records, aggregated by different code).
@@ -152,7 +152,7 @@ def benchmark_checks(data_dir: Path, firm: FirmConfig, date: str, cfg: schema.Il
     # Reading tip: a ``def`` inside a function defines a helper that can see the
     # surrounding variables (``peak``, ``sid``); here ``need(m)`` gives the 30-day net stressed need at multiplier m. The buffer and the
     # need are re-derived here from the settings, not taken from the solver: the
-    # governing buffer is the lower of the discounted value and the 30-day monetisable
+    # governing buffer is the lower of the discounted value and the 30-day monetizable
     # amount (Decision D-141) and the need is the peak or day-30 measure (Decision D-140).
     sid = res.buffer["binding_scenario"]
     bp = RV.solve_buffer(inputs, cfg, sid)
@@ -185,7 +185,7 @@ def benchmark_checks(data_dir: Path, firm: FirmConfig, date: str, cfg: schema.Il
 
 # ----------------------------------------------------------------------------- outcomes analysis
 def outcomes_analysis(data_dir: Path) -> tuple[list[dict[str, Any]], pd.DataFrame]:
-    """Backtest the deposit baseline forecasts against realised balances.
+    """Backtest the deposit baseline forecasts against realized balances.
 
     Why: outcomes analysis is one of the validation steps (Decision D-97). Each
     horizon passes when the 5-95% band coverage lies within the escalation bounds
@@ -226,7 +226,7 @@ def outcomes_analysis(data_dir: Path) -> tuple[list[dict[str, Any]], pd.DataFram
                          "coverage / lower-tail exceedance rate / Kupiec p", f"{r.coverage:.3f} / {r.exceed_rate:.3f} / {r.kupiec_pvalue:.2g}",
                          f"coverage in [{kw['escalate_below']:.2f}, {kw['escalate_above']:.2f}] and Kupiec p >= 0.05", bool(ok),
                          f"n={r.n_banded}, MAPE {r.mape:.4f}, bias {r.bias:+.4f}"))
-    rows.append(_row("OA-ILST", "outcomes", "ILST behavioural parameters: no outcomes analysis possible (no observed stress outflows by segment; synthetic data)",
+    rows.append(_row("OA-ILST", "outcomes", "ILST behavioral parameters: no outcomes analysis possible (no observed stress outflows by segment; synthetic data)",
                      "n/a", None, "n/a", None, "limitation L-ILST-CAL"))
     return rows, m
 

@@ -134,7 +134,7 @@ def expected(tnco):
 
 
 def test_every_catalogue_indicator_on_hand_built_inputs(hand):
-    """Proves that all 25 catalogue indicators equal the values worked out by hand for a small book."""
+    """Proves that all 25 catalog indicators equal the values worked out by hand for a small book."""
     M, C, tnco = hand
     exp = expected(tnco)
     assert {k[0] for k in exp} == {f"EWI-{i:02d}" for i in range(1, 26)}

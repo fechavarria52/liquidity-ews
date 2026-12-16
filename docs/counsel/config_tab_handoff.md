@@ -200,4 +200,4 @@ on this history and is not proposed. If 0.97 is adopted, the loosening in `b6c04
 should be re-checked on the short test history (not done here). The rule text
 "the synthetic firm runs at 85-95% of $75bn" is out of date (now about 89.5% to 97.8%)
 and should be corrected with the change. Not verified: the counts on the test fixture
-history; behaviour on real data.
+history; behavior on real data.

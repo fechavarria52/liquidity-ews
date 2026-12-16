@@ -33,7 +33,7 @@ Regulatory basis:
        excess) (§249.21(a)).
     2. **Outflows / inflows** by rule line (§249.32, §249.33). Secured rows
        weight ``MIN(Maturity Amount, Collateral Value)``; the uncovered
-       remainder of an under-collateralised transaction is routed to the
+       remainder of an under-collateralized transaction is routed to the
        unsecured category of its counterparty (:func:`route_unsecured_excess`,
        spec 02 §15.4, Decision D-44).
     3. **Inflow cap**: inflows counted are min(inflows, 75% x outflows)
@@ -186,7 +186,7 @@ def check_mma_tags() -> list[str]:
 BROKERED_DEPOSIT_PIDS = ("O.D.8", "O.D.13")
 
 # Reading tip: ``@dataclass(frozen=True)`` is a decorator (a line starting with
-# @ that adds behaviour to the definition below it). It turns the class into a
+# @ that adds behavior to the definition below it). It turns the class into a
 # dataclass (a simple named container for related fields) whose fields cannot
 # be changed after creation ("frozen"), so a routing result cannot be altered
 # by accident later on.
@@ -244,11 +244,11 @@ def route_unsecured_excess(component: str, table: str, product: str, counterpart
     if component == "OUTFLOW":
         if table == "O.D" and product in ("O.D.4", "O.D.7") and g != "RETAIL":
             if insured == "FDIC" and product == "O.D.4":
-                return ExcessRoute("XS-H3", "§249.32(h)(3)", _xs_rate("XS-H3"), "N", "unsecured excess of collateralised operational deposit, fully insured")
-            return ExcessRoute("XS-H4", "§249.32(h)(4)", _xs_rate("XS-H4"), "N", "unsecured excess of collateralised operational deposit")
+                return ExcessRoute("XS-H3", "§249.32(h)(3)", _xs_rate("XS-H3"), "N", "unsecured excess of collateralized operational deposit, fully insured")
+            return ExcessRoute("XS-H4", "§249.32(h)(4)", _xs_rate("XS-H4"), "N", "unsecured excess of collateralized operational deposit")
         if g == "RETAIL":
             if table == "O.D":
-                return ExcessRoute("XS-A2", "§249.32(a)(2)", _xs_rate("XS-A2"), "N", "unsecured excess of collateralised retail deposit (other retail deposit)")
+                return ExcessRoute("XS-A2", "§249.32(a)(2)", _xs_rate("XS-A2"), "N", "unsecured excess of collateralized retail deposit (other retail deposit)")
             return ExcessRoute("XS-A5", "§249.32(a)(5)", _xs_rate("XS-A5"), "N", "unsecured excess of retail secured funding (other retail funding)")
         if g == "FSE":
             return ExcessRoute("XS-H2", "§249.32(h)(2)", _xs_rate("XS-H2"), "Y_OPEN_DAY1", "unsecured excess, financial sector counterparty")
@@ -287,7 +287,7 @@ class LcrOptions:
     options object its own empty dictionary.
     """
 
-    #: Route the uncovered part of under-collateralised secured transactions (spec 02 §15.4, Decision D-44).
+    #: Route the uncovered part of under-collateralized secured transactions (spec 02 §15.4, Decision D-44).
     route_unsecured_excess: bool = True
     #: §249.32(k): outflow rate per foreign central bank sub-product (the jurisdiction's own LCR rate).
     #: Empty by default; Decision D-54 explains the fallback when no rate is configured.
@@ -458,7 +458,7 @@ def maturity_days(rec: pd.DataFrame) -> np.ndarray:
       unsecured-excess line does not).
 
     Decisions D-46 (open operational deposits), D-48 (later-of maturity), D-49
-    (add-on method). The work is vectorised (applied to a whole column at once
+    (add-on method). The work is vectorized (applied to a whole column at once
     instead of row by row) with ``np.where(condition, if_true, if_false)``.
     Example: a reverse repo maturing on day 5 whose collateral was re-pledged
     in a repo maturing on day 12 counts on day 12; if the repo ran to day 40,
@@ -671,7 +671,7 @@ def compute_lcr(
         findings.append(Finding("warning", "COVERAGE_GAP_FALLBACK", f"{int(fb.sum())} records reach no App VI row and are weighted by a coverage-gap fallback "
                                 f"(D-146): {sorted(set(m.loc[fb, 'rule_id']))}", float(m.loc[fb, "amount_usd"].sum()), "App VI; supplementary_rules.csv"))
 
-    # Step 5: unsecured excess of under-collateralised secured transactions
+    # Step 5: unsecured excess of under-collateralized secured transactions
     # (spec 02 §15.4, Decision D-44). Secured rules weight MIN(Maturity Amount,
     # Collateral Value); each record whose maturity amount exceeds its collateral
     # gets an extra line for the difference at the unsecured rate.
@@ -692,7 +692,7 @@ def compute_lcr(
                          weighted_amount=rt.rate * r["unsecured_excess"], weighted_amount_usd=rt.rate * r["unsecured_excess_usd"], mma=rt.mma,
                          amount_field="Maturity Amount - Collateral Value")
                 xs_rows.append(d)
-            findings.append(Finding("assumption", "UNSECURED_EXCESS_ROUTED", f"{len(xs_rows)} under-collateralised secured transactions: uncovered part routed by counterparty (D-44)", float(sec["unsecured_excess_usd"].sum()), "§249.32(h); §249.33(c)-(d); App VI"))
+            findings.append(Finding("assumption", "UNSECURED_EXCESS_ROUTED", f"{len(xs_rows)} under-collateralized secured transactions: uncovered part routed by counterparty (D-44)", float(sec["unsecured_excess_usd"].sum()), "§249.32(h); §249.33(c)-(d); App VI"))
         else:
             findings.append(Finding("warning", "UNSECURED_EXCESS_NOT_ROUTED", "routing switched off: uncovered part of secured transactions carries no outflow/inflow", float(sec["unsecured_excess_usd"].sum()), "App VI"))
     if xs_rows:
@@ -760,7 +760,7 @@ def compute_lcr(
     if rbr > 0:
         findings.append(Finding("info", "RESERVE_REQUIREMENT_DEDUCTED", f"reserve balance requirement {rbr:,.1f} deducted from level 1 and adjusted level 1", rbr, "§249.21(b)(1), (f)(1)"))
     findings.append(Finding("assumption", "UNWIND_NO_DERIVATIVES", "§249.21(f) unwind covers secured funding/lending and asset exchanges via App VI tables 7-9; "
-                            "collateralised derivative transactions are not unwound (no App VI table; S.DC carries no maturity to test 'matures within 30 days')", None, "§249.21(f); spec 02 §15.3"))
+                            "collateralized derivative transactions are not unwound (no App VI table; S.DC carries no maturity to test 'matures within 30 days')", None, "§249.21(f); spec 02 §15.3"))
 
     # Step 9: total outflows (§249.32) and total inflows (§249.33), weighted.
     out = comp_sum("OUTFLOW")

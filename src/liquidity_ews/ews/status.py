@@ -32,7 +32,7 @@ Details:
   supplied (never GREEN).
 * **BREACH** is separate from RED: LCR or NSFR below 100%, actual or projected, where the firm is
   subject to the rule (``requires`` metric = 1). For a firm that is not subject, the same test
-  gives RED, labelled as the internal LCR / NSFR-equivalent. A Reg YY buffer shortfall (EWI-07)
+  gives RED, labeled as the internal LCR / NSFR-equivalent. A Reg YY buffer shortfall (EWI-07)
   is also a regulatory-minimum BREACH, but only on approved ILST parameters; on illustrative
   parameters it is RED for assessment (Decision D-142).
 * Overall state (B.3.6): BREACH if any indicator is in BREACH; RED if any is RED or 3 or more are
@@ -114,7 +114,7 @@ def use_limit_settings(settings: Mapping[str, Any] | None) -> dict[str, Any]:
 
 
 def catalogue() -> pd.DataFrame:
-    """Return the indicator catalogue (reference/indicators.csv): id, name, category and definition of each EWI."""
+    """Return the indicator catalog (reference/indicators.csv): id, name, category and definition of each EWI."""
     cat = reference_data.load("indicators").copy()
     return cat
 
@@ -209,7 +209,7 @@ def evaluate_indicator(ts: ThresholdSet, ind: str, row: Mapping[str, float]) -> 
 
 
 def evaluate(W: pd.DataFrame, ts: ThresholdSet) -> pd.DataFrame:
-    """Tidy status history: one row per date x indicator (catalogue + manual market indicators).
+    """Tidy status history: one row per date x indicator (catalog + manual market indicators).
 
     "Tidy" means one fact per row. Adds the prior day's status and value, whether
     the status changed, and whether it is flagged (AMBER, RED or BREACH).

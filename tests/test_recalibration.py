@@ -4,7 +4,7 @@ Why it matters to a reviewer:
     The use limit on the deposit baseline may end only on evidence and by a human
     decision. These tests check the input layout, the pass test with hand-worked
     numbers, that SYNTHETIC data can never say "may be lifted", that the command
-    writes a labelled report and an audit record, and that a LIFT decision is
+    writes a labeled report and an audit record, and that a LIFT decision is
     refused without a report that supports it.
 """
 
@@ -83,7 +83,7 @@ def test_only_a_pass_on_actual_data_may_lift(monkeypatch):
 
 
 def test_recalibrate_command_writes_a_labelled_report_and_never_changes_the_setting(generated, tmp_path):
-    """Proves that baseline-recalibrate on the synthetic snapshots writes a SYNTHETIC-labelled report, says MAY NOT BE LIFTED, logs an ENGINE_RUN and leaves thresholds.yaml unchanged."""
+    """Proves that baseline-recalibrate on the synthetic snapshots writes a SYNTHETIC-labeled report, says MAY NOT BE LIFTED, logs an ENGINE_RUN and leaves thresholds.yaml unchanged."""
     data, _ = generated
     before = (ROOT / "config" / "thresholds.yaml").read_bytes()
     out, audit_dir = tmp_path / "rc", tmp_path / "audit"

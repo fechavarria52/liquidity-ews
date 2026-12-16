@@ -99,7 +99,7 @@ def compute_one(data_dir: str, firm: FirmConfig, date: str, settings: dict[str, 
 
 
 # Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
-# behaviour to what follows); it makes the class a dataclass (a simple named
+# behavior to what follows); it makes the class a dataclass (a simple named
 # container for related fields).
 @dataclass
 class EwsResult:

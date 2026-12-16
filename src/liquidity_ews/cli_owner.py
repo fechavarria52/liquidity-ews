@@ -154,7 +154,7 @@ def cmd_baseline_use_limit(args: argparse.Namespace) -> int:
 
 def add_parsers(sub, common) -> None:
     """Register the owner-decision commands and their options on the main parser (called from cli.build_parser)."""
-    lm = sub.add_parser("limits", help="252.34(g) liquidity risk limits (config/limits.yaml): utilisation, headroom, breaches; blank = PLACEHOLDER")
+    lm = sub.add_parser("limits", help="252.34(g) liquidity risk limits (config/limits.yaml): utilization, headroom, breaches; blank = PLACEHOLDER")
     common(lm)
     lm.add_argument("--date", help="YYYY-MM-DD (default: latest)")
     lm.add_argument("--all", action="store_true", help="every date of the stored EWS metric history (results/ews/ews_metrics.csv)")
@@ -165,7 +165,7 @@ def add_parsers(sub, common) -> None:
     br = sub.add_parser("baseline-recalibrate", help="re-run the deposit baseline and Kupiec backtest on a deposit history; says whether the use limit may be lifted (never lifts it)")
     common(br)
     br.add_argument("--history", type=Path, default=None, help="deposit history CSV: date, segment, balance[, label SYNTHETIC|ACTUAL]")
-    br.add_argument("--from-snapshots", action="store_true", help="build the history from the stored (synthetic) snapshots, labelled SYNTHETIC")
+    br.add_argument("--from-snapshots", action="store_true", help="build the history from the stored (synthetic) snapshots, labeled SYNTHETIC")
     br.add_argument("--write-history", type=Path, default=None, help="where --from-snapshots writes the history CSV (default <data>/deposit_history_synthetic.csv)")
     br.add_argument("--stress-start", default=None, help="first date of a stress window to leave out of the evaluation sample (default: the manifest's, with --from-snapshots)")
     br.add_argument("--out-dir", type=Path, default=None, help="default <data>/results/baseline_recalibration/<label>")

@@ -31,7 +31,7 @@ Three kinds of file, each with ``kind`` and ``schema_version`` at the top:
 * ``settings`` (``config/ilst/settings.yaml``) - horizons, survival target,
   scenario and action files, HQLA asset classes, buffer and reverse-stress settings;
 * ``scenario`` (one per scenario, e.g. ``idiosyncratic.yaml``) - the parameters
-  of every behavioural shock module and of HQLA monetisation;
+  of every behavioral shock module and of HQLA monetization;
 * ``actions`` (``actions.yaml``) - the management-action set.
 
 Validation is a small declarative schema (no new dependency): every key is
@@ -318,7 +318,7 @@ def validate_document(doc: Any, kind: str) -> list[str]:
 
 # ----------------------------------------------------------------- loaded files
 # Reading tip: ``@dataclass(frozen=True)`` is a decorator (a line starting with @
-# that adds behaviour) making the class a dataclass (a simple named container
+# that adds behavior) making the class a dataclass (a simple named container
 # for related fields) that cannot be changed after creation.
 @dataclass(frozen=True)
 class ConfigFile:

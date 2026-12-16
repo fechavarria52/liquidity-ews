@@ -63,23 +63,23 @@ TOLERANCES = {
     "projection_day0": "relative difference <= 1e-9",
     "ilst_identity": "<= 1e-6 USD mn",
     "reverse_stress": "breaking point bracketed within +/-0.1% of the multiplier",
-    "sensitivity_direction": "adverse shock never improves LCR / NSFR / survival / surplus; favourable never worsens",
+    "sensitivity_direction": "adverse shock never improves LCR / NSFR / survival / surplus; favorable never worsens",
     "backtest": "band coverage in [0.80, 0.98] and Kupiec p >= 0.05",
     "stability": "LCR / NSFR pre-stress step change <= 10pp; ILST surplus relative step change <= 50%; deterministic; 1% shock < 1pp",
 }
 
 # Component inventory: each piece of the tool, and whether it is a "model" (uses
-# estimated or assumed behaviour), a "deterministic calculation" (a fixed formula on
+# estimated or assumed behavior), a "deterministic calculation" (a fixed formula on
 # reported data) or a "tool". The classification is the project's reading of the
 # SR 26-2 model definition (Decision D-97).
 INVENTORY = [
     # component, module, classification, rationale
-    ("ILST behavioural shock modules (deposit decay, wholesale rollover, inflow rollover, facility drawdown, collateral triggers)", "liquidity_ews.ilst.modules",
-     "model", "quantitative estimates of behaviour under stress from assumed parameters; outputs drive the Reg YY buffer"),
-    ("ILST HQLA monetisation and management-action funding", "liquidity_ews.ilst.funding / engine", "model", "assumed haircuts, daily caps, capacities and timing"),
+    ("ILST behavioral shock modules (deposit decay, wholesale rollover, inflow rollover, facility drawdown, collateral triggers)", "liquidity_ews.ilst.modules",
+     "model", "quantitative estimates of behavior under stress from assumed parameters; outputs drive the Reg YY buffer"),
+    ("ILST HQLA monetization and management-action funding", "liquidity_ews.ilst.funding / engine", "model", "assumed haircuts, daily caps, capacities and timing"),
     ("ILST reverse-stress solver", "liquidity_ews.ilst.reverse", "model", "search over the model's multiplier; inherits the model's assumptions"),
     ("Reg YY liquidity buffer requirement", "liquidity_ews.ilst.buffer", "model", "arithmetic on model outputs (need) plus haircut assumptions"),
-    ("Behavioural assumptions / roll-forward projection (BAU, REG_STRESS)", "liquidity_ews.forecast.projection / assumptions", "model", "assumption-driven projection of balances and ratios"),
+    ("Behavioral assumptions / roll-forward projection (BAU, REG_STRESS)", "liquidity_ews.forecast.projection / assumptions", "model", "assumption-driven projection of balances and ratios"),
     ("Deposit baseline forecast (median + EWMA drift, empirical bands)", "liquidity_ews.forecast.baseline", "model", "statistical forecast with estimated parameters; backtested"),
     ("LCR engine (12 CFR 249 Subparts C-D)", "liquidity_ews.lcr", "deterministic calculation", "regulatory formula on reported data; no estimation"),
     ("NSFR engine (12 CFR 249 Subparts K-L)", "liquidity_ews.nsfr", "deterministic calculation", "regulatory formula; App VIII divergences are switches"),
@@ -92,7 +92,7 @@ INVENTORY = [
     ("Early-warning indicators, thresholds, attribution (step 4)", "liquidity_ews.ews", "deterministic calculation", "rule-based status logic; thresholds are uncalibrated judgments"),
     ("Reviewer workflow and sign-off log (step 4)", "liquidity_ews.review", "tool (control)", "record keeping, separation of duties"),
     ("AI explanation layer (step 4)", "liquidity_ews.explain", "generative AI tool - out of SR 26-2 scope (footnote 3)",
-     "governed under internal AI / EUC controls: no write path, C3 checks, human approval, logging, template fallback, input minimisation"),
+     "governed under internal AI / EUC controls: no write path, C3 checks, human approval, logging, template fallback, input minimization"),
     ("Synthetic data generator", "liquidity_ews.synth", "tool", "test data only; not used in production"),
     ("CLI and history runner", "liquidity_ews.cli / history", "tool", "orchestration"),
 ]
@@ -177,7 +177,7 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
             if share > 0.5:
                 add("MEDIUM", "F-SENS-BUFFER", "Reg YY buffer surplus is highly sensitive to one assumption family",
                     f"{worst['sensitivity']} removes {share:.0%} of the binding surplus ({surplus:,.0f} USD mn)", "252.35(b)")
-    # Step 5: any non-favourable sensitivity taking the LCR (§249.10) or NSFR
+    # Step 5: any non-favorable sensitivity taking the LCR (§249.10) or NSFR
     # (§249.100) below the 100% minimum is MEDIUM. The 1.0 is that regulatory
     # minimum, as also checked in controls/governance.py.
     lc = base.get("lcr")
@@ -192,7 +192,7 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
     # (Decision D-80), the shared code base (V-LIM-01, raised as internal finding FND-01), the
     # reporting-entity scope (FND-02), synthetic data (Decisions D-20 to D-29) and a pointer to the limitations table.
     add("HIGH", "F-ILST-CAL", "ILST shock parameters, haircuts, daily caps and action capacities are illustrative and uncalibrated",
-        "No empirical calibration or outcomes analysis exists for the behavioural modules; results are not fit for a buffer decision until the firm calibrates and approves them.", "D-80")
+        "No empirical calibration or outcomes analysis exists for the behavioral modules; results are not fit for a buffer decision until the firm calibrates and approves them.", "D-80")
     add("MEDIUM", "F-INDEP", "Validation shares the code base and data pipeline with the first line",
         "Independent re-aggregation is a separate code path but written by the same developer; a code review by an independent validator is still required. "
         f"Raised as internal finding {REG.FINDING_ID} (OPEN): {REG.FINDING_TEXT}", "V-LIM-01; " + REG.FINDING_ID)
@@ -319,7 +319,7 @@ def run_validation(data_dir: str | Path, firm: FirmConfig, date: str | None = No
         "ilst_config_hash": cfg.config_hash(), "snapshot_sha256": next((s["snapshot_sha256"] for s in storage.load_manifest(data_dir)["snapshots"] if s["date"] == date), None),
         "scope": ("Independent (2LoD) challenge of the first-line liquidity tool on synthetic FR 2052a data: LCR and NSFR engines, "
                   "the Reg YY internal liquidity stress test (ILST) with buffer, reverse stress and management actions, "
-                  "the behavioural projection and deposit baseline. Out of scope: data sourcing from real systems, FR 2052a "
+                  "the behavioral projection and deposit baseline. Out of scope: data sourcing from real systems, FR 2052a "
                   "submission, the step-4 workbook, intraday liquidity, and any calibration of ILST parameters."),
         "tolerances": TOLERANCES,
         "base_metrics": base,

@@ -85,7 +85,7 @@ def column_of_bucket(label: object) -> str | None:
 
 
 # Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
-# behaviour to the definition below); it makes the class a dataclass (a simple
+# behavior to the definition below); it makes the class a dataclass (a simple
 # named container for related fields).
 @dataclass
 class StwfResult:
