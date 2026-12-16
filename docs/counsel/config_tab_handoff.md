@@ -115,6 +115,16 @@ either a MRA or MRIA"; MRA and MRIA are examiner terms and are not used for our 
 | `src/liquidity_ews/workbook/inputs.py` | 368 | reads `validation_mri.csv`; the validation report now writes `validation_internal_findings.csv` (key `internal_findings`), so this read finds nothing |
 | `tests/test_workbook.py` | 182 | asserts `"MRI-01" in issues`; it still passes only because report_sheets.py line 857 hardcodes the old id |
 
+Status after the two branches were combined (branch `combined-counsel-euc`, see
+`docs/counsel/merge_status.md`): the EUC branch had already renamed the README, the
+workbook guide, the tab descriptions and the test. The merge then pointed
+`report_sheets.py` at `registers.FINDING_ID / FINDING_TITLE / FINDING_TEXT` directly
+(the EUC fallback read `FND_*` names that do not exist, so it was printing through the
+legacy alias), renamed the reference key `issues_mri` to `issues_finding`, pointed
+`workbook/inputs.py` at `validation_internal_findings.csv` and removed the legacy
+aliases. FND-02 is shown on the Issues tab as a row of the issue register; a separate
+FND-02 banner beside FND-01 is left for the EUC author (new tab content).
+
 After the rename, remove the legacy aliases `MRI_ID, MRI_TITLE, MRI_TEXT` in
 `src/liquidity_ews/controls/registers.py` (kept only so the workbook keeps working until
 then) and show FND-02 (reporting-entity scope, D-156) on the Issues tab beside FND-01.

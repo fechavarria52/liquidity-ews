@@ -49,9 +49,6 @@ FINDING_TYPE = "Internal finding"
 FINDING_TITLE = "Shared 1LoD / 2LoD code base"
 FINDING_TEXT = ("The validation module (2nd line) and the first-line engines share one repository, one code base and one author; this "
                 "requires structural separation before production sign-off.")
-# Legacy aliases for the workbook branch, which still reads these names; remove them once
-# that branch is merged and renamed (docs/counsel/config_tab_handoff.md lists the leftovers).
-MRI_ID, MRI_TITLE, MRI_TEXT = FINDING_ID, FINDING_TITLE, FINDING_TEXT
 
 # Internal finding FND-02: reporting-entity scope (counsel register Q-001, owner option 1,
 # Decision D-156). A standing finding: it stays OPEN until the reporting-entity dimension

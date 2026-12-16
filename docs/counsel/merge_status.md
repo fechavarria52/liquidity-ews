@@ -14,3 +14,35 @@ Plain-English summary: notes kept while combining branch `counsel-owner-items` (
 | `docs/interim_controls.csv` | EUC IC-01 row (comma fix "sign-off: both to be recorded (D-129)") plus our IC-02 row. Parses with 10 columns on all 3 rows. |
 | `docs/reading_the_code.md` section 6 | Our text (parameters moved to `reference/regulatory_parameters.csv`) kept, since the EUC text described the state before the move; the D-58 note now names both corrections. |
 | `src/liquidity_ews/config.py` | Our logic (Table 1 percentages from `regulatory_parameters.csv`) with the EUC comments ("Row 4", "Category IV below $50bn ..."). Diff against `counsel-owner-items` is comment lines only. |
+
+## Step 2: consistency after the merge (done)
+
+- MRI leftovers: `controls/registers.py` legacy aliases `MRI_ID, MRI_TITLE, MRI_TEXT`
+  removed (nothing reads them now). `workbook/report_sheets.py` read
+  `registers.FND_ID / FND_TITLE / FND_TEXT` with a fallback to the `MRI_` names; the
+  `FND_` names never existed (the registers use `FINDING_ID / FINDING_TITLE /
+  FINDING_TEXT`), so the workbook was printing through the alias. It now reads the
+  `FINDING_` names directly. `docs/decisions.md` D-108 said "named FND-01 until
+  Decision D-155" (a slip of the counsel rename); now "renamed by Decision D-155".
+  "MRI" is still written, on purpose, only where the rename itself is described: the
+  D-155 title, the comment above `FINDING_ID` in `registers.py`, the negative test
+  assertions in `tests/test_band_governance.py`, `docs/counsel/changes_status.md` and
+  section 4 of `docs/counsel/config_tab_handoff.md`, plus the issued counsel register
+  and the audit records (not edited).
+- Validation file name: `workbook/inputs.py` read `validation_mri.csv`; it now reads
+  `validation_internal_findings.csv` (the name `validation/report.py` writes). No sheet
+  read that table, so no tab changes.
+
+### Workbook files touched and why
+
+| File | Change | Why |
+|---|---|---|
+| `src/liquidity_ews/workbook/report_sheets.py` | `FINDING_*` read from `registers.FINDING_*` directly; ref key `issues_mri` renamed `issues_finding`; ILST buffer header "Buffer, governing (lower of discounted value and 30-day monetisable; engine)"; ILST tab note and buffer section title name the governing figure (D-141) and the need measure (D-140) | MRI leftovers (config_tab_handoff section 4); workbook_handoff Q-055 / Q-057 text fixes |
+| `src/liquidity_ews/workbook/inputs.py` | `validation_mri.csv` read replaced by `validation_internal_findings.csv` | the validation report's new file name (D-155) |
+| `src/liquidity_ews/workbook/calc_sheets.py` | `CATEGORY_TABLE` percentages and the $75bn / $50bn thresholds in the Config lookup formula now come from the `config.py` constants (read from `reference/regulatory_parameters.csv`); NSFR_Data note adds "unroutable adjustments take the conservative fallback of D-148" | CLAUDE.md rule 3 (contained change, same values); workbook_handoff Q-007 text fix |
+
+Not done (for the EUC author, not small text fixes): Config sheet inputs for limits,
+buffer concentration and the baseline use limit (config_tab_handoff sections 1 to 3);
+the Q-014 reserve-deduction flag row; new columns for `buffer_discounted_value` /
+`buffer_monetisable_30d` with `=MIN(...)`, `breach_type`, `cfp_trigger`,
+`override_note`; a separate FND-02 banner on the Issues tab.

@@ -422,7 +422,7 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
     ws = ctx.wb.create_sheet("ILST")
     w = Writer(ws)
     w.title(f"ILST - Reg YY internal liquidity stress test (12 CFR 252.35 / 252.157), as of {inp.as_of}",
-            "Survival horizon, waterfall, net stressed need, buffer and surplus are formulas over ILST_Daily; the buffer (HQLA after haircuts) and reverse-stress multipliers are engine output.",
+            "Survival horizon, waterfall, net stressed need, buffer and surplus are formulas over ILST_Daily; the buffer (governing figure: the lower of the discounted value and the 30-day monetisable amount, D-141) and reverse-stress multipliers are engine output.",
             "ALL SHOCK PARAMETERS, HAIRCUTS, DAILY CAPS AND ACTION CAPACITIES ARE ILLUSTRATIVE AND UNCALIBRATED. PRE and POST management actions are reported side by side, never blended.")
     cols = json.loads(ctx.refs["ilst_cols"])
     S = "ILST_Daily"
@@ -516,10 +516,10 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
                     w.put(rr, 3 + 2 * j + li, f"={S}!${col_letter}${blocks[(s, lay)][0] + 30}", "link", F_USD)
     r = r + len(wf) + 1
     # ---- buffer
-    w.section(r, "3. Reg YY liquidity buffer: net stressed need (PRE actions, as the rule requires), buffer, surplus, binding scenario", 10)
+    w.section(r, "3. Reg YY liquidity buffer: net stressed need (PRE actions, as the rule requires; the need measure in column C, peak by default, D-140), buffer, surplus, binding scenario", 10)
     r += 1
     w.header(r, 1, ["Scenario", "Regime", "Need measure", "Net stressed need day 30", "Peak need days 0-30", "External need", "Internal need (IHC; engine)", "Need",
-                    "Buffer (HQLA after haircuts; engine)", "Surplus", "Status", "Binding"])
+                    "Buffer, governing (lower of discounted value and 30-day monetisable; engine)", "Surplus", "Status", "Binding"])
     buf = I.get("ilst_buffer")
     b0r = r + 1
     if buf is not None:
@@ -801,13 +801,12 @@ def sheet_indicator_history(ctx: Ctx) -> None:
 
 
 # ============================================================================ Review
-# The open internal finding (shared 1LoD / 2LoD code base). Felix renamed it from
-# "Material Risk Issue MRI-01" to "internal finding FND-01" (2026-12-15). The
-# registers module carries the wording; the getattr fallbacks keep this file
-# working before and after the registers rename lands (remove them after the merge).
-FINDING_ID = getattr(registers, "FND_ID", "FND-01")
-FINDING_TITLE = getattr(registers, "FND_TITLE", getattr(registers, "MRI_TITLE", ""))
-FINDING_TEXT = getattr(registers, "FND_TEXT", getattr(registers, "MRI_TEXT", ""))
+# The open internal finding FND-01 (shared 1LoD / 2LoD code base; Decision D-155).
+# The registers module carries the id and the wording, so the workbook and the
+# issues log can never disagree.
+FINDING_ID = registers.FINDING_ID
+FINDING_TITLE = registers.FINDING_TITLE
+FINDING_TEXT = registers.FINDING_TEXT
 
 SIGN_OFF_BANNER = ("NOT SIGNED OFF. Nothing on the governance tabs has a real sign-off: every owner, validator and target date is a placeholder, "
                    "and the validation findings have no owner or due date. The firm must name them and record real decisions (D-129). "
@@ -1031,7 +1030,7 @@ def sheet_issues(ctx: Ctx) -> None:
     w.put(r, 1, FINDING_TEXT + " Status: OPEN - requires structural separation before production sign-off.", "warn", wrap=True)
     ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=8)
     ws.row_dimensions[r].height = 36
-    ctx.refs["issues_mri"] = A("Issues", "A", r)
+    ctx.refs["issues_finding"] = A("Issues", "A", r)
     r += 2
     w.section(r, "1. Risk issue register", 12)
     r += 1

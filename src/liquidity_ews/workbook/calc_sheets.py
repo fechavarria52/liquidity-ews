@@ -39,6 +39,8 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.hyperlink import Hyperlink
 
 from .. import lcr as lcr_mod
+from ..config import (ADJ_PCT_CAT1_2, ADJ_PCT_CAT3_GE75, ADJ_PCT_CAT3_LT75, ADJ_PCT_CAT4_GE50, WSTWF_CAT4_THRESHOLD_BN,
+                      WSTWF_DAILY_THRESHOLD_BN)
 from ..stwf import CATEGORY_OF_ITEM, COLUMNS, WEIGHTS
 from .inputs import WorkbookInputs
 from .styles import (F_INT, F_NUM4, F_PCT, F_RATE, F_USD, Writer, get_column_letter, print_setup, protect)
@@ -94,18 +96,22 @@ def _fx_cur(c: Any) -> str:
 # ============================================================================ Config
 # Category lookup on the Config tab: OAP (outflow adjustment percentage,
 # §249.30(c)) and RSF adjustment (§249.105(b)) by firm category and average wSTWF.
-# NOTE: these 1.00 / 0.85 / 0.70 values are a hardcoded copy of the percentages in
-# config.py (_adjustment_pct), written here so the spreadsheet can look them up;
-# they are not read from a reference file. Reviewers may change them on the
-# Config tab only as a what-if.
+# The Table 1 percentages and the $75bn / $50bn thresholds are read from
+# ``reference/regulatory_parameters.csv`` through the same constants the engine
+# uses (config.py), so the workbook and the engine cannot drift apart. Reviewers
+# may change them on the Config tab only as a what-if. The 1.00 in the last row is
+# not a Table 1 value: it is the internal LCR / NSFR-equivalent of Decision D-45,
+# the same 1.0 that lcr.py and nsfr.py use for a firm that is not subject.
 CATEGORY_TABLE = [
     # key, description, OAP (249.30(c)), RSF adj (249.105(b)), subject
-    ("I", "Category I (U.S. G-SIB BHC)", 1.00, 1.00, "Y"),
-    ("II", "Category II", 1.00, 1.00, "Y"),
-    ("III>=75", "Category III, average wSTWF >= $75bn (or consolidated subsidiary of such a firm)", 1.00, 1.00, "Y"),
-    ("III<75", "Category III, average wSTWF < $75bn", 0.85, 0.85, "Y"),
-    ("IV>=50", "Category IV, average wSTWF >= $50bn", 0.70, 0.70, "Y"),
-    ("IV<50", "Category IV, average wSTWF < $50bn: not subject (§249.1(b)(1)(i)(E)); internal LCR/NSFR-equivalent at 100% (D-45)", 1.00, 1.00, "N"),
+    ("I", "Category I (U.S. G-SIB BHC)", ADJ_PCT_CAT1_2, ADJ_PCT_CAT1_2, "Y"),
+    ("II", "Category II", ADJ_PCT_CAT1_2, ADJ_PCT_CAT1_2, "Y"),
+    ("III>=75", f"Category III, average wSTWF >= ${WSTWF_DAILY_THRESHOLD_BN:g}bn (or consolidated subsidiary of such a firm)",
+     ADJ_PCT_CAT3_GE75, ADJ_PCT_CAT3_GE75, "Y"),
+    ("III<75", f"Category III, average wSTWF < ${WSTWF_DAILY_THRESHOLD_BN:g}bn", ADJ_PCT_CAT3_LT75, ADJ_PCT_CAT3_LT75, "Y"),
+    ("IV>=50", f"Category IV, average wSTWF >= ${WSTWF_CAT4_THRESHOLD_BN:g}bn", ADJ_PCT_CAT4_GE50, ADJ_PCT_CAT4_GE50, "Y"),
+    ("IV<50", f"Category IV, average wSTWF < ${WSTWF_CAT4_THRESHOLD_BN:g}bn: not subject (§249.1(b)(1)(i)(E)); "
+              "internal LCR/NSFR-equivalent at 100% (D-45)", 1.00, 1.00, "N"),
 ]
 
 
@@ -145,8 +151,9 @@ def sheet_config(ctx: Ctx) -> None:
     C = lambda k: f"$C${pos[k]}"  # noqa: E731
     derived = [
         ("key", "Category lookup key", f'=IF(OR({C("category")}="I",{C("category")}="II"),{C("category")},IF({C("category")}="III",'
-                                         f'IF(OR({C("wstwf")}>=75,{C("sub75")}="Y"),"III>=75","III<75"),IF({C("wstwf")}>=50,"IV>=50","IV<50")))', None,
-         "thresholds: >= $75bn / >= $50bn (D-11)", "§249.30(c); §249.105(b)"),
+                                         f'IF(OR({C("wstwf")}>={WSTWF_DAILY_THRESHOLD_BN:g},{C("sub75")}="Y"),"III>=75","III<75"),'
+                                         f'IF({C("wstwf")}>={WSTWF_CAT4_THRESHOLD_BN:g},"IV>=50","IV<50")))', None,
+         f"thresholds: >= ${WSTWF_DAILY_THRESHOLD_BN:g}bn / >= ${WSTWF_CAT4_THRESHOLD_BN:g}bn (D-11)", "§249.30(c); §249.105(b)"),
         ("oap", "LCR outflow adjustment percentage (OAP)", f"=INDEX({toap},MATCH({C('key')},{tk},0))", F_PCT, "from the lookup table below", "§249.30(c) Table 1"),
         ("rsfadj", "NSFR RSF adjustment percentage", f"=INDEX({trsf},MATCH({C('key')},{tk},0))", F_PCT, "from the lookup table below", "§249.105(b) Table 1"),
         ("subject", "Subject to the LCR / NSFR (Y/N)", f"=INDEX({tsub},MATCH({C('key')},{tk},0))", None, "N: internal LCR/NSFR-equivalent at 100% (D-45)", "§249.1(b)(1)(i)"),
@@ -624,7 +631,8 @@ def sheet_nsfr_data(ctx: Ctx, rows: dict[str, int]) -> None:
             "Purple = engine-assigned (rule line, rate key, component, encumbrance class, cite). Black = formulas: amount from the record's FR2052a cell (D-121), FX, factor from Rules, weighted. "
             "Columns V-W: the engine's amount and the check.",
             "Segregation-only encumbrance treated as unencumbered (§249.106(c)(3), D-63); S.B.5 / S.B.6 adjustments routed via their reference fields (§249.102) "
-            "carry the referenced line's factor; interest rows follow the rule text (D-64, key *RT). Derivatives inputs are on Deriv_Data.")
+            "carry the referenced line's factor; unroutable adjustments take the conservative fallback of D-148; interest rows follow the rule text (D-64, key *RT). "
+            "Derivatives inputs are on Deriv_Data.")
     hdr = ["#", "Table", "Record id", "Product", "Sub-product", "Counterparty", "Collateral class", "Maturity bucket", "Effective maturity bucket", "Currency",
            "Rule line (engine)", "Rate key (engine)", "Component (engine)", "Encumbrance class (engine)", "CFR cite (engine)", "Amount field (engine)",
            "Amount, native mn (engine)", "FX to USD", "Amount USD mn", "Factor (Rules)", "Weighted USD mn"]

@@ -230,8 +230,10 @@ owner to decide.
   `L2B_CAP`, `INFLOW_CAP`, `EXCESS_RATES`, `RT_FACTORS`, the new `AGED_FAIL_FACTORS`,
   `NTX_FACTOR`, `PERP_FACTOR` and `ADJ_FALLBACK_FACTORS`, and the 1.00 / 0.85 weights in
   `independent_amount`), because an independent check must not read the engine's
-  source; the category table in `workbook/calc_sheets.py` is left for the workbook
-  branch. Collateral-class groupings (for example the "Other" set in `rules.py` and the
+  source. The category table in `workbook/calc_sheets.py` now takes the Table 1
+  percentages and the $75bn / $50bn thresholds from the same `config.py` constants
+  (read from `regulatory_parameters.csv`); only its D-45 internal 100% row stays a
+  literal, as in `lcr.py` and `nsfr.py`. Collateral-class groupings (for example the "Other" set in `rules.py` and the
   E-5 to E-10 set in `nsfr.py`) are FR 2052a classifications, not rates, and stay in
   code with their cites.
 - `docs/decisions.md` D-58 described STWF item 1.d as brokered sweep deposits, while
