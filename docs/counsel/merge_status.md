@@ -66,3 +66,32 @@ excluded, buffer and surplus unchanged (COMBINED surplus 3,995.0).
 
 Tests: `tests/test_concentration.py` (+5), `tests/test_validation.py` and
 `tests/test_daily.py` expectations moved from NOT TESTED to tested / PLACEHOLDER.
+
+## Step 4: checks that the merge did not move the numbers (done)
+
+Method: `data/` was never written. Its snapshots, manifest and audit log were copied to
+two scratch folders, `/tmp/dbase` and `/tmp/dmerged`. The same pipeline ran on each,
+`counsel-owner-items` (2704e7a, a detached worktree) on one and this branch on the
+other: `ratios --all`, `ilst --date 2026-12-10 --reverse-stress`, `forecast`,
+`backtest`, `ews --all`, `explain`, `validate-model`. Then the outputs were compared
+file by file.
+
+- Ratio series, all 250 dates: `ratios_timeseries.csv`, `ratios_long.csv`,
+  `lcr_categories.csv`, `findings.csv` and the reconciliation summary are byte-identical.
+  2026-12-10: LCR 1.005876, NSFR 1.021889, wSTWF 62,633.349.
+- ILST 2026-12-10: `ilst_buffer`, `ilst_headline`, `ilst_daily`, `ilst_reverse_stress`,
+  `ilst_waterfall` and the other outputs are byte-identical. COMBINED surplus 3,994.98.
+  Only `ilst_buffer_concentration` and `ilst_findings` differ (the D-160 change), plus
+  the folder paths in `ilst_config` (same hashes).
+- EWS over 250 dates: status, overall, metrics, attribution, timeline and thresholds are
+  byte-identical (`ews_run.json` differs only in run id and folder path). Forecast is
+  identical. Backtest vintages differ only in `code_version`.
+- Validation report: differs only in F-BUFFER-CONC (D-160), the limitations table and
+  F-LIMITS count (the EUC limitations parser, D-129) and the IC-01 comma fix.
+- `reconcile --all` (merged, on `/tmp/dmerged`): 250 pass, 0 fail, 2,327,840 checks,
+  max variance $0.000057.
+- Workbook 2026-12-10 built from `/tmp/dmerged` to `/tmp/wb/merged_2026-12-10.xlsx`
+  (34 tabs). LibreOffice reported 0 error cells, LCR and NSFR equal to the engine, and
+  Reconciliation PASS (870 checks, 0 failed, largest difference 5.8E-11). The stored
+  `data/workbook/` file was not overwritten.
+- `audit verify`: `data/audit` OK (908 records, unchanged). The scratch logs are also OK.
