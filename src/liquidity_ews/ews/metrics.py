@@ -371,7 +371,7 @@ def _buffer_components(inp: DateInputs, scenario: str, side: str) -> pd.DataFram
     # When the 30-day monetizable amount governs (Decision D-141), one more row takes the
     # discounted values down to the governing buffer, so the rows still add up to it.
     bs = inp.ilst.buffer["by_scenario"].set_index("scenario")
-    # An approved concentration excess left out of the buffer (Decision D-159) gets its own row.
+    # A concentration excess left out of the buffer (Decisions D-159, D-139; approved limit or not) gets its own row.
     excl = float(bs.loc[scenario, "concentration_excluded"]) if "concentration_excluded" in bs.columns else 0.0
     if excl > 0:
         rows.append(_row(side, -excl, "concentration excess excluded from the buffer", "CONCENTRATION_EXCLUDED"))

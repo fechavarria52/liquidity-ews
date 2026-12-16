@@ -160,7 +160,7 @@ def solve_buffer(inputs: IlstInputs, cfg: IlstConfig, scenario_id: str) -> Break
     ba = buffer_assets(inputs, cfg, cfg.scenario(scenario_id).data)
     # The governing buffer (lower of discounted value and 30-day monetizable amount, Decision D-141).
     buf = governing_buffer(float(ba["buffer_value"].sum()), float(ba["monetisable_30d"].sum()), st["buffer"])[0]
-    # Less any approved concentration excess the treatment excludes (Decision D-159), as in buffer_requirement.
+    # Less any concentration excess the treatment excludes, approved limit or not (Decisions D-159, D-139), as in buffer_requirement.
     excl = float(CONC.for_scenario(inputs, cfg.scenario(scenario_id).data)["excluded_total"])
     if excl > 0:
         buf -= excl

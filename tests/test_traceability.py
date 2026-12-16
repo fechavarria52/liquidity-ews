@@ -264,7 +264,7 @@ def test_indicator_formula_logic_matches_engine_on_every_date():
 
 @pytest.mark.skipif(not HAVE_SOFFICE, reason="LibreOffice (soffice) not installed: recalculation tests skipped")
 def test_config_limit_formulas_match_engine(generated, tmp_path):
-    """Proves that the Config tab's limit and buffer concentration formulas give the engine's statuses for blank, within, breach, floor, missing-metric and not-tested cases (D-133, D-134)."""
+    """Proves that the Config tab's limit, buffer concentration and use-limit formulas give the engine's statuses for blank, within, breach, floor, missing-metric, not-tested, zero-limit, spaces-only owner and bad-date cases (D-133, D-134, D-139)."""
     import copy
     from pathlib import Path
 
@@ -284,9 +284,17 @@ def test_config_limit_formulas_match_engine(generated, tmp_path):
     lims[1].update(value=0.99, owner="Treasurer", approval_date="2026-12-01")
     lims[2].update(value=0.50, direction="min")
     lims[3].update(value=0.20)
-    metrics = {lims[0]["metric"]: 0.30, lims[1]["metric"]: 0.20, lims[2]["metric"]: 0.30, lims[4]["metric"]: 1000.0}
+    # An owner of spaces only is blank to the engine (NOT APPROVED); a zero ceiling with a zero metric has utilization 0.
+    lims[4].update(owner="   ", approval_date="2026-12-01")
+    lims[6].update(value=0.0, direction="max", owner="Treasurer", approval_date="2026-12-01")
+    metrics = {lims[0]["metric"]: 0.30, lims[1]["metric"]: 0.20, lims[2]["metric"]: 0.30, lims[4]["metric"]: 1000.0, lims[6]["metric"]: 0.0}
     inp.limits_cfg = cfg
-    inp.tables["limits_asof"] = LIM.evaluate(metrics, LIM.LimitSet(Path("test.yaml"), cfg, ""), d)
+    asof = LIM.evaluate(metrics, LIM.LimitSet(Path("test.yaml"), cfg, ""), d)
+    # A date that is not YYYY-MM-DD makes the engine refuse the file, so that limit has no engine row to tie to.
+    lims[7].update(value=0.50, owner="Treasurer", approval_date="2026-13-01")
+    with pytest.raises(LIM.LimitError):
+        LIM.check_entry(lims[7], "test")
+    inp.tables["limits_asof"] = asof[asof["limit_id"] != lims[7]["id"]].reset_index(drop=True)
     bcl = cfg["buffer_concentration"]["limits"]
     bcl[0]["value"] = 0.05
     st = {"treatment": "exclude_excess", "limits": bcl}
@@ -297,12 +305,31 @@ def test_config_limit_formulas_match_engine(generated, tmp_path):
     untested = CONC.assess(h, 1000.0, None, st, scenario="MARKET_WIDE")["rows"]
     inp.tables["ilst_buffer_concentration"] = pd.concat([tested, untested], ignore_index=True)
     path, ctx = build.write(inp, tmp_path / "limits.xlsx", with_reports=False)
-    vals = recalc.read_values(recalc.recalculate(path, tmp_path / "rc"))
+    # Type FALSE into the use-limit "on" cell, as a reviewer would; the file still says TRUE.
+    wb = openpyxl.load_workbook(path)
+    wb["Config"][ctx.refs["config.use_limit_enabled"].split("!")[1].replace("$", "")] = False
+    edited = tmp_path / "limits_whatif.xlsx"
+    wb.save(edited)
+    vals = recalc.read_values(recalc.recalculate(edited, tmp_path / "rc"))
     res = build.verify_values(vals, ctx)
     assert res["n_errors"] == 0, res["errors"][:5]
     assert res["recon_status"] == "PASS", res["recon_fails"][:5]
     got = set(vals["Config"].values())
     assert {LIM.BREACH, LIM.WITHIN, LIM.PLACEHOLDER, LIM.NOT_AVAILABLE, LIM.APPROVED, CONC.NOT_TESTED} <= got
+    from liquidity_ews.workbook.calc_sheets import REFUSED_DATE
+
+    def cell(ref):
+        return vals["Config"].get(ref.split("!")[1].replace("$", ""))
+
+    row = {k: int(ctx.refs[f"limit.{lims[k]['id']}.status"].split("$")[-1]) for k in (4, 6, 7)}
+    assert vals["Config"][f"M{row[7]}"] == REFUSED_DATE
+    assert vals["Config"][f"M{row[4]}"] == LIM.NOT_APPROVED
+    assert vals["Config"][f"N{row[6]}"] == LIM.WITHIN and vals["Config"][f"O{row[6]}"] == 0
+    # Section C: the state keys on the file value, so the typed FALSE shows only on the what-if line.
+    if inp.use_limit.get("enabled") is True:
+        assert cell(ctx.refs["config.use_limit_state"]) == "ON"
+        assert "UNAPPROVED" not in cell(ctx.refs["config.use_limit_state"])
+        assert cell(ctx.refs["config.use_limit_whatif"]) != "ON"
     # A blank limit value stays an empty, unlocked input cell (never 0).
     ws = openpyxl.load_workbook(path)["Config"]
     r = int(ctx.refs[f"limit.{lims[5]['id']}.status"].split("$")[-1])

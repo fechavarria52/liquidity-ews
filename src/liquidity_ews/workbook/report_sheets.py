@@ -29,8 +29,8 @@ from openpyxl.worksheet.hyperlink import Hyperlink
 from .. import reference_data
 from ..controls import registers
 from .tab_names import DISPLAY_NAMES, SHEET_ORDER  # numbered tab names and tab order (D-128)
-from .calc_sheets import A, Ctx, rng
-from .styles import (cf_fill, F_INT, F_PCT, F_SCI, F_USD, LEGEND, Writer, df_table, get_column_letter, pass_fail, print_setup, protect,
+from .calc_sheets import BCL_EXCLUSION_NOTE, A, Ctx, rng
+from .styles import (FONT, cf_fill, F_INT, F_PCT, F_SCI, F_USD, LEGEND, Writer, df_table, get_column_letter, pass_fail, print_setup, protect,
                      status_colours)
 
 DISCLAIMERS = [
@@ -588,7 +588,12 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
         ctx.rec("ILST buffer", "Binding scenario", "252.35(b)", ctx.names["ILST_BINDING"], str(bind["scenario"]), "text")
         ctx.rec("ILST buffer", "Surplus in the binding scenario", "252.35(b)", ctx.names["ILST_SURPLUS"], float(bind["surplus"]))
         status_colours(ws, f"K{b0r}:K{b1r}")
-        r = rr + 3
+        # Column O is a pasted engine total, not a link to Config section B, and the two do not add up the
+        # same way; the note says so in words (Decision D-139).
+        w.put(rr + 2, 1, "Column O (excluded for buffer concentration): " + BCL_EXCLUSION_NOTE, "warn", wrap=True)
+        ws.merge_cells(start_row=rr + 2, start_column=1, end_row=rr + 2, end_column=10)
+        ws.row_dimensions[rr + 2].height = 56
+        r = rr + 4
     # ---- reverse stress
     rv = I.get("ilst_reverse_stress")
     if rv is None:
@@ -1158,7 +1163,7 @@ def _open_rule():
     from openpyxl.formatting.rule import CellIsRule
     from openpyxl.styles import Font, PatternFill
 
-    return CellIsRule(operator="equal", formula=['"OPEN"'], fill=cf_fill("FFC7CE"), font=Font(name="Arial", bold=True, color="9C0006"))
+    return CellIsRule(operator="equal", formula=['"OPEN"'], fill=cf_fill("FFC7CE"), font=Font(name=FONT, bold=True, color="9C0006"))
 
 
 def sheet_validation(ctx: Ctx) -> None:
@@ -1523,7 +1528,7 @@ def _word_rule(word: str, bg: str, fg: str):
     from openpyxl.formatting.rule import CellIsRule
     from openpyxl.styles import Font, PatternFill
 
-    return CellIsRule(operator="equal", formula=[f'"{word}"'], fill=cf_fill(bg), font=Font(name="Arial", bold=True, color=fg))
+    return CellIsRule(operator="equal", formula=[f'"{word}"'], fill=cf_fill(bg), font=Font(name=FONT, bold=True, color=fg))
 
 
 def build_reports(ctx: Ctx) -> None:

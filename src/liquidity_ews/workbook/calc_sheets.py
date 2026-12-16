@@ -29,11 +29,13 @@ Reconciliation tab (``ctx.recon``).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 import numpy as np
 import pandas as pd
+from openpyxl.formatting.rule import FormulaRule
+from openpyxl.styles import Font
 from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.hyperlink import Hyperlink
@@ -45,10 +47,7 @@ from ..config import (ADJ_PCT_CAT1_2, ADJ_PCT_CAT3_GE75, ADJ_PCT_CAT3_LT75, ADJ_
                       WSTWF_DAILY_THRESHOLD_BN)
 from ..stwf import CATEGORY_OF_ITEM, COLUMNS, WEIGHTS
 from .inputs import WorkbookInputs
-from openpyxl.formatting.rule import FormulaRule
-from openpyxl.styles import Font
-
-from .styles import (F_INT, F_NUM4, F_PCT, F_RATE, F_USD, Writer, cf_fill, get_column_letter, pass_fail, print_setup, protect, word_fills)
+from .styles import (FONT, F_INT, F_NUM4, F_PCT, F_RATE, F_USD, Writer, cf_fill, get_column_letter, pass_fail, print_setup, protect, word_fills)
 
 
 @dataclass
@@ -140,8 +139,8 @@ def sheet_config(ctx: Ctx) -> None:
         # Q-014 (Decision D-144): FR 2052a I.A.3 is reported net of the requirement, so the engine deducts it
         # only when the firm says its I.A.3 input is gross. The flag comes from config/firm.yaml.
         ("ia3gross", "FR 2052a I.A.3 reported gross of the reserve requirement", bool(f.ia3_reported_gross_of_reserve_requirement), "input", None,
-         "TRUE or FALSE (config/firm.yaml ia3_reported_gross_of_reserve_requirement); FR 2052a defines I.A.3 net, so FALSE", "§249.21(b)(1), (f)(1); D-144"),
-        ("rbr_ded", "Reserve balance requirement deducted from Level 1", None, "formula", F_USD, "formula IF(flag above, requirement, 0); feeds LCR line lcr.rbr", "§249.21(b)(1), (f)(1); D-144"),
+         "TRUE or FALSE (config/firm.yaml ia3_reported_gross_of_reserve_requirement); FR 2052a defines I.A.3 net, so FALSE; Y counts as TRUE", "§249.21(b)(1), (f)(1); D-144"),
+        ("rbr_ded", "Reserve balance requirement deducted from Level 1", None, "formula", F_USD, "formula IF(flag above, requirement, 0); feeds LCR line lcr.rbr", "§249.21(b)(1), (f)(1); D-144, D-139"),
         ("lcr_target", "Internal LCR target", inp.targets["lcr"], "input", F_PCT, "config/forecast.yaml internal_targets (illustrative)", "internal"),
         ("nsfr_target", "Internal NSFR target", inp.targets["nsfr"], "input", F_PCT, "illustrative", "internal"),
     ]
@@ -155,11 +154,16 @@ def sheet_config(ctx: Ctx) -> None:
         pos[key] = r
         r += 1
     # Step: the deduction row is a formula over the two rows above it, written once their rows are known (D-133).
-    w.put(pos["rbr_ded"], 3, f"=IF($C${pos['ia3gross']},$C${pos['rbr']},0)", "formula", F_USD)
+    # The flag is read as TRUE when it holds TRUE (or the text TRUE or Y), else as FALSE, so a typed "Y" cannot give
+    # #VALUE! in the LCR; a blank is FALSE, as the engine's bool() of a blank YAML key (Decision D-139).
+    flag = f"$C${pos['ia3gross']}"
+    w.put(pos["rbr_ded"], 3, f'=IF(OR({flag}=TRUE,UPPER(TRIM({flag}&""))="TRUE",UPPER(TRIM({flag}&""))="Y"),$C${pos["rbr"]},0)', "formula", F_USD)
     t0 = r + 10  # category table start (header)
     tk, td, toap, trsf, tsub = (rng("Config", c, t0 + 1, t0 + len(CATEGORY_TABLE)) for c in "BCDEF")
     for j, k in enumerate(("key", "oap", "rsfadj", "subject", "label", "freq")):
         pos[k] = r + 2 + j
+    # Reading tip: ``lambda k: ...`` is a one-line function without a name; here C("category")
+    # gives the absolute cell address of the category input, for example "$C$7".
     C = lambda k: f"$C${pos[k]}"  # noqa: E731
     derived = [
         ("key", "Category lookup key", f'=IF(OR({C("category")}="I",{C("category")}="II"),{C("category")},IF({C("category")}="III",'
@@ -202,8 +206,6 @@ def sheet_config(ctx: Ctx) -> None:
     ctx.ranges["fx_rate"] = rng("Config", "C", fx0 + 1, fx0 + nfx)
     op0 = fx0 + nfx + 3
     w.section(op0 - 1, "Engine options (fixed; the workbook formulas implement these defaults)", 4, 2)
-    from dataclasses import asdict
-
     for i, (k, v) in enumerate(asdict(inp.nsfr.options).items()):
         w.put(op0 + i, 2, f"NsfrOptions.{k}")
         w.put(op0 + i, 3, str(v), "engine")
@@ -218,6 +220,10 @@ def sheet_config(ctx: Ctx) -> None:
     dv3 = DataValidation(type="list", formula1='"Y,N"', allow_blank=False)
     ws.add_data_validation(dv3)
     dv3.add(f"C{pos['sub75']}")
+    # The Q-014 flag takes TRUE or FALSE only, like the other inputs with a fixed set of values (Decision D-139).
+    dv4 = DataValidation(type="list", formula1='"TRUE,FALSE"', allow_blank=False)
+    ws.add_data_validation(dv4)
+    dv4.add(f"C{pos['ia3gross']}")
     for k, nm in (("oap", "OAP"), ("rsfadj", "RSF_ADJ"), ("rbr", "RBR"), ("rbr_ded", "RBR_DED"), ("category", "CATEGORY"), ("lcr_target", "LCR_TARGET"), ("nsfr_target", "NSFR_TARGET"),
                   ("label", "RATIO_LABEL"), ("wstwf", "AVG_WSTWF_BN")):
         ctx.names[nm] = A("Config", "C", pos[k])
@@ -253,6 +259,19 @@ LIMIT_WORDS = {
 #: (limits.check_entry raises LimitError), so the sheet must not evaluate it either (D-134).
 REFUSED_VALUE = "REFUSED: value is not a number (the engine would stop: limits.check_entry)"
 
+#: Approval state shown when an approval date is filled but is not YYYY-MM-DD; the engine refuses
+#: such a file (limits._check_date raises LimitError), so the sheet must not call it APPROVED (D-139).
+REFUSED_DATE = "REFUSED: approval date is not YYYY-MM-DD (the engine would stop: limits._check_date)"
+
+# Both REFUSED words are findings, so they get the red NOT TESTED colors (Decision D-139).
+LIMIT_WORDS[REFUSED_VALUE] = LIMIT_WORDS[REFUSED_DATE] = LIMIT_WORDS[CONC.NOT_TESTED]
+
+#: Note on section B and the ILST tab: the sheet's exclusion column is per group, the engine's is per holding (D-139).
+BCL_EXCLUSION_NOTE = ("Typed BCL values and the treatment change the statuses and the exclusion column on the Config tab only; they do not move the "
+                      "ILST buffer, whose exclusion column is the engine total (ilst_buffer.concentration_excluded), pasted. The engine takes, for each "
+                      "holding, the largest excess allocated to it across the four dimensions (a holding in an over-limit issuer group and an over-limit "
+                      "region is taken off once), so the Config exclusion column must not be summed: its sum can exceed what the engine took off.")
+
 
 def _q(text: str) -> str:
     """Text as an Excel string literal: in double quotes, with any quote inside doubled.
@@ -260,6 +279,47 @@ def _q(text: str) -> str:
     Example: the text NOT APPROVED becomes "NOT APPROVED" (with the quotes), ready to go into a formula.
     """
     return '"' + str(text).replace('"', '""') + '"'
+
+
+def _blank(cell: str) -> str:
+    """Excel test that a cell is blank as limits.is_blank reads it: empty, or only spaces.
+
+    Example: ``_blank("J70")`` gives ``TRIM(J70&"")=""``; a cell holding "  " is blank, "Treasurer" is not.
+    """
+    return f'TRIM({cell}&"")=""'
+
+
+def _date_ok(cell: str) -> str:
+    """Excel test that a filled approval date is one the engine accepts: text YYYY-MM-DD that is a real date, or an Excel date.
+
+    Why: control. limits._check_date stops the run on an approval date that is not
+    YYYY-MM-DD, so the sheet must not show APPROVED for one (Decision D-139).
+    Example: "2026-12-01" passes; "2026-13-01", "1 Dec 2026" and "2026-12-1" fail; a
+    date that Excel turned into a date number (a whole number of 1 or more) passes.
+    """
+    t = f'TRIM({cell}&"")'
+    # Step 1: the shape: ten characters, dashes in places 5 and 8, a digit everywhere else.
+    digits = ",".join(f'ISNUMBER(FIND(MID({t},{i},1),"0123456789"))' for i in (1, 2, 3, 4, 6, 7, 9, 10))
+    y, m, d = (f"VALUE(MID({t},{a},{n}))" for a, n in ((1, 4), (6, 2), (9, 2)))
+    # Step 2: a real calendar date (month 1 to 12, day within the month; DATE(y, m + 1, 0) is the month's last day).
+    real = f"AND({y}>=1,{m}>=1,{m}<=12,{d}>=1,{d}<=DAY(DATE({y},{m}+1,0)))"
+    shape = f'AND(LEN({t})=10,MID({t},5,1)="-",MID({t},8,1)="-",{digits})'
+    # INT of a text gives #VALUE!, so the number test runs only on a number.
+    serial = f"IF(ISNUMBER({cell}),AND({cell}>=1,{cell}=INT({cell})),FALSE)"
+    # Reading tip: IF(shape, real, FALSE) checks the calendar only once the shape is right, so VALUE never sees a letter.
+    return f"OR({serial},IF({shape},{real},FALSE))"
+
+
+def _approval(owner: str, date: str) -> str:
+    """Excel formula for the approval state, as limits.approval_state after limits._check_date.
+
+    Why: 252.34(c)(5) (Decision D-157): APPROVED needs an owner and an approval date;
+    a filled date that is not YYYY-MM-DD makes the engine refuse the file (D-139).
+    Example: owner "Treasurer" and date "2026-12-01" give APPROVED; owner "  " gives
+    NOT APPROVED; date "01/12/2026" gives REFUSED whatever the owner.
+    """
+    return (f'=IF(AND(NOT({_blank(date)}),NOT({_date_ok(date)})),{_q(REFUSED_DATE)},'
+            f'IF(AND(NOT({_blank(owner)}),NOT({_blank(date)})),{_q(LIM.APPROVED)},{_q(LIM.NOT_APPROVED)}))')
 
 
 def _user(v: Any) -> Any:
@@ -285,12 +345,15 @@ def _config_user_fields(ctx: "Ctx", w: Writer, r: int) -> int:
     ws = w.ws
     w.section(r, "User-entered limit fields (counsel handoff docs/counsel/config_tab_handoff.md; Decisions D-133 to D-135)", 8, 2)
     r += 1
+    # The banner says which yellow cells move a formula on this sheet and which only show a "differs" note (D-139).
     w.put(r, 2, ("WHAT-IF ONLY: the engine reads config/limits.yaml and config/thresholds.yaml, never this sheet. The yellow cells below start with "
-                 "the values in those files. A value typed here changes the statuses on this sheet only; the engine, the audit log and every "
-                 "report keep the file value until someone copies it into the file and the next run logs the change. There is no tool that "
-                 "writes this sheet back to the files."), "warn", wrap=True)
+                 "the values in those files; the engine, the audit log and every report keep the file value until someone copies a change into the "
+                 "file and the next run logs it. There is no tool that writes this sheet back to the files. What a typed value moves: in sections A "
+                 "and B, the limit value, owner, approval date, escalation route and treatment change the statuses on this sheet (not the ILST "
+                 "buffer). In section C, 'Use limit on' changes only the what-if state line; the other section C settings and the two override "
+                 "paths in section B drive nothing: they are compared with the file and nothing else."), "warn", wrap=True)
     ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=8)
-    ws.row_dimensions[r].height = 54
+    ws.row_dimensions[r].height = 84
     r += 2
     r = _config_limits(ctx, w, r)
     r = _config_buffer_concentration(ctx, w, r)
@@ -322,13 +385,14 @@ def _config_limits(ctx: "Ctx", w: Writer, r: int) -> int:
             ("status_text", "File approval status (config/limits.yaml approval_status)", cfg.get("approval_status"), "engine", "engine-owned text"),
             ("version", "Limit file version", cfg.get("version"), "engine", "engine-owned")):
         w.put(r, 2, label)
-        w.put(r, 3, val, kind, wrap=True)
+        # A date cell is formatted as text ("@"), so a typed 2026-12-01 stays the text the YAML file needs.
+        w.put(r, 3, val, kind, "@" if key == "date" else None, wrap=True)
         w.put(r, 4, note, "note")
         fw[key] = r
         r += 1
     w.put(r, 2, "Framework approval state", "label_b")
-    w.put(r, 3, f'=IF(AND($C${fw["owner"]}<>"",$C${fw["date"]}<>""),{_q(LIM.APPROVED)},{_q(LIM.NOT_APPROVED)})', "formula")
-    w.put(r, 4, "APPROVED only when owner and date are both filled", "note")
+    w.put(r, 3, _approval(f'$C${fw["owner"]}', f'$C${fw["date"]}'), "formula", wrap=True)
+    w.put(r, 4, "APPROVED only when owner and date are both filled (spaces count as blank); REFUSED when the date is not YYYY-MM-DD", "note", wrap=True)
     word_fills(ws, f"C{r}", LIMIT_WORDS)
     r += 2
     hdr = ["Limit id", "Label", "252.34(g)(2) dimension", "Metric", "Direction", "Unit", "Metric value for the date (engine)", "Limit value (user)",
@@ -351,18 +415,20 @@ def _config_limits(ctx: "Ctx", w: Writer, r: int) -> int:
         w.put(rr, 8, g.get("metric_value"), "engine", fmt)
         w.put(rr, 9, _user(e.get("value")), "input", fmt)
         w.put(rr, 10, _user(e.get("owner")), "input")
-        w.put(rr, 11, _user(e.get("approval_date")), "input")
+        w.put(rr, 11, _user(e.get("approval_date")), "input", "@")
         w.put(rr, 12, _user(e.get("escalation")), "input", wrap=True)
-        # Step 2: approval state, as limits.approval_state: both owner and approval date filled.
-        w.put(rr, 13, f'=IF(AND(J{rr}<>"",K{rr}<>""),{_q(LIM.APPROVED)},{_q(LIM.NOT_APPROVED)})', "formula")
+        # Step 2: approval state, as limits.approval_state: both owner and approval date filled (spaces are blank);
+        # REFUSED first when the date is filled but not YYYY-MM-DD (limits._check_date, D-139).
+        w.put(rr, 13, _approval(f"J{rr}", f"K{rr}"), "formula", wrap=True)
         # Step 3: status in the engine's order (limits.evaluate_value): blank value first, then a missing metric,
         # then the test in the limit's direction (max = ceiling, min = floor).
         w.put(rr, 14, f'=IF(I{rr}="",{_q(LIM.PLACEHOLDER)},IF(NOT(ISNUMBER(I{rr})),{_q(REFUSED_VALUE)},IF(NOT(ISNUMBER(H{rr})),{_q(LIM.NOT_AVAILABLE)},'
                       f'IF(F{rr}="max",IF(H{rr}>I{rr},{_q(LIM.BREACH)},{_q(LIM.WITHIN)}),IF(H{rr}<I{rr},{_q(LIM.BREACH)},{_q(LIM.WITHIN)})))))', "formula")
         tested = f'OR(N{rr}={_q(LIM.BREACH)},N{rr}={_q(LIM.WITHIN)})'
         # Step 4: utilization (metric / limit for a ceiling, limit / metric for a floor) and headroom; blank
-        # when there is nothing to measure. A zero divisor is left blank (the engine reports infinity).
-        w.put(rr, 15, f'=IF({tested},IF(F{rr}="max",IF(I{rr}=0,"",H{rr}/I{rr}),IF(H{rr}=0,"",I{rr}/H{rr})),"")', "formula", F_PCT)
+        # when there is nothing to measure. A zero divisor is left blank where the engine reports infinity;
+        # a zero ceiling with a zero metric gives 0, as limits.evaluate_value (D-139).
+        w.put(rr, 15, f'=IF({tested},IF(F{rr}="max",IF(I{rr}=0,IF(H{rr}>0,"",0),H{rr}/I{rr}),IF(H{rr}=0,"",I{rr}/H{rr})),"")', "formula", F_PCT)
         w.put(rr, 16, f'=IF({tested},IF(F{rr}="max",I{rr}-H{rr},H{rr}-I{rr}),"")', "formula", fmt)
         w.put(rr, 17, f'=IF(L{rr}="",{_q(LIM.ESCALATION_NOT_SET)},L{rr})', "formula", wrap=True)
         w.put(rr, 18, g.get("status"), "engine")
@@ -414,8 +480,12 @@ def _config_buffer_concentration(ctx: "Ctx", w: Writer, r: int) -> int:
         w.put(r, 2, label)
         w.put(r, 3, val, "input")
         w.put(r, 4, note, "note", wrap=True)
-        if key != "treatment":
-            w.put(r, 5, f'=IF(C{r}="","securities master of the date (D-160)",C{r})', "formula")
+        # Column E says what the setting means on this sheet, one formula per row (D-139). The two paths are
+        # what-if only: the engine reads the files they name; this sheet only shows the path in use.
+        if key == "treatment":
+            w.put(r, 5, f'=IF(C{r}="exclude_excess","excess taken off (column O below)","excess reported, nothing taken off")', "formula", wrap=True)
+        else:
+            w.put(r, 5, f'=IF(C{r}="","securities master of the date (D-160)",C{r}&" (what-if only)")', "formula", wrap=True)
         pos[key] = r
         r += 1
     dv = DataValidation(type="list", formula1=f'"{",".join(CONC.TREATMENTS)}"', allow_blank=False)
@@ -435,9 +505,9 @@ def _config_buffer_concentration(ctx: "Ctx", w: Writer, r: int) -> int:
         w.put(rr, 5, e["unit"])
         w.put(rr, 6, _user(e.get("value")), "input", F_PCT)
         w.put(rr, 7, _user(e.get("owner")), "input")
-        w.put(rr, 8, _user(e.get("approval_date")), "input")
+        w.put(rr, 8, _user(e.get("approval_date")), "input", "@")
         w.put(rr, 9, _user(e.get("escalation")), "input", wrap=True)
-        w.put(rr, 10, f'=IF(AND(G{rr}<>"",H{rr}<>""),{_q(LIM.APPROVED)},{_q(LIM.NOT_APPROVED)})', "formula")
+        w.put(rr, 10, _approval(f"G{rr}", f"H{rr}"), "formula", wrap=True)
         w.put(rr, 11, f'=IF(I{rr}="",{_q(LIM.ESCALATION_NOT_SET)},I{rr})', "formula", wrap=True)
         w.put(rr, 12, e.get("citation"), "note", wrap=True)
         ws.row_dimensions[rr].height = 30
@@ -448,6 +518,10 @@ def _config_buffer_concentration(ctx: "Ctx", w: Writer, r: int) -> int:
     # Step 2: one row per scenario, dimension and group from the engine (ilst_buffer_concentration).
     bc = inp.tables.get("ilst_buffer_concentration")
     w.put(r, 2, "Statuses per scenario, dimension and group (engine values purple; status, share, excess and exclusion by formula)", "label_b")
+    r += 1
+    w.put(r, 2, BCL_EXCLUSION_NOTE, "warn", wrap=True)
+    ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=8)
+    ws.row_dimensions[r].height = 54
     r += 1
     if bc is None or bc.empty:
         w.put(r, 2, f"No buffer concentration results for {inp.as_of}: run the ILST for the date, then rebuild the workbook.", "warn")
@@ -504,7 +578,8 @@ def _config_use_limit(ctx: "Ctx", w: Writer, r: int) -> int:
     dec = inp.use_limit_decision
     w.section(r, "C. Deposit-baseline use limit (config/thresholds.yaml settings.baseline_use_limit; Decision D-158)", 8, 2)
     r += 1
-    w.header(r, 2, ["Setting", "Value on this sheet", "Value in config/thresholds.yaml (engine)", "Allowed values", "This sheet vs the file (formula)"])
+    w.header(r, 2, ["Setting", "Value on this sheet (what-if)", "Value in config/thresholds.yaml (engine)", "Allowed values",
+                    "This sheet vs the file (formula; a setting typed here drives nothing else)"])
     r += 1
     join = lambda v: ", ".join(v) if isinstance(v, (list, tuple)) else v  # noqa: E731 - a list shown as one text cell
     rows = [
@@ -526,7 +601,11 @@ def _config_use_limit(ctx: "Ctx", w: Writer, r: int) -> int:
         w.put(r, 4, v, "engine")
         w.put(r, 5, allowed, "note")
         # Text comparison (&"") so that TRUE and "TRUE" or 1 and "1" compare the same way in both programs.
-        w.put(r, 6, f'=IF(C{r}&""=D{r}&"","same as the file","WHAT-IF: differs from config/thresholds.yaml")', "formula")
+        # An engine-owned label is the file value itself, so it is not compared with itself (D-139).
+        if kind == "input":
+            w.put(r, 6, f'=IF(C{r}&""=D{r}&"","same as the file","WHAT-IF: differs from config/thresholds.yaml")', "formula")
+        else:
+            w.put(r, 6, "engine-owned: not compared", "note")
         pos[key] = r
         r += 1
     for key in ("cap", "corroboration_min_status"):
@@ -543,14 +622,34 @@ def _config_use_limit(ctx: "Ctx", w: Writer, r: int) -> int:
     w.put(r, 3, "Y" if dec and dec.get("decision") == "LIFT" else "N", "engine")
     pos["lift"] = r
     r += 1
-    en = f"$C${pos['enabled']}"
-    w.put(r, 2, "Use-limit state", "label_b")
-    w.put(r, 3, f'=IF({en}=TRUE,"ON",IF({en}=FALSE,IF($C${pos["lift"]}="Y","OFF: LIFT decision recorded",'
-                f'"UNAPPROVED CONFIGURATION CHANGE: use limit off without a LIFT decision (D-158)"),"REFUSED: enabled must be TRUE or FALSE"))', "formula", wrap=True)
+    lift = f'$C${pos["lift"]}="Y"'
+    off = "UNAPPROVED CONFIGURATION CHANGE: use limit off without a LIFT decision (D-158)"
+    # Step: the state the engine runs under keys on the file value (column D), so a FALSE typed in column C
+    # never shows an unapproved change that no file holds (D-139). The engine's loader turns the file value
+    # into TRUE or FALSE (ews.status.use_limit_settings), so column D is never blank.
+    fe = f"$D${pos['enabled']}"
+    w.put(r, 2, "Use-limit state (config/thresholds.yaml, what the engine runs)", "label_b")
+    w.put(r, 3, f'=IF({fe}=TRUE,"ON",IF({fe}=FALSE,IF({lift},"OFF: LIFT decision recorded",{_q(off)}),"REFUSED: enabled must be TRUE or FALSE"))', "formula", wrap=True)
     w.put(r, 4, "Lifting needs `baseline-use-limit decide --decision LIFT` (refused unless the recalibration report says it may be lifted)", "note", wrap=True)
-    ws.conditional_formatting.add(f"C{r}", FormulaRule(formula=[f'LEFT(C{r},3)<>"ON"'], fill=cf_fill("FFC7CE"), font=Font(name="Arial", bold=True, color="9C0006")))
+    pos["state"] = r
+    r += 1
+    # Step: the what-if state, from the value typed in column C. A blank is tested first, because Excel reads a
+    # blank cell as equal to FALSE; the engine's bool() also reads a blank enabled as FALSE (off), so the
+    # line says so in words rather than showing it as a plain switch-off.
+    en = f"$C${pos['enabled']}"
+    wi = f'IF({lift},"OFF: LIFT decision recorded",{_q("WOULD BE AN " + off)})'
+    w.put(r, 2, "What-if state (if the value typed above were in the file)", "label_b")
+    w.put(r, 3, f'=IF({_blank(en)},"BLANK: the engine reads a blank enabled as FALSE: "&{wi},IF({en}=TRUE,"ON",IF({en}=FALSE,{wi},'
+                f'"REFUSED: enabled must be TRUE or FALSE")))', "formula", wrap=True)
+    w.put(r, 4, "what-if only: changes nothing in the engine or the reports", "note", wrap=True)
+    pos["whatif"] = r
+    ctx.refs["config.use_limit_state"] = A("Config", "C", pos["state"])
+    ctx.refs["config.use_limit_whatif"] = A("Config", "C", pos["whatif"])
+    ctx.refs["config.use_limit_enabled"] = A("Config", "C", pos["enabled"])
+    for rr in (pos["state"], pos["whatif"]):
+        ws.conditional_formatting.add(f"C{rr}", FormulaRule(formula=[f'LEFT(C{rr},3)<>"ON"'], fill=cf_fill("FFC7CE"), font=Font(name=FONT, bold=True, color="9C0006")))
     ws.conditional_formatting.add(f"F{pos['enabled']}:F{pos['remediation_date']}",
-                                  FormulaRule(formula=[f'LEFT(F{pos["enabled"]},7)="WHAT-IF"'], fill=cf_fill("FFEB9C"), font=Font(name="Arial", bold=True, color="9C5700")))
+                                  FormulaRule(formula=[f'LEFT(F{pos["enabled"]},7)="WHAT-IF"'], fill=cf_fill("FFEB9C"), font=Font(name=FONT, bold=True, color="9C5700")))
     return r + 2
 
 
@@ -592,6 +691,7 @@ def sheet_rules(ctx: Ctx) -> None:
         w.put(hr + i, R_, cite)
         ctx.names[nm] = A("Rules", "Q", hr + i)
     # Two more constants for the linked LCR_Data amounts (Decision D-121), read from lcr_mapping.csv.
+    # Imported here, not at the top, because trace_sheets imports this module (a circular import).
     from .trace_sheets import add_link_constants
 
     add_link_constants(ctx, ws, hr + len(consts) + 1, P)

@@ -66,8 +66,9 @@ Implementation:
 * concentration (252.35(b)(3)(v)): the non-exempt part is tested by asset class
   (``concentration_limit``, a warning only) and, in ``ilst/concentration.py``,
   by issuer group, sector, region and currency (Decision D-159). With the
-  treatment ``exclude_excess`` an amount above an approved limit is taken off
-  the governing buffer (``buffer_before_concentration`` and
+  treatment ``exclude_excess`` an amount above a limit that has a value is
+  taken off the governing buffer, whether or not the limit is approved yet
+  (Decision D-139) (``buffer_before_concentration`` and
   ``concentration_excluded`` are reported); the issuer data come from the
   date's securities master by default (Decision D-160); without issuer data the
   tests report NOT TESTED and the buffer is unchanged;
@@ -170,8 +171,8 @@ def buffer_requirement(inputs: IlstInputs, cfg: IlstConfig, runs: dict[str, Any]
     come from ``config/ilst/settings.yaml`` (Decisions D-84, D-140). The issuer,
     sector, region and currency tests come from ``concentration`` (the
     ``buffer_concentration`` settings; None = ``config/limits.yaml``, Decision
-    D-159): with the treatment ``exclude_excess`` the amount above an approved
-    limit is taken off the governing buffer; with no issuer data nothing is
+    D-159): with the treatment ``exclude_excess`` the amount above any limit
+    that has a value (approved or not, Decision D-139) is taken off the governing buffer; with no issuer data nothing is
     taken off and a NOT TESTED warning is raised.
     Example: cumulative path -50 on day 12 and -30 on day 30: the peak measure
     gives need 50, the day-30 measure 30; both are reported.
@@ -218,8 +219,9 @@ def buffer_requirement(inputs: IlstInputs, cfg: IlstConfig, runs: dict[str, Any]
         mon30 = float(ba["monetisable_30d"].sum())
         buf, basis = governing_buffer(disc, mon30, st)
         # Step 2b: issuer, sector, region and currency concentration of the non-exempt part
-        # (252.35(b)(3)(v), Decision D-159). Only an approved excess with the treatment
-        # exclude_excess changes the buffer; the subtraction is skipped when nothing is excluded.
+        # (252.35(b)(3)(v), Decision D-159). An excess over any limit that has a value, approved or
+        # not (Decision D-139), changes the buffer under the treatment exclude_excess; the
+        # subtraction is skipped when nothing is excluded.
         ct = CONC.for_scenario(inputs, scen, concentration, sid)
         conc_rows.append(ct["rows"])
         buf_before, excl = buf, float(ct["excluded_total"])
