@@ -176,7 +176,7 @@ def test_owner_required_texts(asof_formulas):
         return " ".join(str(c.value) for row in asof_formulas[sheet].iter_rows() for c in row if c.value is not None)
 
     review = text("Review")
-    assert "interim compensating control / conservative parameterization pending empirical backtesting against actual deposit outflow data" in review
+    assert "Interim control: deposit forecast ranges widened until we can test them on real deposit data" in review
     assert "Sign-off status" in review and ("SIGNED OFF - " in review or "NOT YET REVIEWED" in review)
     assert "NOT SIGNED OFF. Nothing on the governance tabs has a real sign-off" in review  # D-129 banner
     assert "Evidence in this log" in review
@@ -184,7 +184,7 @@ def test_owner_required_texts(asof_formulas):
     assert "Footnote 3 of SR 26-2 carves generative AI and agentic AI out of its scope" in mi
     assert "internal AI / end-user-computing (EUC) risk controls rather than SR 26-2" in mi
     assert "SR 10-6" in mi and "para 15" in mi and "Meets the SR 26-2 model definition" in mi
-    assert "interim compensating control / conservative parameterization pending empirical backtesting" in mi
+    assert "Interim control: deposit forecast ranges widened until we can test them on real deposit data" in mi
     issues = text("Issues")
     assert "FND-01" in issues and "structural separation before production sign-off" in issues and "OPEN" in issues
     readme = text("README")

@@ -42,8 +42,9 @@ from . import assumptions as A
 from . import backtest, baseline
 
 #: Label used verbatim in the model inventory, the issues log, the reviewer sign-off data and the audit log.
-INTERIM_CONTROL_LABEL = ("interim compensating control / conservative parameterization pending empirical backtesting "
-                         "against actual deposit outflow data")
+#: Wording chosen by Felix on 2026-12-16 (Decision D-169), replacing "interim compensating control /
+#: conservative parameterization pending empirical backtesting against actual deposit outflow data".
+INTERIM_CONTROL_LABEL = "Interim control: deposit forecast ranges widened until we can test them on real deposit data"
 
 
 def with_baseline(settings: A.Settings, **changes: object) -> A.Settings:

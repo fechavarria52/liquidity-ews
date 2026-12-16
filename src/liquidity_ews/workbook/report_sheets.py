@@ -929,7 +929,7 @@ def sheet_review(ctx: Ctx) -> None:
     ws.row_dimensions[r].height = 30
     r += 1
     w.put(r, 1, "Classification", "label_b")
-    w.put(r, 2, "interim compensating control / conservative parameterization pending empirical backtesting against actual deposit outflow data", "warn")
+    w.put(r, 2, "Interim control: deposit forecast ranges widened until we can test them on real deposit data", "warn")
     ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=8)
     r += 1
     if not ic.empty:
