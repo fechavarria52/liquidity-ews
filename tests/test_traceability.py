@@ -202,8 +202,8 @@ def test_tab_rename_rewrites_references_outside_text():
     from liquidity_ews.workbook.tab_names import DISPLAY_NAMES, _rename_refs, _rename_text
 
     f = 'IF(Source_Rows!A1="LCR!x", SUM(\'Ratio_History\'!B5, LCR!D3), XLCR!A1)'
-    assert _rename_refs(f, DISPLAY_NAMES) == "IF('16 Source Rows'!A1=\"LCR!x\", SUM('08 Ratios History'!B5, '10 LCR'!D3), XLCR!A1)"
-    assert _rename_text("See Source_Rows and the LCR tab", DISPLAY_NAMES) == "See 16 Source Rows and the LCR tab"
+    assert _rename_refs(f, DISPLAY_NAMES) == "IF('17 Source Rows'!A1=\"LCR!x\", SUM('09 Ratios History'!B5, '11 LCR'!D3), XLCR!A1)"
+    assert _rename_text("See Source_Rows and the LCR tab", DISPLAY_NAMES) == "See 17 Source Rows and the LCR tab"
     assert len(set(DISPLAY_NAMES.values())) == len(DISPLAY_NAMES) and all(len(v) <= 31 for v in DISPLAY_NAMES.values())
 
 
@@ -282,7 +282,8 @@ def test_config_limit_formulas_match_engine(generated, tmp_path):
     cfg = copy.deepcopy(inp.limits_cfg)
     lims = cfg["limits"]
     # Illustrative test values only (not limits): a ceiling breached, an approved ceiling met,
-    # a floor breached, a limit whose metric is missing, and the rest left blank.
+    # a floor breached, a limit whose metric is missing, and one limit set blank (the shipped file carries
+    # the owner's values since D-165, so the blank case is made here).
     lims[0].update(value=0.01, escalation="Treasurer, then ALCO")
     lims[1].update(value=0.99, owner="Treasurer", approval_date="2026-12-01")
     lims[2].update(value=0.50, direction="min")
@@ -290,6 +291,7 @@ def test_config_limit_formulas_match_engine(generated, tmp_path):
     # An owner of spaces only is blank to the engine (NOT APPROVED); a zero ceiling with a zero metric has utilization 0.
     lims[4].update(owner="   ", approval_date="2026-12-01")
     lims[6].update(value=0.0, direction="max", owner="Treasurer", approval_date="2026-12-01")
+    lims[5].update(value=None, owner="", approval_date="", escalation="")
     metrics = {lims[0]["metric"]: 0.30, lims[1]["metric"]: 0.20, lims[2]["metric"]: 0.30, lims[4]["metric"]: 1000.0, lims[6]["metric"]: 0.0}
     inp.limits_cfg = cfg
     asof = LIM.evaluate(metrics, LIM.LimitSet(Path("test.yaml"), cfg, ""), d)

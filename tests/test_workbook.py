@@ -44,9 +44,9 @@ def _shipped(date: str) -> bool:
 needs_shipped = pytest.mark.skipif(not _shipped(AS_OF), reason="shipped data/ not populated (run generate, ratios --all, ews --all, ... see docs/report_tables.md)")
 
 # Felix's tab order (D-128), written out here so the test checks it independently.
-EXPECTED_SHEETS = ["README", "Dashboard", "Forecast", "ILST", "ILST_Daily", "Indicators", "Indicator_History", "Ratio_History", "FR2052a", "LCR", "LCR_Data", "NSFR",
+EXPECTED_SHEETS = ["README", "Config", "Dashboard", "Forecast", "ILST", "ILST_Daily", "Indicators", "Indicator_History", "Ratio_History", "FR2052a", "LCR", "LCR_Data", "NSFR",
                    "NSFR_Data", "wSTWF", "STWF_Data", "Source_Rows", "Source_Mappings", "Positions", "Customer_Master", "Securities_Master",
-                   "Collateral_Master", "Deriv_Data", "Appendix_Lists", "Rules", "Product_Map", "Config", "Review", "Model_Inventory", "Issues", "Validation",
+                   "Collateral_Master", "Deriv_Data", "Appendix_Lists", "Rules", "Product_Map", "Review", "Model_Inventory", "Issues", "Validation",
                    "Audit", "Record_Checks", "Reconciliation", "Metadata"]
 KEY_NAMES = ("LCR", "NSFR", "HQLA", "TNCO", "ASF", "RSF", "OAP")
 

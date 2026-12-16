@@ -120,13 +120,14 @@ def test_check_section_rejects_unknown_treatment_and_dimension():
         C.check_section(bad)
 
 
-def test_shipped_settings_are_blank_and_exclude_excess():
-    """Proves that the shipped config/limits.yaml has four blank, unapproved BCL limits, no attribute files and treatment exclude_excess."""
+def test_shipped_settings_carry_the_owner_limits_and_exclude_excess():
+    """Proves that the shipped config/limits.yaml has the owner's four BCL limits of 2026-12-16 (10%, 15%, 25%, 25%), no attribute files and treatment exclude_excess (D-165)."""
     st = C.settings()
     assert st["treatment"] == "exclude_excess"
     assert st["security_attributes_file"] == "" and st["holding_link_file"] == ""
     assert [e["dimension"] for e in st["limits"]] == list(C.DIMENSIONS)
-    assert all(LIM.is_blank(e.get(k)) for e in st["limits"] for k in ("value", "owner", "approval_date", "escalation"))
+    assert [float(e["value"]) for e in st["limits"]] == [0.10, 0.15, 0.25, 0.25]
+    assert all(e["owner"] == "Felix Echavarria" and str(e["approval_date"]) == "2026-12-16" for e in st["limits"])
 
 
 def _snap():
@@ -264,7 +265,7 @@ def test_snapshot_without_data_folder_has_no_master():
 
 
 def test_master_on_generated_history_tests_every_holding_and_keeps_the_buffer(generated, firm):
-    """Proves that on the generated history the master links the whole non-exempt buffer: shares add up to it, 0 unlinked, 0 excluded, buffer unchanged."""
+    """Proves that on the generated history the master links the whole non-exempt buffer: shares add up to it, 0 unlinked, every group within the shipped limits, 0 excluded, buffer unchanged."""
     data, man = generated
     d = man["snapshots"][-1]["date"]
     cfg = schema.load_config()
@@ -275,7 +276,7 @@ def test_master_on_generated_history_tests_every_holding_and_keeps_the_buffer(ge
     for sid in cfg.scenario_ids():
         r = C.for_scenario(with_master, cfg.scenario(sid).data, None, sid)
         assert r["tested"] and r["attribute_source"].startswith("securities master") and r["unlinked_value"] == 0.0
-        assert r["excluded_total"] == 0.0 and set(r["rows"]["status"]) == {LIM.PLACEHOLDER}
+        assert r["excluded_total"] == 0.0 and set(r["rows"]["status"]) == {LIM.WITHIN}
         h, _ = C.holdings(with_master.inventory, with_master.cash0, {c: float(v["haircut"]) for c, v in cfg.scenario(sid).data["hqla_monetization"]["classes"].items()})
         ne = float(h.loc[~h["diversification_exempt"].astype(bool), "buffer_value"].sum())
         for dim, g in r["rows"].groupby("dimension"):
