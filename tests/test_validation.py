@@ -32,7 +32,7 @@ def sens(generated, firm):
 
 
 def test_sensitivities_directionally_correct(sens):
-    """Proves that no adverse shock improves, and no favourable shock worsens, LCR, NSFR, survival or surplus."""
+    """Proves that no adverse shock improves, and no favorable shock worsens, LCR, NSFR, survival or surplus."""
     base, t = sens
     t = t.set_index("sensitivity")
     assert t["direction_ok"].all(), t.loc[~t["direction_ok"], "direction_violations"]
@@ -55,7 +55,7 @@ def test_sensitivities_directionally_correct(sens):
     oap = t.loc["OAP_CATEGORY_100PCT"]
     assert oap["d_lcr"] < 0 and oap["d_nsfr"] < 0 and oap["d_buffer_surplus_binding"] == 0
     assert oap["lcr"] == pytest.approx(base["lcr"] * 0.85, rel=1e-9)  # TNCO scales by 100/85
-    # downgrade notch: only the ILST moves, never favourably
+    # downgrade notch: only the ILST moves, never favorably
     n = t.loc["ILST_DOWNGRADE_+1_NOTCH"]
     assert n["d_lcr"] == 0 and n["d_buffer_surplus_binding"] <= 0
 
@@ -100,5 +100,16 @@ def test_validation_report_and_cli(generated, firm, tmp_path):
         assert chk[cid]["result"] == "PASS", chk[cid]
     assert {"model", "deterministic calculation"} <= {r["classification"] for r in js["inventory"]}
     assert any(f["finding_id"] == "F-ILST-CAL" and f["severity"] == "HIGH" for f in js["findings"])
+    # Decision D-156 (Q-001 option 1): the reporting-entity scope is a standing HIGH finding tied to FND-02,
+    # and the internal findings table (D-155) lists FND-01 and FND-02.
+    ent = [f for f in js["findings"] if f["finding_id"] == "F-ENTITY-SCOPE"]
+    assert len(ent) == 1 and ent[0]["severity"] == "HIGH" and "FND-02" in ent[0]["reference"] and "249.109(a)" in ent[0]["detail"]
+    assert {r["issue_id"] for r in js["internal_findings"]} == {"FND-01", "FND-02"}
+    # Decisions D-159 / D-160 (Q-058 option 3): the buffer concentration test runs on the securities master of the
+    # date; with the limits blank it stays a MEDIUM finding ("limits not approved"), not a pass.
+    bc = [f for f in js["findings"] if f["finding_id"] == "F-BUFFER-CONC"]
+    assert len(bc) == 1 and bc[0]["severity"] == "MEDIUM" and "tested on the securities master" in bc[0]["title"]
+    assert "limits not approved (PLACEHOLDER)" in bc[0]["title"] and "securities master" in bc[0]["detail"] and "D-160" in bc[0]["reference"]
+    assert (out / "validation_internal_findings.csv").exists() and "## 5a. Internal findings" in md
     a = AuditLog(audit_dir)
     assert a.last("VALIDATION_RUN")["actor"] == "validator-2lod" and a.verify_chain().ok

@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[2]
 #: name -> (grain, description)
 TABLES: dict[str, tuple[str, str]] = {
     "table_index": ("table", "This index: every table, its grain, description, source and shape"),
-    "run_info": ("key", "Run identity for the as-of date: run ids, threshold-set version / hash / calibration status, band parameterisation, audit head, disclaimers"),
+    "run_info": ("key", "Run identity for the as-of date: run ids, threshold-set version / hash / calibration status, band parameterization, audit head, disclaimers"),
     "ews_dashboard": ("indicator", "As-of status per indicator: computed status, governed status (beside it), value, prior, rule fired, top driver, explanation and review state"),
     "ews_overall_history": ("date", "Overall EWS state, escalation tier, notification / authority (B.3.6), counts by status, reasons; CFP stage is never declared by the system"),
     "ews_status_history": ("date x indicator", "Tidy indicator status history (computed status, value, prior value, rule fired, top driver)"),
@@ -44,7 +44,7 @@ TABLES: dict[str, tuple[str, str]] = {
     "ews_attribution_asof": ("indicator x lag x dimension x group", "Driver attribution for the as-of date vs t-1 and t-5 (top 5 per dimension, other groups, explicit residual)"),
     "ews_attribution_history": ("date x indicator x lag x dimension x group", "Driver attribution for every flagged / changed indicator-date"),
     "thresholds": ("rule", "Threshold set (illustrative, uncalibrated): rule id, status, kind, metric, operator, value, text"),
-    "governed_status_history": ("date x indicator", "Computed status (never changed) and governed status beside it; active override, expiry, reason code"),
+    "governed_status_history": ("date x indicator", "Computed status (never changed) and governed status beside it; active override, expiry, reason code; override note and CFP trigger flag (D-142)"),
     "explanations_asof": ("indicator", "Explanation drafts for the as-of date: text, label, state, drafter / model id, prompt template version, payload / output hashes, C3 results"),
     "explanations_history": ("date x indicator", "Explanation drafts for every flagged indicator-date"),
     "explanation_checks_summary": ("check", "C3 check failures by check over the explanation history"),
@@ -52,15 +52,18 @@ TABLES: dict[str, tuple[str, str]] = {
     "review_queue_history": ("item", "Review queue items of every date with their state"),
     "review_log": ("audit record", "Sign-off log (B.3.5 fields): REVIEW_DECISION / REVIEW_APPROVAL / OVERRIDE records; synthetic seeds flagged"),
     "ratios_timeseries": ("date", "LCR / NSFR / wSTWF history from the ratio engines"),
-    "band_comparison": ("parameterisation x sample x horizon", "Deposit-baseline band widening before (m=1.00) / after: coverage, exceedances, Kupiec, band width"),
+    "band_comparison": ("parameterization x sample x horizon", "Deposit-baseline band widening before (m=1.00) / after: coverage, exceedances, Kupiec, band width"),
     "backtest_metrics": ("sample x segment x horizon", "Deposit-baseline backtest metrics with the current (widened) bands"),
     "forecast_projection_summary": ("scenario x day", "Forecast roll-forward summary for the as-of date"),
     "ilst_headline": ("scenario x layer", "ILST survival horizon / headline for the as-of date"),
     "ilst_buffer": ("scenario", "ILST liquidity buffer requirement and surplus for the as-of date"),
+    "ilst_buffer_concentration": ("scenario x dimension x group", "Reg YY buffer concentration by issuer group, sector, region and currency (from the date's securities master by default, NOT TESTED without issuer data, PLACEHOLDER when the limit is blank, D-159, D-160)"),
     "daily_run_gates": ("gate", "Gate results of the daily run for the as-of date (input, reconciliation, ratios, forecast, ILST, indicators, attribution, explanations, review queue)"),
+    "limits_asof": ("limit", "252.34(g) limits for the as-of date: metric, limit value, utilization, headroom, status (PLACEHOLDER when blank), approval state, escalation (D-157)"),
+    "limits_ewi_map": ("indicator x limit", "Which early-warning indicator monitors which 252.34(g) limit (config/limits.yaml, D-157)"),
     "audit_summary": ("event type", "Audit-log record counts by event type and the hash-chain verification result"),
     "model_inventory": ("component", "Model inventory (docs/model_inventory.csv): classification, SR 26-2 mapping, owner / validator placeholders, limitations, compensating controls"),
-    "issues_log": ("issue", "Risk issue register (docs/issues_log.csv) incl. the open MRI and interim compensating controls"),
+    "issues_log": ("issue", "Risk issue register (docs/issues_log.csv) incl. the open internal findings and interim compensating controls"),
     "interim_controls": ("control", "Interim compensating controls (docs/interim_controls.csv): IC-01 deposit-baseline band widening"),
     "control_matrix": ("control", "Control matrix (docs/control_matrix.csv)"),
 }
@@ -69,9 +72,12 @@ TABLES: dict[str, tuple[str, str]] = {
 DISCLAIMERS = [
     "Synthetic data: all figures describe a synthetic Category III firm, not a real balance sheet.",
     "EWS thresholds are ILLUSTRATIVE - UNCALIBRATED placeholders, not approved risk tolerances.",
-    "The system never declares a CFP stage; any stage shown was entered by an authorised human (synthetic examples are labelled).",
+    "The system never declares a CFP stage; any stage shown was entered by an authorized human (synthetic examples are labeled).",
     "Explanations are drafts (AI-drafted or template) and are not reviewed until a reviewer acts; they never change numbers or statuses.",
     "Review decisions in the stress window are SYNTHETIC EXAMPLES (details.synthetic = true).",
+    # Counsel register Q-001, owner option 1 (Decision D-156; internal finding FND-02).
+    "Internal early-warning dataset, not an FR 2052a filing: consolidated entity only; subsidiary HQLA / ASF limits (249.22(b)(3), 249.109(a)) "
+    "assumed non-binding (internal finding FND-02).",
 ]
 
 
@@ -86,6 +92,13 @@ def _bool(df: pd.DataFrame, cols: tuple[str, ...]) -> pd.DataFrame:
         if c in df.columns:
             df[c] = df[c].astype(str).str.lower().eq("true")
     return df
+
+
+def _use_limit_setting() -> dict[str, Any]:
+    """The deposit-baseline use-limit setting in force (config/thresholds.yaml, Decision D-158), for the run-info table."""
+    from .ews import status as ST, thresholds as TH
+
+    return ST.use_limit_settings(TH.load().settings)
 
 
 def build_report_tables(as_of: str | dt.date, data_dir: str | Path | None = None, audit_dir: str | Path | None = None,
@@ -115,7 +128,7 @@ def build_report_tables(as_of: str | dt.date, data_dir: str | Path | None = None
 
     status = _csv(ews / "ews_status.csv", dtype=dt_str)
     if status is not None:
-        status = _bool(status, ("flagged", "status_changed"))
+        status = _bool(status, ("flagged", "status_changed", "use_limit_applied", "cfp_trigger_excluded"))
     overall = _csv(ews / "ews_overall.csv", dtype=dt_str)
     att = _csv(ews / "ews_attribution.csv", dtype={**dt_str, "group": str})
     meta = json.loads((ews / "ews_run.json").read_text()) if (ews / "ews_run.json").exists() else {}
@@ -165,7 +178,8 @@ def build_report_tables(as_of: str | dt.date, data_dir: str | Path | None = None
                 s = s.merge(expl[expl["date"] == as_of][["indicator_id", "explanation_state", "label", "explanation_text"]], on="indicator_id", how="left")
             if queue is not None and len(queue):
                 s = s.merge(queue[queue["date"] == as_of][["indicator_id", "item_id", "review_state", "sla_due", "sla_met"]], on="indicator_id", how="left")
-            cols = [c for c in ["date", "indicator_id", "name", "category", "main_category", "source", "computed_status", "governed_status", "override_active",
+            cols = [c for c in ["date", "indicator_id", "name", "category", "main_category", "source", "computed_status", "status_raw", "use_limit_applied",
+                                "cfp_trigger_excluded", "governed_status", "override_active",
                                 "override_expiry", "override_reason_code", "prior_status", "status_changed", "primary_metric", "display", "value", "prior_value",
                                 "rule_fired", "rules_fired", "notes", "top_driver", "top_driver_contribution", "attribution_ref", "explanation_state", "label",
                                 "explanation_text", "item_id", "review_state", "sla_due", "sla_met"] if c in s.columns]
@@ -179,6 +193,7 @@ def build_report_tables(as_of: str | dt.date, data_dir: str | Path | None = None
     put("forecast_projection_summary", _csv(res / "forecast" / as_of / "projection_summary.csv"), f"results/forecast/{as_of}/projection_summary.csv")
     put("ilst_headline", _csv(res / "ilst" / as_of / "ilst_headline.csv"), f"results/ilst/{as_of}/ilst_headline.csv")
     put("ilst_buffer", _csv(res / "ilst" / as_of / "ilst_buffer.csv"), f"results/ilst/{as_of}/ilst_buffer.csv")
+    put("ilst_buffer_concentration", _csv(res / "ilst" / as_of / "ilst_buffer_concentration.csv"), f"results/ilst/{as_of}/ilst_buffer_concentration.csv")
     gp = res / "daily" / as_of / "daily_run_gates.json"
     gates = None
     if gp.exists():
@@ -186,6 +201,13 @@ def build_report_tables(as_of: str | dt.date, data_dir: str | Path | None = None
         gates = pd.DataFrame([{"date": rep["date"], "gate": g["name"], "status": g["status"], "seconds": g["seconds"], "detail": json.dumps(g["detail"], default=str)}
                               for g in rep["gates"]])
     put("daily_run_gates", gates, f"results/daily/{as_of}/daily_run_gates.json")
+
+    # 252.34(g) limits (Decision D-157): the daily run's evaluation, else the ``limits`` command's.
+    lim_src = next((p for p in (res / "daily" / as_of / "limits.csv", res / "limits" / as_of / "limits.csv") if p.exists()), None)
+    put("limits_asof", _csv(lim_src, dtype={"date": str}) if lim_src else None, str(lim_src.relative_to(data)) if lim_src else f"results/daily/{as_of}/limits.csv")
+    from . import limits as LIM
+
+    put("limits_ewi_map", LIM.ewi_map(LIM.load()), "config/limits.yaml")
 
     recs = audit.records()
     chain = audit.verify_chain()
@@ -207,6 +229,7 @@ def build_report_tables(as_of: str | dt.date, data_dir: str | Path | None = None
             ("stress_window_start", meta.get("stress_start")), ("overall_state", ov.get("overall_state")), ("escalation_tier", ov.get("escalation_tier")),
             ("cfp_stage_declared_by_system", "none - the system never declares a CFP stage"),
             ("band_inflation", b.get("band_inflation")), ("band_parameterisation_version", b.get("band_parameterisation_version")),
+            ("baseline_use_limit", json.dumps(_use_limit_setting(), default=str)),
             ("band_parameterisation_status", "interim compensating control / conservative parameterization pending empirical backtesting against actual deposit outflow data"),
             ("audit_head", str(chain)), ("generated_at_utc", dt.datetime.now(dt.timezone.utc).isoformat())]
     info += [(f"disclaimer_{i + 1}", t) for i, t in enumerate(DISCLAIMERS)]

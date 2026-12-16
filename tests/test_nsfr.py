@@ -257,3 +257,90 @@ def test_subsidiary_funding_deduction(firm) -> None:
     """Proves that S.L.7 subsidiary funding is deducted from ASF (§249.109): 1,000 - 70 = 930."""
     s = snap(S_B=[CAPITAL], S_L=[{"product": "S.L.7", "market_value": 70.0, "internal": "N"}])
     assert run(firm, s).asf == pytest.approx(1000.0 - 70.0)  # §249.109 / App VIII T114
+
+
+def test_carrying_value_adjustment_uses_the_referenced_line_amount_field(firm) -> None:
+    """Proves that an S.B.6 on a loan is read from Maturity Amount (the loan line's field), not Market Value (D-148)."""
+    # Maturity Amount 50, Market Value 70: the I.U.6 line aggregates Maturity Amount -> RSF 0.85 x (1000 + 50) = 892.5 (not 0.85 x 1070).
+    sb = [CAPITAL, {"product": "S.B.6", "maturity_amount": 50.0, "market_value": 70.0, "maturity_bucket": ">2 Yr <= 3 Yr", "internal": "N",
+                    "collection_reference": "I.U", "product_reference": "I.U.6", "counterparty": CP_NFC, "risk_weight": 1.0}]
+    r = run(firm, snap(S_B=sb, I_U=[loan("I.U.6", CP_NFC, 1000.0, ">2 Yr <= 3 Yr", 1.0)]))
+    assert r.rsf_lines_total == pytest.approx(892.5)
+
+
+def test_unmatched_asset_increase_takes_100_percent_rsf(firm) -> None:
+    """Proves that an S.B.6 asset increase that reaches no RSF line takes the 100% residual factor of §249.106(a)(7) (D-148)."""
+    # The I.U.6 adjustment has no risk weight, so no I.U.6 line matches: +40 x 100% = 40 RSF.
+    sb = [CAPITAL, {"product": "S.B.6", "maturity_amount": 40.0, "maturity_bucket": ">2 Yr <= 3 Yr", "internal": "N",
+                    "collection_reference": "I.U", "product_reference": "I.U.6", "counterparty": CP_NFC}]
+    r = run(firm, snap(S_B=sb))
+    assert r.rsf_lines_total == pytest.approx(40.0)
+    assert {"ADJUSTMENT_UNMATCHED", "ADJUSTMENT_FALLBACK"} <= {f.code for f in r.findings}
+    assert r.records.loc[r.records["record_id"] == "S.B-T002", "rule_id"].tolist() == ["ADJ-FB-ASSET-INCREASE+S.B.6"]
+
+
+def test_unroutable_adjustment_fallback_cases() -> None:
+    """Proves the four fallback cases: asset increase 100% RSF, liability increase 0% ASF, asset decrease excluded, liability decrease -100% ASF (D-148)."""
+    import pandas as pd
+
+    def rec(amt: float) -> pd.Series:
+        return pd.Series({"record_id": "X", "product": "S.B.6", "maturity_amount": amt, "market_value": float("nan"), "currency": "USD"})
+
+    f: list = []
+    up = nsfr._adjustment_fallback(rec(40.0), "asset", f)
+    assert (up["component"], up["weighted_amount"]) == ("RSF", pytest.approx(40.0))
+    li = nsfr._adjustment_fallback(rec(30.0), "liability", f)
+    assert (li["component"], li["weighted_amount"]) == ("ASF", pytest.approx(0.0))
+    assert nsfr._adjustment_fallback(rec(-20.0), "asset", f) is None
+    dn = nsfr._adjustment_fallback(rec(-25.0), "unknown", f)  # unknown side, decrease: treated as a liability, ASF -25 x 100% = -25
+    assert (dn["component"], dn["weighted_amount"]) == ("ASF", pytest.approx(-25.0))
+    # Both fields reported: the larger in size is used (-50, not 30).
+    both = pd.Series({"record_id": "Y", "product": "S.B.6", "maturity_amount": 30.0, "market_value": -50.0, "currency": "USD"})
+    assert nsfr._fallback_amount(both) == -50.0
+
+
+def _unsettled_sale(cp: str, amt: float, fsb: str) -> dict:
+    """An unsettled regular-way sale (O.S.8): a trade date receivable of ``amt`` from ``cp``."""
+    return {"product": "O.S.8", "sub_product": "Unsettled - Regular Way", "maturity_amount": amt, "forward_start_amount": amt, "forward_start_bucket": fsb,
+            "maturity_bucket": "Day 2", "collateral_class": "A-1-Q", "collateral_value": amt, "treasury_control": "Y", "internal": "N",
+            "settlement": "Bilateral", "rehypothecated": "N", "counterparty": cp}
+
+
+def test_failed_trade_date_receivables_are_aged_fails(firm) -> None:
+    """Proves that Open (failed) trade date receivables take 15% (FSE) / 50% (other) RSF and on-time ones 0% (§249.106(a)(1)(v), D-149)."""
+    # Bank 100 failed -> 0.15 x 100 = 15; corporate 100 failed -> 0.50 x 100 = 50; bank 100 settling day 2 -> 0. RSF lines 65.
+    s = snap(S_B=[CAPITAL], O_S=[_unsettled_sale(CP_FSE, 100.0, "Open"), _unsettled_sale(CP_NFC, 100.0, "Open"), _unsettled_sale(CP_FSE, 100.0, "Day 1")])
+    r = run(firm, s)
+    t53 = r.records[r.records["rule_id"].str.startswith("NSFR-053")]
+    assert t53["weighted_usd"].sum() == pytest.approx(65.0)
+    assert "AGED_FAIL_RECEIVABLES" in {f.code for f in r.findings} and "FAILED_TRADES_AS_TRADE_DATE" not in {f.code for f in r.findings}
+    off = run(firm, s, options=nsfr.NsfrOptions(aged_fail_receivables=False))
+    assert off.records.loc[off.records["rule_id"].str.startswith("NSFR-053"), "weighted_usd"].sum() == pytest.approx(0.0)
+    assert "FAILED_TRADES_AS_TRADE_DATE" in {f.code for f in off.findings}
+
+
+def test_open_brokered_retail_deposit_is_not_assumed_transactional(firm) -> None:
+    """Proves that an Open non-reciprocal brokered retail deposit gets 0% ASF (§249.104(e)(2)) and a 6-12 month one keeps 50% (D-150)."""
+    # O.D.8 retail Open 100 -> 0; O.D.8 retail 200 at 180-270 days -> 0.50 x 200 = 100. ASF = capital 1000 + 100 = 1100.
+    s = snap(S_B=[CAPITAL], O_D=[dep("O.D.8", "Retail", 100.0, "Open"), dep("O.D.8", "Retail", 200.0, "180 - 270 Days")])
+    r = run(firm, s)
+    assert r.asf == pytest.approx(1100.0)
+    assert "OPEN_BROKERED_RETAIL_NOT_TRANSACTIONAL" in {f.code for f in r.findings}
+    # App VIII proxy (Open = transactional): 1000 + 0.50 x 100 + 100 = 1150.
+    assert run(firm, s, options=nsfr.NsfrOptions(open_brokered_retail_is_transactional=True)).asf == pytest.approx(1150.0)
+
+
+def test_open_fund_shares_read_as_perpetual(firm) -> None:
+    """Proves that an Open non-HQLA mutual fund holding (E-7) takes 85% RSF (perpetual reading) and a 6-month one keeps 50% (D-151)."""
+    # E-7 Open 100 -> 0.85 x 100 = 85; E-7 at 91-120 days 100 -> 0.50 x 100 = 50. RSF lines 135 (before the 85% adjustment percentage).
+    s = snap(S_B=[CAPITAL], I_A=[ia("I.A.1", 100.0, "E-7", "Open"), ia("I.A.1", 100.0, "E-7", "91 - 120 Days")])
+    r = run(firm, s)
+    assert r.rsf_lines_total == pytest.approx(135.0)
+    assert "OPEN_FUND_EQUITY_PERPETUAL" in {f.code for f in r.findings}
+    assert run(firm, s, options=nsfr.NsfrOptions(open_fund_equity_is_perpetual=False)).rsf_lines_total == pytest.approx(100.0)
+
+
+def test_margin_asset_factor_defaults_unknown_maturity_non_hqla_to_85_percent() -> None:
+    """Proves that posted margin takes its asset's factor by class: cash 0%, L2A 15%, non-HQLA debt of unknown maturity 85%, loans 100% (D-61, D-152)."""
+    # Excess VM of 100 in each class: A-0-Q (cash) -> 0; G-2-Q (L2A) -> 15; IG-3 (non-HQLA corporate debt) -> 85; L-1 (loans) -> 100.
+    assert [100 * nsfr.asset_rsf_factor(c) for c in ("A-0-Q", "G-2-Q", "IG-3", "L-1")] == pytest.approx([0.0, 15.0, 85.0, 100.0])

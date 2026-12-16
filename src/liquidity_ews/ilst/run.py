@@ -13,7 +13,7 @@ Plain-English summary:
 Regulatory basis:
     12 CFR 252.35 (BHC) / 252.157 (IHC); 12 CFR 252.34(c)(6) and
     252.35(a)(7)(ii) for the approval note on illustrative parameters
-    (Decision D-80); Decisions D-81, D-82 (collateral release not modelled),
+    (Decision D-80); Decisions D-81, D-82 (collateral release not modeled),
     D-88 (PRE / POST never blended).
 
 How it fits:
@@ -29,12 +29,13 @@ Outputs:
 are the CSV outputs (and step-4 workbook tables):
 
 * ``ilst_summary`` - per scenario and layer: survival horizon, net stressed
-  outflow / closing position / monetisation at each planning horizon;
+  outflow / closing position / monetization at each planning horizon;
 * ``ilst_waterfall`` - per scenario, layer and horizon: opening liquidity ->
-  contractual -> each behavioural shock -> [management actions] -> monetisation
+  contractual -> each behavioral shock -> [management actions] -> monetization
   -> closing position (sums exactly to the closing position);
 * ``ilst_daily`` - the daily cumulative waterfall, day 0..365;
 * ``ilst_buffer`` / ``ilst_buffer_assets`` - Reg YY buffer requirement;
+* ``ilst_buffer_concentration`` - issuer group, sector, region and currency concentration tests of the buffer (Decision D-159);
 * ``ilst_reverse_stress`` - breaking-point multipliers (when requested);
 * ``ilst_contributions`` - per record and module, cumulative flows through each
   horizon (lineage from a waterfall line back to records);
@@ -58,7 +59,7 @@ from ..controls.audit import AuditLog, hash_frames
 from . import buffer as B
 from . import reverse as R
 from .engine import POST, PRE, ScenarioRun, run_scenario
-from .inputs import IlstInputs, build_inputs
+from .inputs import IlstInputs, build_inputs, payment_services_exclusions
 from .schema import IlstConfig
 
 ILLUSTRATIVE_NOTE = ("All ILST shock parameters, haircuts, daily caps, management-action capacities and thresholds are ILLUSTRATIVE "
@@ -66,7 +67,7 @@ ILLUSTRATIVE_NOTE = ("All ILST shock parameters, haircuts, daily caps, managemen
 
 
 # Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
-# behaviour) making the class a dataclass (a simple named container for related fields).
+# behavior) making the class a dataclass (a simple named container for related fields).
 @dataclass
 class IlstRunResult:
     """Everything one ILST run produced. ``runs`` is keyed by (scenario id, layer), e.g. ("COMBINED", "PRE")."""
@@ -117,7 +118,7 @@ class IlstRunResult:
         return rec[cols]
 
     def frames(self) -> dict[str, pd.DataFrame]:
-        """All result tables of the run, keyed by output name (headline, summary, waterfall, daily, detail, monetisation, configuration)."""
+        """All result tables of the run, keyed by output name (headline, summary, waterfall, daily, detail, monetization, configuration)."""
         wf = pd.concat([r.waterfall() for r in self.runs.values()], ignore_index=True)
         daily = pd.concat([r.daily() for r in self.runs.values()], ignore_index=True)
         det = [r.detail for r in self.runs.values() if r.detail is not None]
@@ -130,6 +131,7 @@ class IlstRunResult:
             "ilst_daily": daily,
             "ilst_buffer": self.buffer["by_scenario"].assign(as_of=self.as_of, binding=lambda d: d["scenario"] == self.buffer["binding_scenario"]),
             "ilst_buffer_assets": self.buffer["assets"],
+            "ilst_buffer_concentration": self.buffer["concentration"],
             "ilst_monetisation": mon,
             "ilst_record_map": self.record_map(),
             "ilst_findings": findings_frame(self.findings),
@@ -144,11 +146,18 @@ class IlstRunResult:
 
 def run_ilst(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, cfg: IlstConfig, scenarios: list[str] | None = None,
              layers: tuple[str, ...] = (PRE, POST), reverse: bool = False, detail: bool = True, as_of: str | None = None,
-             snapshot_hash: str | None = None, target_days: int | None = None, inputs: IlstInputs | None = None) -> IlstRunResult:
-    """Run the ILST for one date (see the module docstring)."""
+             snapshot_hash: str | None = None, target_days: int | None = None, inputs: IlstInputs | None = None,
+             data_dir: Any = None) -> IlstRunResult:
+    """Run the ILST for one date (see the module docstring).
+
+    ``data_dir`` is the folder the snapshot was read from; the buffer
+    concentration test uses it to find the date's securities master
+    (Decision D-160). Without it that test reads NOT TESTED.
+    """
     as_of = as_of or str(firm.as_of_date)
     st = cfg.settings.data
-    inp = inputs or build_inputs(snapshot, firm, st["asset_classes"], st["buffer"]["include_pledged_undrawn_hqla"], as_of, snapshot_hash)
+    inp = inputs or build_inputs(snapshot, firm, st["asset_classes"], st["buffer"]["include_pledged_undrawn_hqla"], as_of, snapshot_hash,
+                                 payment_services_exclusions(st["buffer"]), data_dir=data_dir)
     sids = scenarios or cfg.scenario_ids()
     # Step 1: fail early on an unknown scenario id (``cfg.scenario`` raises).
     for s in sids:
@@ -169,7 +178,7 @@ def run_ilst(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, cfg: IlstCo
     if not exc.empty:
         findings.append(Finding("info", "ILST_EXCLUDED_RECORDS", f"{len(exc)} flow-table records not on the ILST ladder (Appendix V double counts, non-cash exchanges, consolidated intragroup); see ilst_record_map",
                                 float(exc["amount_usd"].sum()), "D-70; D-81"))
-    findings.append(Finding("assumption", "ILST_COLLATERAL_RELEASE", "collateral released by secured funding that is not rolled is not added back to monetisable HQLA (conservative)", None, "D-82"))
+    findings.append(Finding("assumption", "ILST_COLLATERAL_RELEASE", "collateral released by secured funding that is not rolled is not added back to monetizable HQLA (conservative)", None, "D-82"))
     findings += buf["findings"]
     # Step 5: breaches for the audit log: survival below ``survival_target_days`` (settings.yaml) and any buffer shortfall.
     target = int(target_days if target_days is not None else st["survival_target_days"])
@@ -178,10 +187,16 @@ def run_ilst(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, cfg: IlstCo
         if r.wall_day is not None and r.wall_day < target:
             breaches.append({"indicator_id": f"ILST.{s}.{lay}.survival_horizon", "value": r.wall_day, "threshold": target,
                              "rule": f"survival horizon {r.wall_day} days < target {target} days ({lay}-action)"})
+    # A buffer shortfall is a regulatory-minimum BREACH and CFP trigger on approved parameters;
+    # on illustrative (DRAFT) parameters it is recorded as RED for assessment (Decision D-142).
+    approved = cfg.parameters_approved()
     for row in buf["by_scenario"].itertuples(index=False):
         if row.surplus < 0:
             breaches.append({"indicator_id": f"ILST.{row.scenario}.buffer_surplus", "value": row.surplus, "threshold": 0.0,
-                             "rule": f"Reg YY buffer shortfall {row.surplus:,.1f} (need {row.need:,.1f} > buffer {row.buffer:,.1f})"})
+                             "severity": "BREACH" if approved else "RED",
+                             "rule": f"Reg YY buffer shortfall {row.surplus:,.1f} (need {row.need:,.1f} > buffer {row.buffer:,.1f}); "
+                                     + ("regulatory minimum, CFP trigger (252.35(b)(1); 252.34(f)(2)(i)(C))" if approved
+                                        else "ILST parameters illustrative: assess as a CFP trigger (252.34(f)(2)(i)(C); D-142)")})
     return IlstRunResult(str(uuid.uuid4()), as_of, buf["regime"], cfg, inp, runs, buf, rev, findings, breaches)
 
 
@@ -200,5 +215,5 @@ def log_run(res: IlstRunResult, audit: AuditLog, actor: str | None = None, reaso
         actor=actor, details={"regime": res.regime, "headline": hl.to_dict("records"), "binding_scenario": res.buffer["binding_scenario"],
                               "buffer_surplus": res.buffer["surplus"], "reverse_stress": res.reverse is not None, "n_breaches": len(res.breaches)}))
     for b in res.breaches:
-        out.append(audit.record_breach(b["indicator_id"], b["value"], b["threshold"], b["rule"], res.as_of, res.run_id))
+        out.append(audit.record_breach(b["indicator_id"], b["value"], b["threshold"], b["rule"], res.as_of, res.run_id, b.get("severity", "BREACH")))
     return out

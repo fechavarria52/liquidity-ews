@@ -4,7 +4,7 @@ Why it matters to a reviewer:
     The deposit forecast bands were widened as an interim compensating control
     (IC-01, Decision D-104). These tests check the widening is exactly the stated
     formula, that it improves coverage, that the change is in the audit log, and
-    that the governance registers (model inventory, issues log with the open MRI)
+    that the governance registers (model inventory, issues log with the open internal finding FND-01)
     say the same thing everywhere.
 """
 
@@ -100,13 +100,15 @@ def test_inventory_csv_required_entries():
     assert by["owner"].str.contains("to be assigned").all()
 
 
-def test_issues_csv_has_open_mri_and_interim_control():
-    """Proves that the issues log carries MRI-01 as an OPEN HIGH Material Risk Issue and the IC-01 interim control."""
+def test_issues_csv_has_open_internal_finding_and_interim_control():
+    """Proves that the issues log carries FND-01 as an OPEN HIGH internal finding and the IC-01 interim control."""
     iss = pd.read_csv(DOCS / "issues_log.csv").set_index("issue_id")
-    mri = iss.loc["MRI-01"]
-    assert mri["status"] == "OPEN" and mri["type"].startswith("Material Risk Issue") and mri["severity"] == "HIGH"
-    assert "requires structural separation before production sign-off" in mri["description"]
-    assert mri["remediation_plan"] and mri["target_date"] and "to be assigned" in mri["owner"]
+    fnd = iss.loc["FND-01"]
+    assert fnd["status"] == "OPEN" and fnd["type"].startswith("Internal finding") and fnd["severity"] == "HIGH"
+    assert "requires structural separation before production sign-off" in fnd["description"]
+    assert fnd["remediation_plan"] and fnd["target_date"] and "to be assigned" in fnd["owner"]
+    # Decision D-155: MRA / MRIA are examiner terms, so no self-identified issue may carry them or "MRI".
+    assert not iss.index.str.startswith(("MRI", "MRA")).any() and not iss["type"].str.contains("Material Risk Issue").any()
     assert BC.INTERIM_CONTROL_LABEL in iss.loc["ISS-04", "compensating_controls"] and "IC-01" in iss.loc["ISS-04", "compensating_controls"]
     titles = " ".join(iss["title"]).lower()
     for t in ("ilst parameters uncalibrated", "buffer sensitivity to deposit run-off", "tamper-evident, not tamper-proof", "self-declared identities"):
@@ -115,8 +117,23 @@ def test_issues_csv_has_open_mri_and_interim_control():
     assert ic.loc["IC-01", "linked_issue"] == "ISS-04" and ic.loc["IC-01", "label"] == BC.INTERIM_CONTROL_LABEL
 
 
-def test_ai_caveat_mri_and_interim_control_text_present_in_docs():
-    """Proves that the AI scope caveat, MRI and interim control text appear word for word in the governance documents."""
+def test_entity_scope_finding_is_open_and_shown_everywhere():
+    """Proves that the Q-001 policy position is a standing OPEN finding FND-02 in the issues log, the docs and the report-table disclaimers."""
+    from liquidity_ews.report_tables import DISCLAIMERS
+
+    iss = pd.read_csv(DOCS / "issues_log.csv").set_index("issue_id")
+    f2 = iss.loc["FND-02"]
+    assert f2["status"].startswith("OPEN") and f2["type"] == "Internal finding" and f2["severity"] == "HIGH"
+    for cite in ("249.22(b)(3)", "249.109(a)", "249.22(b)(4)", "F-A-09", "not a filing", "treated as nil unless transferability"):
+        assert cite in f2["description"], cite
+    assert "option 3" in f2["remediation_plan"]
+    assert REG.ENTITY_FINDING_TEXT in (DOCS / "issues_log.md").read_text()
+    assert any("FND-02" in d and "not an FR 2052a filing" in d for d in DISCLAIMERS)
+    assert "FND-02" in REG.inventory().set_index("inventory_id").loc["MI-01", "linked_issues"]
+
+
+def test_ai_caveat_finding_and_interim_control_text_present_in_docs():
+    """Proves that the AI scope caveat, internal finding FND-01 and interim control text appear word for word in the governance documents."""
     for f in ("model_inventory.md", "control_matrix.md"):
         t = (DOCS / f).read_text()
         assert REG.AI_SCOPE_CAVEAT in t, f
@@ -124,9 +141,9 @@ def test_ai_caveat_mri_and_interim_control_text_present_in_docs():
         t = (DOCS / f).read_text()
         assert BC.INTERIM_CONTROL_LABEL in t, f
     for f in ("issues_log.md", "control_matrix.md", "methodology.md"):
-        assert REG.MRI_TEXT in (DOCS / f).read_text(), f
+        assert REG.FINDING_TEXT in (DOCS / f).read_text(), f
     readme = (ROOT / "README.md").read_text()
-    assert REG.AI_SCOPE_CAVEAT in readme and REG.MRI_TEXT in readme and "IC-01" in readme and BC.INTERIM_CONTROL_LABEL in readme
+    assert REG.AI_SCOPE_CAVEAT in readme and REG.FINDING_TEXT in readme and "IC-01" in readme and BC.INTERIM_CONTROL_LABEL in readme
     assert "SR 10-6" in (DOCS / "model_inventory.md").read_text()
     # the CSVs are exactly what the registers produce
     for name, df in (("model_inventory.csv", REG.inventory()), ("issues_log.csv", REG.issues())):
@@ -134,18 +151,18 @@ def test_ai_caveat_mri_and_interim_control_text_present_in_docs():
         pd.testing.assert_frame_equal(disk.astype(str), df.astype(str), check_dtype=False)
 
 
-def test_validation_report_shows_mri_and_interim_control():
-    """Proves that the validation report shows the MRI and the interim control."""
+def test_validation_report_shows_internal_finding_and_interim_control():
+    """Proves that the validation report shows internal finding FND-01 and the interim control."""
     from liquidity_ews.validation import report as VR
 
     rep = {"title": "t", "as_of": "d", "generated_at": "g", "code_version": "c", "snapshot_sha256": "s", "ilst_config_hash": "h", "illustrative_note": "n",
            "scope": "x", "inventory": pd.DataFrame(VR.INVENTORY, columns=["component", "module", "classification", "rationale"]),
            "summary": {"checks": 0, "passed": 0, "failed": 0, "info": 0}, "tolerances": {}, "checks": pd.DataFrame(columns=["check_id", "category", "description", "metric", "value", "tolerance", "result", "evidence"]),
            "base_metrics": {"lcr": 1.0, "nsfr": 1.0}, "sensitivities": pd.DataFrame(columns=["sensitivity"]), "findings": pd.DataFrame(columns=["finding_id", "severity", "title", "detail", "reference", "status"]),
-           "mri": REG.issues()[REG.issues()["issue_id"] == "MRI-01"], "interim_controls": REG.INTERIM_CONTROLS, "ai_scope_caveat": REG.AI_SCOPE_CAVEAT,
+           "internal_findings": REG.issues()[REG.issues()["issue_id"] == "FND-01"], "interim_controls": REG.INTERIM_CONTROLS, "ai_scope_caveat": REG.AI_SCOPE_CAVEAT,
            "outcomes": pd.DataFrame(columns=["segment", "sample", "horizon", "n_banded", "mape", "bias", "coverage", "exceed_rate", "kupiec_pvalue", "escalate"]),
            "limitations": pd.DataFrame(), "sign_off": {}}
     md = VR.to_markdown(rep)
-    assert "## 5a. Material Risk Issues (MRI) and interim compensating controls" in md
-    assert "MRI-01" in md and "IC-01" in md and BC.INTERIM_CONTROL_LABEL in md and "footnote 3" in md
+    assert "## 5a. Internal findings and interim compensating controls" in md
+    assert "FND-01" in md and "MRI" not in md and "IC-01" in md and BC.INTERIM_CONTROL_LABEL in md and "footnote 3" in md
     assert any("generative AI" in r[2] for r in VR.INVENTORY)

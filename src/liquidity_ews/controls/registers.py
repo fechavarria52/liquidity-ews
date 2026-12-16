@@ -1,17 +1,18 @@
-"""Hold the governance registers (step 4): model inventory, risk issue register (incl. the open MRI) and interim compensating controls.
+"""Hold the governance registers (step 4): model inventory, risk issue register (incl. the open internal findings) and interim compensating controls.
 
 Plain-English summary:
     The registers are tables of governance facts (which components are
     models, which issues are open, which interim controls apply). They are
     kept here, in one place, and written out to ``docs/`` and the workbook,
-    so the wording is identical everywhere. MRI = material risk issue; IC =
-    interim (compensating) control.
+    so the wording is identical everywhere. FND = internal finding (an issue
+    the firm identified itself; MRA and MRIA are examiner terms and are not
+    used for it, Decision D-155); IC = interim (compensating) control.
 
 How it fits:
     Read by the validation report, the workbook tables and the ``registers``
     output; ``write_csvs`` produces the CSV copies in ``docs/``.
 
-Background: model inventory, risk issue register (incl. the open MRI) and interim
+Background: model inventory, risk issue register (incl. the open internal findings) and interim
 compensating controls - one source for docs/model_inventory.{md,csv}, docs/issues_log.{md,csv}, the
 validation report and the workbook tables, so the statements are worded identically everywhere.
 
@@ -34,21 +35,44 @@ AI_SCOPE_CAVEAT = (
     "(1) no write path - the drafter receives a JSON string and returns text that is stored only in an explanation text field; no code path "
     "leads from a draft to any number, status, threshold or assumption; (2) automated C3 checks on every draft (numbers match the payload "
     "within rounding, status words equal the stored status, only listed drivers are named, mandatory label, no CFP / approval "
-    "recommendation); (3) human approval of every output - each draft is labelled \"AI-drafted; not reviewed\" until a reviewer acknowledges "
+    "recommendation); (3) human approval of every output - each draft is labeled \"AI-drafted; not reviewed\" until a reviewer acknowledges "
     "or edits it, and RED / BREACH items also need 2nd-line approval; (4) logging - model id, prompt template version, payload hash, output "
     "hash and check results go to the hash-chained audit log; (5) template fallback - a failed draft is marked \"explanation unavailable\" "
-    "and the deterministic template / manual path is used; (6) input minimisation - an allow-listed payload with no record-level or "
+    "and the deterministic template / manual path is used; (6) input minimization - an allow-listed payload with no record-level or "
     "counterparty-level data."
 )
 
-MRI_ID = "MRI-01"
-MRI_TITLE = "Shared 1LoD / 2LoD code base"
-MRI_TEXT = ("The validation module (2nd line) and the first-line engines share one repository, one code base and one author; this "
-            "requires structural separation before production sign-off.")
+# Internal finding FND-01 (formerly "MRI-01"; renamed by Decision D-155 because MRA and MRIA
+# are examiner terms, not labels for an issue the firm raised itself).
+FINDING_ID = "FND-01"
+FINDING_TYPE = "Internal finding"
+FINDING_TITLE = "Shared 1LoD / 2LoD code base"
+FINDING_TEXT = ("The validation module (2nd line) and the first-line engines share one repository, one code base and one author; this "
+                "requires structural separation before production sign-off.")
+
+# Internal finding FND-02: reporting-entity scope (counsel register Q-001, owner option 1,
+# Decision D-156). A standing finding: it stays OPEN until the reporting-entity dimension
+# (Q-001 option 3) is built.
+ENTITY_FINDING_ID = "FND-02"
+ENTITY_FINDING_TITLE = "Consolidated-only dataset: subsidiary HQLA / ASF limits assumed non-binding; not a filing"
+ENTITY_FINDING_TEXT = (
+    "Policy position (D-156): HQLA and ASF that a consolidated subsidiary holds above its own needs are treated as nil unless "
+    "transferability to the top-tier entity is evidenced. The engine cannot apply this yet, because the data has one consolidated "
+    "reporting entity and no subsidiary net cash outflows or RSF, so the consolidated LCR and NSFR assume that the HQLA limit of "
+    "12 CFR 249.22(b)(3) and the ASF limit of 249.109(a) do not bind; the foreign-subsidiary HQLA limit of 249.22(b)(4) is not applied "
+    "either (2LOD audit finding F-A-09, open). The FR 2052a dataset is an internal early-warning dataset, not a filing: no parent-only "
+    "or material-entity submission is produced.")
 
 INTERIM_CONTROL_ID = "IC-01"
-INTERIM_CONTROL_TEXT = (f"Deposit-baseline band widening (forecast.yaml baseline.band_inflation = 1.25, parameterisation BL-2026.12-v2-conservative): "
+INTERIM_CONTROL_TEXT = (f"Deposit-baseline band widening (forecast.yaml baseline.band_inflation = 1.25, parameterization BL-2026.12-v2-conservative): "
                         f"{INTERIM_CONTROL_LABEL}.")
+
+# Interim control IC-02: the deposit-baseline use limit (counsel register Q-067, owner option 3,
+# Decision D-158), a limit on model use while the backtest fails, beside the IC-01 band widening.
+USE_LIMIT_CONTROL_ID = "IC-02"
+USE_LIMIT_CONTROL_TEXT = ("Deposit-baseline use limit (config/thresholds.yaml settings.baseline_use_limit, user setting, default enabled, cap AMBER): "
+                          "a status driven only by the baseline band rules of EWI-09 / EWI-11 is capped and excluded from CFP-trigger logic while "
+                          "the Kupiec backtest rejects; raw and capped statuses are both shown and logged (USE_LIMIT_APPLIED).")
 
 OWNER = "[owner - to be assigned]"
 VALIDATOR = "[independent validator - to be assigned]"
@@ -67,27 +91,27 @@ INVENTORY: list[dict[str, str]] = [
     {"inventory_id": "MI-01", "component": "LCR calculation engine (12 CFR 249 Subparts C-D)", "module": "liquidity_ews.lcr", "classification": "deterministic calculation",
      "sr26_2_mapping": SR26_EXCL, "sr10_6_anchor": "para 12 (liquid asset coverage ratios, target unencumbered liquid asset reserves); para 41-42 (internal controls, independent review)",
      "status": "IN USE (prototype, synthetic data)", "limitations": "Reported S.L.6 comparison not possible (not generated); App VI/VIII judgments in decisions.md",
-     "compensating_controls": "Reconciliation control ($0.01, blocks publication); lineage trace; unit tests with hand-computed values", "linked_issues": "ISS-08"},
+     "compensating_controls": "Reconciliation control ($0.01, blocks publication); lineage trace; unit tests with hand-computed values", "linked_issues": "ISS-08; " + ENTITY_FINDING_ID},
     {"inventory_id": "MI-02", "component": "NSFR calculation engine (12 CFR 249 Subparts K-L)", "module": "liquidity_ews.nsfr", "classification": "deterministic calculation",
      "sr26_2_mapping": SR26_EXCL, "sr10_6_anchor": "para 12 (funding concentrations, unstable-liability measures); para 41-42", "status": "IN USE (prototype, synthetic data)",
-     "limitations": "Reported S.L.10 comparison not possible (not generated)", "compensating_controls": "Reconciliation control; lineage trace; unit tests", "linked_issues": "ISS-08"},
+     "limitations": "Reported S.L.10 comparison not possible (not generated)", "compensating_controls": "Reconciliation control; lineage trace; unit tests", "linked_issues": "ISS-08; " + ENTITY_FINDING_ID},
     {"inventory_id": "MI-03", "component": "wSTWF engine (FR Y-15) and category determination", "module": "liquidity_ews.stwf", "classification": "deterministic calculation",
      "sr26_2_mapping": SR26_EXCL, "sr10_6_anchor": "para 25-28 (funding diversification)", "status": "IN USE (prototype)", "limitations": "Daily proxy of a quarterly average",
      "compensating_controls": "EWI-14 monitors the proxy against the next category threshold", "linked_issues": ""},
     {"inventory_id": "MI-04", "component": "Mapping-rule evaluator and contractual cash-flow ladder", "module": "liquidity_ews.rules; liquidity_ews.forecast.ladder",
      "classification": "deterministic calculation", "sr26_2_mapping": SR26_EXCL, "sr10_6_anchor": "para 12 (cash-flow projections, mismatches / gaps); para 15 (time buckets)",
      "status": "IN USE (prototype)", "limitations": "Range buckets spread evenly (convention)", "compensating_controls": "Ladder-vs-table reconciliation; rule tests", "linked_issues": ""},
-    {"inventory_id": "MI-05", "component": "Behavioural run-off assumptions and roll-forward projection (BAU, REG_STRESS)", "module": "liquidity_ews.forecast.projection / assumptions",
+    {"inventory_id": "MI-05", "component": "Behavioral run-off assumptions and roll-forward projection (BAU, REG_STRESS)", "module": "liquidity_ews.forecast.projection / assumptions",
      "classification": "model", "sr26_2_mapping": SR26_MODEL,
-     "sr10_6_anchor": "para 15 (behavioural assumptions, e.g. for retail and brokered deposits, reasonable, documented and periodically approved); para 12 (cash-flow projections)",
+     "sr10_6_anchor": "para 15 (behavioral assumptions, e.g. for retail and brokered deposits, reasonable, documented and periodically approved); para 12 (cash-flow projections)",
      "status": "IN USE - illustrative, uncalibrated", "limitations": "Run-off rates are assumptions, not estimated from deposit outflow history; BAU roll-forward is flat by construction (D-75)",
      "compensating_controls": "Assumption files hashed and change-logged (ASSUMPTION_CHANGE); sensitivity analysis in the validation report", "linked_issues": "ISS-03; ISS-04"},
     {"inventory_id": "MI-06", "component": "Deposit baseline forecast (median + EWMA drift, empirical bands)", "module": "liquidity_ews.forecast.baseline / band_calibration",
      "classification": "model", "sr26_2_mapping": SR26_MODEL,
-     "sr10_6_anchor": "para 15 (behavioural deposit assumptions documented and periodically approved); para 35 (early-warning indicators)",
+     "sr10_6_anchor": "para 15 (behavioral deposit assumptions documented and periodically approved); para 35 (early-warning indicators)",
      "status": "IN USE with interim compensating control IC-01", "limitations": "Bands fitted in-sample on synthetic history; Kupiec still rejects at 1/5/20 days, now in the conservative direction (too few exceedances)",
-     "compensating_controls": f"{INTERIM_CONTROL_ID}: {INTERIM_CONTROL_TEXT}", "linked_issues": "ISS-04"},
-    {"inventory_id": "MI-07", "component": "ILST behavioural shock modules, monetisation and management actions (Reg YY 252.35)", "module": "liquidity_ews.ilst",
+     "compensating_controls": f"{INTERIM_CONTROL_ID}: {INTERIM_CONTROL_TEXT} {USE_LIMIT_CONTROL_ID}: {USE_LIMIT_CONTROL_TEXT}", "linked_issues": "ISS-04"},
+    {"inventory_id": "MI-07", "component": "ILST behavioral shock modules, monetization and management actions (Reg YY 252.35)", "module": "liquidity_ews.ilst",
      "classification": "model", "sr26_2_mapping": SR26_MODEL,
      "sr10_6_anchor": "para 12 (target amounts of unencumbered liquid asset reserves); para 17 (horizons intraday to beyond one year); stress-testing paragraphs of SR 10-6 not recorded in spec 04 - UNVERIFIED",
      "status": "IN USE - illustrative, uncalibrated", "limitations": "No empirical calibration or outcomes analysis possible (no observed stress outflows)",
@@ -118,8 +142,8 @@ INVENTORY: list[dict[str, str]] = [
     {"inventory_id": "MI-14", "component": "Daily-run orchestration, CLI, report tables", "module": "liquidity_ews.daily; cli; report_tables", "classification": "tool", "sr26_2_mapping": SR26_TOOL,
      "sr10_6_anchor": "para 13 (reporting frequency)", "status": "IN USE", "limitations": "No scheduler", "compensating_controls": "Gates stop the run; gate report logged", "linked_issues": ""},
     {"inventory_id": "MI-15", "component": "Model validation module (2LoD challenge)", "module": "liquidity_ews.validation", "classification": "tool (validation)", "sr26_2_mapping": SR26_TOOL,
-     "sr10_6_anchor": "para 42 (independent party regularly reviews)", "status": "IN USE - NOT INDEPENDENT", "limitations": MRI_TEXT,
-     "compensating_controls": "Separate Decimal re-aggregation path; reads no first-line outputs", "linked_issues": "MRI-01"},
+     "sr10_6_anchor": "para 42 (independent party regularly reviews)", "status": "IN USE - NOT INDEPENDENT", "limitations": FINDING_TEXT,
+     "compensating_controls": "Separate Decimal re-aggregation path; reads no first-line outputs", "linked_issues": FINDING_ID},
     {"inventory_id": "MI-16", "component": "Synthetic data generator", "module": "liquidity_ews.synth", "classification": "tool", "sr26_2_mapping": SR26_TOOL, "sr10_6_anchor": "-",
      "status": "TEST ONLY", "limitations": "All evidence is synthetic", "compensating_controls": "-", "linked_issues": "ISS-08"},
 ]
@@ -131,13 +155,24 @@ ISSUE_COLUMNS = ["issue_id", "type", "severity", "title", "description", "source
                  "linked_inventory"]
 
 ISSUES: list[dict[str, str]] = [
-    {"issue_id": MRI_ID, "type": "Material Risk Issue (MRI)", "severity": "HIGH", "title": MRI_TITLE, "description": MRI_TEXT,
+    {"issue_id": FINDING_ID, "type": FINDING_TYPE, "severity": "HIGH", "title": FINDING_TITLE, "description": FINDING_TEXT,
      "source": "Validation finding F-INDEP / limitation V-LIM-01; owner requirement (step 4)", "status": "OPEN",
-     "remediation_plan": ("1) Move the validation module to a separate repository owned by Model Risk / 2nd line with its own access rights; "
+     "remediation_plan": ("0) Organizational step for the firm (counsel register Q-067, D-158): name an independent validator and a 252.34(d) reviewer "
+                          "outside both the development line and the funding-execution functions, and document the review scope under 252.34(d)(2); "
+                          "1) Move the validation module to a separate repository owned by Model Risk / 2nd line with its own access rights; "
                           "2) independent re-implementation of the benchmark and backtest code by a validator who did not write the engines; "
                           "3) independent code and design review of the first-line engines; 4) close only on 2nd-line evidence."),
      "target_date": "before production sign-off (placeholder: 2027-03-31)", "compensating_controls": "Validation uses a separate Decimal re-aggregation path and reads no first-line outputs (partial mitigation only)",
      "linked_inventory": "MI-15"},
+    {"issue_id": ENTITY_FINDING_ID, "type": FINDING_TYPE, "severity": "HIGH", "title": ENTITY_FINDING_TITLE, "description": ENTITY_FINDING_TEXT,
+     "source": "Counsel register Q-001 (CHANGE, materiality High; audit finding F-A-09 open); owner decision option 1 (D-156)", "status": "OPEN (standing)",
+     "remediation_plan": ("Planned later step (Q-001 option 3): add a reporting-entity dimension (consolidated, parent-only, each material entity), "
+                          "subsidiary net cash outflows and RSF for every consolidated subsidiary holding HQLA or ASF (incl. foreign subsidiaries "
+                          "for 249.22(b)(4) and 249.109(a)), and derive S.L.1 / S.L.2 / S.L.7 / S.L.8; the firm confirms the material-entity "
+                          "list, each bank subsidiary's charter and the transferability evidence."),
+     "target_date": "placeholder: after the reporting-entity dimension is built (Q-001 option 3)",
+     "compensating_controls": "Policy position recorded (D-156); the finding is shown in the issues log, the validation report and the report tables",
+     "linked_inventory": "MI-01; MI-02"},
     {"issue_id": "ISS-02", "type": "Validation finding", "severity": "HIGH", "title": "ILST parameters uncalibrated",
      "description": "ILST shock parameters, haircuts, daily caps and action capacities are illustrative and uncalibrated (F-ILST-CAL).", "source": "F-ILST-CAL",
      "status": "OPEN", "remediation_plan": "Calibrate to firm data and approved stress scenarios; CRO approval (252.35(a)(7)(ii)); re-validate.", "target_date": "placeholder: 2027-06-30",
@@ -151,7 +186,7 @@ ISSUES: list[dict[str, str]] = [
      "description": "Step-3 backtest: pre-stress 5-95% band coverage 84-88% vs 90% target; Kupiec lower-tail test rejects (F-OA-pre-stress).",
      "source": "F-OA-pre-stress; F-OA-all", "status": "OPEN - interim compensating control in place",
      "remediation_plan": "Empirical backtesting against actual deposit outflow data; re-estimate quantiles / window; remove the inflation multiplier when outcomes support it.",
-     "target_date": "placeholder: 2027-03-31", "compensating_controls": f"{INTERIM_CONTROL_ID}: {INTERIM_CONTROL_TEXT}", "linked_inventory": "MI-06"},
+     "target_date": "placeholder: 2027-03-31", "compensating_controls": f"{INTERIM_CONTROL_ID}: {INTERIM_CONTROL_TEXT} {USE_LIMIT_CONTROL_ID}: {USE_LIMIT_CONTROL_TEXT}", "linked_inventory": "MI-06"},
     {"issue_id": "ISS-05", "type": "Validation finding / control gap", "severity": "MEDIUM", "title": "Audit log tamper-evident, not tamper-proof",
      "description": "A user able to rewrite the whole log file and the head anchor together is not detected (D-90).", "source": "D-90; control matrix gap 4",
      "status": "OPEN", "remediation_plan": "WORM storage or database without UPDATE / DELETE grants; publish the head hash outside the system daily.",
@@ -169,7 +204,7 @@ ISSUES: list[dict[str, str]] = [
      "status": "OPEN", "remediation_plan": "Re-run validation and threshold calibration on firm data.", "target_date": "placeholder: production onboarding",
      "compensating_controls": "-", "linked_inventory": "MI-01; MI-02; MI-16"},
     {"issue_id": "ISS-09", "type": "Limitation", "severity": "MEDIUM", "title": "EWS thresholds illustrative and uncalibrated",
-     "description": "Thresholds are catalogue placeholders, some tuned to the synthetic BAU distribution (D-103); not approved risk tolerances (252.34(a)(1)(i)).",
+     "description": "Thresholds are catalog placeholders, some tuned to the synthetic BAU distribution (D-103); not approved risk tolerances (252.34(a)(1)(i)).",
      "source": "step 4 (D-103)", "status": "OPEN", "remediation_plan": "Calibrate to the firm's risk tolerance; ALCO / risk committee approval; annual recalibration (B.3.7 C9).",
      "target_date": "placeholder: 2027-03-31", "compensating_controls": "Threshold set versioned and hashed; calibration label on every output", "linked_inventory": "MI-09"},
     {"issue_id": "ISS-10", "type": "Limitation", "severity": "LOW", "title": "LLM drafter not exercised in this environment",
@@ -184,7 +219,13 @@ INTERIM_CONTROLS = pd.DataFrame([{
     "control_id": INTERIM_CONTROL_ID, "label": INTERIM_CONTROL_LABEL, "description": INTERIM_CONTROL_TEXT, "linked_issue": "ISS-04", "linked_inventory": "MI-06",
     "parameter": "baseline.band_inflation = 1.25 (extreme_q 0.01)", "evidence": "results/backtest/band_comparison.csv; audit ASSUMPTION_CHANGE (control_id IC-01) and reviewer sign-off: both to be recorded (D-129)",
     "sr26_2_basis": "SR 26-2: where a model is used before validation is complete, \"placing limits on model use or more closely monitoring its performance\" (spec 04 A.4.1)",
-    "exit_criterion": "empirical backtesting against actual deposit outflow data", "status": "IN FORCE (interim)"}])
+    "exit_criterion": "empirical backtesting against actual deposit outflow data", "status": "IN FORCE (interim)"}, {
+    "control_id": USE_LIMIT_CONTROL_ID, "label": "limit on model use pending a passing backtest on actual deposit outflow data", "description": USE_LIMIT_CONTROL_TEXT,
+    "linked_issue": "ISS-04", "linked_inventory": "MI-06", "parameter": "thresholds.yaml settings.baseline_use_limit (enabled true, cap AMBER, corroboration off)",
+    "evidence": "results/ews/ews_status.csv (status_raw beside status); audit USE_LIMIT_APPLIED records; docs/evidence/use_limit_status_changes.csv",
+    "sr26_2_basis": "SR 26-2: where a model is used before validation is complete, \"placing limits on model use or more closely monitoring its performance\" (spec 04 A.4.1); counsel register Q-067",
+    "exit_criterion": "baseline-recalibrate on actual deposit data says MAY BE LIFTED, and a human LIFT decision is recorded (MODEL_USE_DECISION)",
+    "status": "IN FORCE (interim)"}])
 
 
 def inventory() -> pd.DataFrame:

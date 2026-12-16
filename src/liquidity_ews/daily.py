@@ -1,9 +1,9 @@
 """Daily run orchestration with gates (step 4).
 
 Plain-English summary:
-    Runs the whole daily process for one as-of date as a chain of nine gates
+    Runs the whole daily process for one as-of date as a chain of ten gates
     (checkpoints): input -> reconciliation -> ratios -> forecast -> ILST ->
-    indicators -> attribution -> explanations -> review queue. Each gate either
+    indicators -> limits -> attribution -> explanations -> review queue. Each gate either
     passes or fails; at the first failure the run stops, later gates are marked
     SKIPPED and nothing is published. The gate report is written to the audit log
     in every case. Output: a :class:`DailyRunResult` and, if all gates pass, the
@@ -13,7 +13,9 @@ Regulatory basis:
     The reconciliation gate is the publication control of Decision D-93 (a
     blocked reconciliation stops publication). Ratio breaches are checked against
     the 100% minimums and the internal targets in config/forecast.yaml
-    (controls/governance.py). Spec 04 B.3 for the EWS steps.
+    (controls/governance.py). Spec 04 B.3 for the EWS steps. The limits gate
+    evaluates the 252.34(g) limits of config/limits.yaml (counsel register
+    Q-064, Decision D-157).
 
 How it fits:
     Called by the ``daily-run`` CLI command (cli_step4.py); it calls the engines,
@@ -24,7 +26,7 @@ Run it:
     ``PYTHONPATH=src python -m liquidity_ews daily-run --date 2026-12-10``
 
 Details: input gate -> reconciliation -> ratios -> forecast -> ILST ->
-indicators -> attribution -> explanations -> review queue. The run stops at the first failed gate (later
+indicators -> limits -> attribution -> explanations -> review queue. The run stops at the first failed gate (later
 gates are SKIPPED, nothing after the failed gate is published) and the gate report is written to the audit
 log either way.
 
@@ -48,11 +50,11 @@ from .config import FirmConfig
 from .controls.audit import AuditLog
 
 # The gate names, in the order they run.
-GATES = ("input", "reconciliation", "ratios", "forecast", "ilst", "indicators", "attribution", "explanations", "review_queue")
+GATES = ("input", "reconciliation", "ratios", "forecast", "ilst", "indicators", "limits", "attribution", "explanations", "review_queue")
 
 
 # Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
-# behaviour to what follows); it makes a dataclass (a simple named container for
+# behavior to what follows); it makes a dataclass (a simple named container for
 # related fields).
 @dataclass
 class Gate:
@@ -110,8 +112,10 @@ def _check_attribution(status: pd.DataFrame, att: pd.DataFrame, date: str, tol: 
 
 def daily_run(data: Path, firm: FirmConfig, date: str | None, audit: AuditLog, *, config_path: Path | None = None, actor: str | None = None,
               drafter: Any = None, thresholds: Any = None, history_dir: Path | None = None, out_dir: Path | None = None, workers: int | None = None,
-              hooks: dict[str, Callable[..., None]] | None = None) -> DailyRunResult:
+              hooks: dict[str, Callable[..., None]] | None = None, limits_path: Path | None = None) -> DailyRunResult:
     """Run the daily pipeline for ``date`` (default: latest snapshot). ``hooks`` (tests) may inject a failure before a gate.
+
+    ``limits_path`` is the limit file (default config/limits.yaml).
 
     Each gate is a small inner function returning (status, details). ``ctx`` (a
     dict) carries results from one gate to the next.
@@ -187,11 +191,15 @@ def daily_run(data: Path, firm: FirmConfig, date: str | None, audit: AuditLog, *
         from .ilst.engine import PRE
         from .ilst.run import log_run, run_ilst
 
-        res = run_ilst(storage.read_snapshot(data, date), history.firm_for_date(firm, date), IS.load_config(), layers=(PRE,), detail=False, as_of=date)
+        res = run_ilst(storage.read_snapshot(data, date), history.firm_for_date(firm, date), IS.load_config(), layers=(PRE,), detail=False, as_of=date,
+                       data_dir=data)
         log_run(res, audit, actor)
         b = res.buffer
+        # The buffer concentration tests (Decision D-159): status counts, so a NOT TESTED result is visible in the gate.
+        conc = b.get("concentration") if isinstance(b, dict) else None
         return "PASS", {"binding_scenario": b.get("binding_scenario") if isinstance(b, dict) else None,
-                        "buffer_surplus_usd": float(b.get("surplus")) if isinstance(b, dict) and b.get("surplus") is not None else None}
+                        "buffer_surplus_usd": float(b.get("surplus")) if isinstance(b, dict) and b.get("surplus") is not None else None,
+                        "buffer_concentration": conc["status"].value_counts().to_dict() if conc is not None else None}
 
     # Gate 6 (indicators): the EWS for the date and the 5 business days before it
     # (needed for the 1- and 5-day attribution), reusing stored history for trends.
@@ -214,7 +222,24 @@ def daily_run(data: Path, firm: FirmConfig, date: str | None, audit: AuditLog, *
         return "PASS", {"overall_state": o["overall_state"], "escalation_tier": int(o["escalation_tier"]), "n_flagged": int(st["flagged"].sum()),
                         "history_available": prior is not None, "run_id": res.run_id}
 
-    # Gate 7 (attribution): every flagged or changed indicator has an attribution
+    # Gate 7 (limits): the 252.34(g) limits of config/limits.yaml on the same metrics as the
+    # indicators (counsel register Q-064, Decision D-157). A blank limit is PLACEHOLDER and a
+    # breach is logged with its escalation route; neither stops the run, because a breach is
+    # a result to escalate, not a failed control.
+    def g_limits():
+        """Limits gate."""
+        from . import limits as LIM
+
+        ls = LIM.load(limits_path)
+        audit.register_file(ls.path, "limits", ls.version, actor)
+        res = ctx["ews"]
+        row = res.wide.loc[date].to_dict() if date in res.wide.index else {}
+        df = LIM.evaluate(row, ls, date)
+        frames["limits"] = df
+        recs = LIM.log_breaches(df, audit, ls, run_id=res.run_id, actor=actor, snapshot_hash=ctx.get("snapshot_hash"))
+        return "PASS", {"limits_version": ls.version, "status_counts": LIM.summary(df), "n_limit_breach_records": len(recs)}
+
+    # Gate 8 (attribution): every flagged or changed indicator has an attribution
     # that adds up to its change.
     def g_attr():
         """Attribution gate."""
@@ -223,7 +248,7 @@ def daily_run(data: Path, firm: FirmConfig, date: str | None, audit: AuditLog, *
         chk = _check_attribution(res.status, res.attribution, date)
         return ("FAIL" if chk["not_additive"] or chk["missing"] else "PASS"), chk
 
-    # Gate 8 (explanations): drafts plus C3 checks; any unavailable explanation
+    # Gate 9 (explanations): drafts plus C3 checks; any unavailable explanation
     # gives PASS_WITH_FALLBACK (the run continues; a human writes the text).
     def g_expl():
         """Explanations gate."""
@@ -237,7 +262,7 @@ def daily_run(data: Path, firm: FirmConfig, date: str | None, audit: AuditLog, *
         n_unav = int((ex["explanation_state"] != "DRAFTED").sum()) if len(ex) else 0
         return ("PASS_WITH_FALLBACK" if n_unav else "PASS"), {"n": len(ex), "n_unavailable": n_unav, "c3": XR.summary(ex).to_dict("records")}
 
-    # Gate 9 (review queue): one item per flagged indicator, state from the audit log.
+    # Gate 10 (review queue): one item per flagged indicator, state from the audit log.
     def g_queue():
         """Review queue gate."""
         from .review import workflow as RW
@@ -251,7 +276,7 @@ def daily_run(data: Path, firm: FirmConfig, date: str | None, audit: AuditLog, *
     # after a FAIL the remaining gates are SKIPPED. Outputs are written only if all
     # gates passed; the gate report and the audit record are written always.
     # Reading tip: ``zip`` pairs items of two sequences (gate name with its function).
-    steps = dict(zip(GATES, (g_input, g_recon, g_ratios, g_forecast, g_ilst, g_indicators, g_attr, g_expl, g_queue)))
+    steps = dict(zip(GATES, (g_input, g_recon, g_ratios, g_forecast, g_ilst, g_indicators, g_limits, g_attr, g_expl, g_queue)))
     failed = False
     for name, fn in steps.items():
         if failed:

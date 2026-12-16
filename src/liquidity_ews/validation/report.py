@@ -29,8 +29,8 @@ Regulatory basis:
 
 How it fits:
     Uses :mod:`.sensitivity`, :mod:`.checks` and :mod:`.limitations`; the registers in
-    :mod:`liquidity_ews.controls.registers` supply the MRI (Material Risk Issue) and
-    interim control text. The CLI command ``validate-model`` and the workbook builder
+    :mod:`liquidity_ews.controls.registers` supply the internal findings (FND-01 and on,
+    issues the firm raised itself; Decision D-155) and the interim control text. The CLI command ``validate-model`` and the workbook builder
     call it.
 
 Run it:
@@ -50,7 +50,7 @@ from .. import history, storage
 from ..config import FirmConfig
 from ..controls.audit import code_version
 from ..ilst import schema
-from ..ilst.inputs import build_inputs
+from ..ilst.inputs import build_inputs, payment_services_exclusions
 from ..controls import registers as REG
 from . import checks as C, limitations as LIM, sensitivity as S
 
@@ -63,23 +63,23 @@ TOLERANCES = {
     "projection_day0": "relative difference <= 1e-9",
     "ilst_identity": "<= 1e-6 USD mn",
     "reverse_stress": "breaking point bracketed within +/-0.1% of the multiplier",
-    "sensitivity_direction": "adverse shock never improves LCR / NSFR / survival / surplus; favourable never worsens",
+    "sensitivity_direction": "adverse shock never improves LCR / NSFR / survival / surplus; favorable never worsens",
     "backtest": "band coverage in [0.80, 0.98] and Kupiec p >= 0.05",
     "stability": "LCR / NSFR pre-stress step change <= 10pp; ILST surplus relative step change <= 50%; deterministic; 1% shock < 1pp",
 }
 
 # Component inventory: each piece of the tool, and whether it is a "model" (uses
-# estimated or assumed behaviour), a "deterministic calculation" (a fixed formula on
+# estimated or assumed behavior), a "deterministic calculation" (a fixed formula on
 # reported data) or a "tool". The classification is the project's reading of the
 # SR 26-2 model definition (Decision D-97).
 INVENTORY = [
     # component, module, classification, rationale
-    ("ILST behavioural shock modules (deposit decay, wholesale rollover, inflow rollover, facility drawdown, collateral triggers)", "liquidity_ews.ilst.modules",
-     "model", "quantitative estimates of behaviour under stress from assumed parameters; outputs drive the Reg YY buffer"),
-    ("ILST HQLA monetisation and management-action funding", "liquidity_ews.ilst.funding / engine", "model", "assumed haircuts, daily caps, capacities and timing"),
+    ("ILST behavioral shock modules (deposit decay, wholesale rollover, inflow rollover, facility drawdown, collateral triggers)", "liquidity_ews.ilst.modules",
+     "model", "quantitative estimates of behavior under stress from assumed parameters; outputs drive the Reg YY buffer"),
+    ("ILST HQLA monetization and management-action funding", "liquidity_ews.ilst.funding / engine", "model", "assumed haircuts, daily caps, capacities and timing"),
     ("ILST reverse-stress solver", "liquidity_ews.ilst.reverse", "model", "search over the model's multiplier; inherits the model's assumptions"),
     ("Reg YY liquidity buffer requirement", "liquidity_ews.ilst.buffer", "model", "arithmetic on model outputs (need) plus haircut assumptions"),
-    ("Behavioural assumptions / roll-forward projection (BAU, REG_STRESS)", "liquidity_ews.forecast.projection / assumptions", "model", "assumption-driven projection of balances and ratios"),
+    ("Behavioral assumptions / roll-forward projection (BAU, REG_STRESS)", "liquidity_ews.forecast.projection / assumptions", "model", "assumption-driven projection of balances and ratios"),
     ("Deposit baseline forecast (median + EWMA drift, empirical bands)", "liquidity_ews.forecast.baseline", "model", "statistical forecast with estimated parameters; backtested"),
     ("LCR engine (12 CFR 249 Subparts C-D)", "liquidity_ews.lcr", "deterministic calculation", "regulatory formula on reported data; no estimation"),
     ("NSFR engine (12 CFR 249 Subparts K-L)", "liquidity_ews.nsfr", "deterministic calculation", "regulatory formula; App VIII divergences are switches"),
@@ -92,7 +92,7 @@ INVENTORY = [
     ("Early-warning indicators, thresholds, attribution (step 4)", "liquidity_ews.ews", "deterministic calculation", "rule-based status logic; thresholds are uncalibrated judgments"),
     ("Reviewer workflow and sign-off log (step 4)", "liquidity_ews.review", "tool (control)", "record keeping, separation of duties"),
     ("AI explanation layer (step 4)", "liquidity_ews.explain", "generative AI tool - out of SR 26-2 scope (footnote 3)",
-     "governed under internal AI / EUC controls: no write path, C3 checks, human approval, logging, template fallback, input minimisation"),
+     "governed under internal AI / EUC controls: no write path, C3 checks, human approval, logging, template fallback, input minimization"),
     ("Synthetic data generator", "liquidity_ews.synth", "tool", "test data only; not used in production"),
     ("CLI and history runner", "liquidity_ews.cli / history", "tool", "orchestration"),
 ]
@@ -101,7 +101,8 @@ INVENTORY = [
 SEVERITY_ORDER = {"HIGH": 0, "MEDIUM": 1, "LOW": 2, "INFO": 3}
 
 
-def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims: pd.DataFrame) -> pd.DataFrame:
+def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims: pd.DataFrame,
+              conc: dict[str, Any] | None = None) -> pd.DataFrame:
     """Turn failed checks and sensitivity results into graded findings.
 
     Why: the grading rules are fixed in Decision D-97, for example a failed benchmark
@@ -111,8 +112,9 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
 
     Inputs: the checks table, the sensitivities table, the base metrics and the
     limitations table, each a DataFrame (a table of rows and columns, from the
-    pandas library) except ``base`` (a dict). Output: one row per finding, sorted
-    most severe first.
+    pandas library) except ``base`` (a dict), and ``conc``, the buffer
+    concentration result of :func:`_concentration_summary` (None = not run).
+    Output: one row per finding, sorted most severe first.
     Example: the buffer surplus is 1,000 and the worst adverse sensitivity lowers it
     by 600, so ``share`` = 0.6, above 0.5, giving finding F-SENS-BUFFER (MEDIUM).
     """
@@ -175,7 +177,7 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
             if share > 0.5:
                 add("MEDIUM", "F-SENS-BUFFER", "Reg YY buffer surplus is highly sensitive to one assumption family",
                     f"{worst['sensitivity']} removes {share:.0%} of the binding surplus ({surplus:,.0f} USD mn)", "252.35(b)")
-    # Step 5: any non-favourable sensitivity taking the LCR (§249.10) or NSFR
+    # Step 5: any non-favorable sensitivity taking the LCR (§249.10) or NSFR
     # (§249.100) below the 100% minimum is MEDIUM. The 1.0 is that regulatory
     # minimum, as also checked in controls/governance.py.
     lc = base.get("lcr")
@@ -187,13 +189,43 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
     if len(nsf):
         add("MEDIUM", "F-SENS-NSFR-100", "NSFR falls below 100% under single sensitivities", ", ".join(f"{a} {b:.1%}" for a, b in zip(nsf["sensitivity"], nsf["nsfr"])), "§249.100")
     # Step 6: standing findings that always apply: uncalibrated ILST parameters
-    # (Decision D-80), the shared code base (V-LIM-01, raised as an MRI), synthetic
-    # data (Decisions D-20 to D-29) and a pointer to the limitations table.
+    # (Decision D-80), the shared code base (V-LIM-01, raised as internal finding FND-01), the
+    # reporting-entity scope (FND-02), synthetic data (Decisions D-20 to D-29) and a pointer to the limitations table.
     add("HIGH", "F-ILST-CAL", "ILST shock parameters, haircuts, daily caps and action capacities are illustrative and uncalibrated",
-        "No empirical calibration or outcomes analysis exists for the behavioural modules; results are not fit for a buffer decision until the firm calibrates and approves them.", "D-80")
+        "No empirical calibration or outcomes analysis exists for the behavioral modules; results are not fit for a buffer decision until the firm calibrates and approves them.", "D-80")
     add("MEDIUM", "F-INDEP", "Validation shares the code base and data pipeline with the first line",
         "Independent re-aggregation is a separate code path but written by the same developer; a code review by an independent validator is still required. "
-        f"Raised as Material Risk Issue {REG.MRI_ID} (OPEN): {REG.MRI_TEXT}", "V-LIM-01; " + REG.MRI_ID)
+        f"Raised as internal finding {REG.FINDING_ID} (OPEN): {REG.FINDING_TEXT}", "V-LIM-01; " + REG.FINDING_ID)
+    # Standing finding on the reporting-entity scope (counsel register Q-001, owner option 1,
+    # Decision D-156): the subsidiary limits of 249.22(b)(3) / 249.109(a) are assumed not to bind.
+    add("HIGH", "F-ENTITY-SCOPE", REG.ENTITY_FINDING_TITLE, f"Raised as internal finding {REG.ENTITY_FINDING_ID} (OPEN): {REG.ENTITY_FINDING_TEXT}",
+        "Q-001; D-156; " + REG.ENTITY_FINDING_ID)
+    # Buffer concentration by issuer, sector, region and currency (counsel register Q-058, option 3,
+    # Decisions D-159, D-160). NOT TESTED is a finding, not a pass; a tested result stays a finding while
+    # the limits are not approved, any part of the buffer is not linked or a limit is breached.
+    from .. import limits as RL  # the limit statuses; ``LIM`` in this module is the limitations table
+    from ..ilst import concentration as CONC
+    if conc is None or not conc["tested"]:
+        src = conc["source"] if conc else "not run"
+        add("MEDIUM", "F-BUFFER-CONC", f"Buffer concentration by issuer, sector, region and currency: {CONC.NOT_TESTED}",
+            f"FR 2052a has no issuer field and no attribute data were available (attribute source: {src}), so the "
+            "252.35(b)(3)(v) test on non-exempt buffer assets cannot run; CB-1-Q is treated as non-exempt pending counsel's confirmation.",
+            "Q-058; D-159; D-160")
+    else:
+        rows = conc["rows"]
+        linked = rows[rows["status"] != CONC.NOT_TESTED]
+        top = "; ".join(f"{d}: {g.loc[g['share_of_buffer'].idxmax(), 'group']} {g['share_of_buffer'].max():.1%}"
+                        for d, g in linked.groupby("dimension", sort=False)) if not linked.empty else "none"
+        n_ph, n_br = int((rows["status"] == RL.PLACEHOLDER).sum()), int((rows["status"] == RL.BREACH).sum())
+        state = "limits not approved (PLACEHOLDER)" if n_ph else (f"{n_br} limit breach(es)" if n_br else "within the approved limits")
+        if n_ph or n_br or conc["unlinked_value"] > 0:
+            add("MEDIUM", "F-BUFFER-CONC", f"Buffer concentration by issuer, sector, region and currency: tested on the securities master; {state}",
+                f"Attribute source: {conc['source']}. Largest share of the discounted buffer per dimension (any scenario): {top}. "
+                f"Not linked to a security (largest over scenarios): {conc['unlinked_value']:,.1f} USD mn. "
+                f"Excluded from the buffer: {conc['excluded_value']:,.1f} USD mn. The issuer, issuer group, sector, region and currency data are "
+                "synthetic (D-130), so the shares describe the generator, not a real portfolio; limits BCL-01 to BCL-04 need owner approval in "
+                "config/limits.yaml. CB-1-Q is treated as non-exempt pending counsel's confirmation.",
+                "Q-058; D-159; D-160")
     add("LOW", "F-SYNTH", "All evidence is on synthetic data", "Outcomes and stability results describe the generator, not a real balance sheet.", "D-20..D-29")
     if not lims.empty:
         add("INFO", "F-LIMITS", f"{len(lims)} documented limitations / open assumptions in decisions.md", "See the limitations table.", "decisions.md")
@@ -201,6 +233,25 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
     out = pd.DataFrame(f)
     out["_o"] = out["severity"].map(SEVERITY_ORDER)
     return out.sort_values(["_o", "finding_id"]).drop(columns="_o").reset_index(drop=True)
+
+
+def _concentration_summary(inputs: Any, cfg: Any) -> dict[str, Any]:
+    """The buffer concentration tests of every ILST scenario on the report date, summed up for the findings.
+
+    Why: finding F-BUFFER-CONC must say what the test found, not only whether a
+    file is configured (Decisions D-159, D-160). The tests run on the same
+    inputs as the ILST, through :func:`liquidity_ews.ilst.concentration.for_scenario`.
+    Output: a dict with ``tested`` (every scenario tested), ``source`` (where
+    the attributes came from), ``rows`` (all result rows), ``unlinked_value``
+    (largest over scenarios) and ``excluded_value`` (largest over scenarios).
+    """
+    from ..ilst import concentration as CONC
+
+    res = [CONC.for_scenario(inputs, cfg.scenario(sid).data, None, sid) for sid in cfg.scenario_ids()]
+    return {"tested": all(r["tested"] for r in res), "source": res[0]["attribute_source"] if res else "not run",
+            "rows": pd.concat([r["rows"] for r in res], ignore_index=True) if res else pd.DataFrame(columns=CONC.COLUMNS),
+            "unlinked_value": max((r["unlinked_value"] for r in res), default=0.0),
+            "excluded_value": max((r["excluded_total"] for r in res), default=0.0)}
 
 
 def _band_comparison(data_dir: Path) -> pd.DataFrame:
@@ -221,8 +272,8 @@ def run_validation(data_dir: str | Path, firm: FirmConfig, date: str | None = No
     latest snapshot), an optional ILST settings file, the stability sampling step,
     the number of parallel workers and an optional validator name for the sign-off
     block. Output: a dict holding the scope, tolerances, base metrics, inventory,
-    checks, sensitivities, outcomes, stability series, findings, limitations, MRIs,
-    interim controls and a blank sign-off block.
+    checks, sensitivities, outcomes, stability series, findings, limitations, internal
+    findings, interim controls and a blank sign-off block.
 
     Reading tip: in the signature, ``str | Path | None`` is a type hint (a label for
     the expected kind of value) meaning "a string, a Path, or nothing".
@@ -235,10 +286,11 @@ def run_validation(data_dir: str | Path, firm: FirmConfig, date: str | None = No
     snap = storage.read_snapshot(data_dir, date)
     cfg = schema.load_config(ilst_settings)
     st = cfg.settings.data
-    inputs = build_inputs(snap, f, st["asset_classes"], st["buffer"]["include_pledged_undrawn_hqla"], date)
+    inputs = build_inputs(snap, f, st["asset_classes"], st["buffer"]["include_pledged_undrawn_hqla"], date,
+                          payment_services_sub_products=payment_services_exclusions(st["buffer"]), data_dir=data_dir)
     # Step 2: run the four test families (sensitivities, benchmarks, outcomes,
     # stability) and the before / after band comparison.
-    base, sens = S.run_sensitivities(snap, f, cfg, date)
+    base, sens = S.run_sensitivities(snap, f, cfg, date, data_dir=data_dir)
     bm = C.benchmark_checks(data_dir, firm, date, cfg, inputs)
     oa, oa_tab = C.outcomes_analysis(data_dir)
     band_cmp = _band_comparison(data_dir)
@@ -252,7 +304,7 @@ def run_validation(data_dir: str | Path, firm: FirmConfig, date: str | None = No
                     TOLERANCES["sensitivity_direction"], bool(r.direction_ok)) for r in sens.itertuples(index=False) if r.expected != S.NEUTRAL]
     chk = pd.DataFrame(bm + srows + oa + stab)
     lims = LIM.load()
-    fnd = _findings(chk, sens, base, lims)
+    fnd = _findings(chk, sens, base, lims, _concentration_summary(inputs, cfg))
     inv = pd.DataFrame(INVENTORY, columns=["component", "module", "classification", "rationale"])
     sens_cols = ["sensitivity", "family", "expected", "lcr", "d_lcr", "nsfr", "d_nsfr",
                  *[c for c in sens.columns if c.startswith(("survival_pre_", "d_survival_pre_"))], "buffer_surplus_binding", "d_buffer_surplus_binding",
@@ -267,7 +319,7 @@ def run_validation(data_dir: str | Path, firm: FirmConfig, date: str | None = No
         "ilst_config_hash": cfg.config_hash(), "snapshot_sha256": next((s["snapshot_sha256"] for s in storage.load_manifest(data_dir)["snapshots"] if s["date"] == date), None),
         "scope": ("Independent (2LoD) challenge of the first-line liquidity tool on synthetic FR 2052a data: LCR and NSFR engines, "
                   "the Reg YY internal liquidity stress test (ILST) with buffer, reverse stress and management actions, "
-                  "the behavioural projection and deposit baseline. Out of scope: data sourcing from real systems, FR 2052a "
+                  "the behavioral projection and deposit baseline. Out of scope: data sourcing from real systems, FR 2052a "
                   "submission, the step-4 workbook, intraday liquidity, and any calibration of ILST parameters."),
         "tolerances": TOLERANCES,
         "base_metrics": base,
@@ -282,7 +334,7 @@ def run_validation(data_dir: str | Path, firm: FirmConfig, date: str | None = No
                     "findings_by_severity": fnd["severity"].value_counts().to_dict()},
         "sign_off": {"validator_name": validator or "", "validator_role": "", "date": "", "opinion": "", "conditions": "", "signature": ""},
         "band_comparison": band_cmp,
-        "mri": REG.issues()[REG.issues()["type"].str.startswith("Material Risk Issue")].reset_index(drop=True),
+        "internal_findings": REG.issues()[REG.issues()["type"].str.startswith(REG.FINDING_TYPE)].reset_index(drop=True),
         "interim_controls": REG.INTERIM_CONTROLS.copy(),
         "issues_log": REG.issues(),
         "ai_scope_caveat": REG.AI_SCOPE_CAVEAT,
@@ -340,9 +392,9 @@ def to_markdown(rep: dict[str, Any]) -> str:
         "survival in days (366 = beyond 365). Changes are vs base.", "",
         _md_table(sens, scols, "{:,.1f}"),
         "## 5. Findings", "", _md_table(rep["findings"], ["finding_id", "severity", "title", "detail", "reference", "status"]),
-        "## 5a. Material Risk Issues (MRI) and interim compensating controls", "",
-        "Open MRIs (from docs/issues_log.csv):", "",
-        _md_table(rep["mri"], ["issue_id", "severity", "title", "description", "status", "owner", "remediation_plan", "target_date"]),
+        "## 5a. Internal findings and interim compensating controls", "",
+        "Open internal findings (from docs/issues_log.csv):", "",
+        _md_table(rep["internal_findings"], ["issue_id", "severity", "title", "description", "status", "owner", "remediation_plan", "target_date"]),
         "Interim compensating controls (from docs/issues_log.md):", "",
         _md_table(rep["interim_controls"], ["control_id", "description", "linked_issue", "parameter", "sr26_2_basis", "exit_criterion", "status"]),
         "Before / after band widening (recomputed by the validator; validation criteria unchanged):", "",
@@ -371,7 +423,7 @@ def write_report(rep: dict[str, Any], out_dir: str | Path) -> list[Path]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     paths = []
-    for k in ("inventory", "checks", "sensitivities", "outcomes", "stability_series", "findings", "limitations", "mri", "interim_controls", "band_comparison"):
+    for k in ("inventory", "checks", "sensitivities", "outcomes", "stability_series", "findings", "limitations", "internal_findings", "interim_controls", "band_comparison"):
         if k not in rep:
             continue
         p = out / f"validation_{k}.csv"

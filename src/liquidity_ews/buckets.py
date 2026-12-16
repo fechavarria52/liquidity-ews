@@ -103,12 +103,17 @@ NSFR_TOKENS: dict[str, frozenset[str]] = {
     "GE_6M": frozenset(HALF_YEAR_BUCKETS + YEAR_BUCKETS + (PERPETUAL,)),
     "GE_1Y": frozenset(YEAR_BUCKETS + (PERPETUAL,)),
 }
-#: FR Y-15 STWF maturity columns (spec 03 §13): Open -> A; "180 - 270 Days" -> D [JUDGMENT].
+#: FR Y-15 STWF maturity columns (spec 03 §13): Open -> A. "180 - 270 Days" straddles
+#: column C (91 to 180 days) and column D (181 to 365 days); FR 2052a has no exact
+#: date to split it, so the whole bucket goes to column C, the conservative choice
+#: counsel recommends for the EWS estimate (register Q-011 (ii), Decision D-153;
+#: formerly column D, spec 03 §13 [JUDGMENT]). stwf.py reports the column D figure beside it.
+STRADDLE_BUCKET_C_D = HALF_YEAR_BUCKETS[0]
 STWF_TOKENS: dict[str, frozenset[str]] = {
     "LE_30D": LE30,
     "D31_90": frozenset(DAY_BUCKETS[30:] + WEEKLY_BUCKETS),
-    "D91_180": frozenset(MONTHLY_BUCKETS),
-    "D181_365": frozenset(HALF_YEAR_BUCKETS),
+    "D91_180": frozenset(MONTHLY_BUCKETS + (STRADDLE_BUCKET_C_D,)),
+    "D181_365": frozenset(HALF_YEAR_BUCKETS[1:]),
 }
 
 
@@ -182,9 +187,9 @@ def _days_lookup(max_days: int = 4000) -> tuple[str, ...]:
 
 
 def buckets_for_days_array(days: "list[int] | object") -> list[str]:
-    """Vectorised :func:`bucket_for_days` for an iterable of positive ints (fast path).
+    """Vectorized :func:`bucket_for_days` for an iterable of positive ints (fast path).
 
-    "Vectorised" here means "for a whole list at once"; it uses the lookup
+    "Vectorized" here means "for a whole list at once"; it uses the lookup
     table above instead of searching the ranges for every value.
     "# type: ignore" below silences a type-checker warning; it changes nothing at run time.
     """
@@ -204,7 +209,7 @@ def bucket_midpoint_days(label: str) -> float | None:
     ``>5 Yr`` uses 7 years (2555 days) by convention; Perpetual returns None.
     Used for weighted-average-maturity indicators (EWI-17).
 
-    Example: "61 - 67 Days" -> 64.0. The 2555-day figure is a modelling
+    Example: "61 - 67 Days" -> 64.0. The 2555-day figure is a modeling
     convention for an indicator, not a regulatory parameter.
     """
     lo, hi = bucket_range(label)

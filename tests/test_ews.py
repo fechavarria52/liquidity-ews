@@ -86,7 +86,8 @@ def hand(firm):
                         {"scenario": "COMBINED", "need": 80.0, "buffer": 90.0, "surplus": 10.0, "need_measure": "day30"}])
     assets = pd.DataFrame([{"scenario": s, "asset_class": a, "buffer_value": v} for s in ("IDIOSYNCRATIC", "COMBINED") for a, v in (("CASH", 40.0), ("L1_UST", 50.0))])
     ilst = SimpleNamespace(buffer={"by_scenario": bys, "binding_scenario": "COMBINED", "assets": assets, "surplus": 10.0},
-                           runs={("IDIOSYNCRATIC", "PRE"): _run(-30.0, -20.0, 98), ("COMBINED", "PRE"): _run(-30.0, -50.0, 42)})
+                           runs={("IDIOSYNCRATIC", "PRE"): _run(-30.0, -20.0, 98), ("COMBINED", "PRE"): _run(-30.0, -50.0, 42)},
+                           cfg=SimpleNamespace(parameters_approved=lambda: False))
     lad = pd.DataFrame([{"component": LAD.CONTRACTUAL, "table": t, "bucket": b, "day": d, "signed_usd": v, "direction": "out" if v < 0 else "in"}
                         for t, b, d, v in (("O.D", "Open", 1, -200.0), ("O.W", "Day 5", 5, -60.0), ("I.S", "Day 3", 3, 25.0), ("O.S", "Day 20", 20, -20.0),
                                            ("I.U", "Day 60", 60, 10.0))])
@@ -133,7 +134,7 @@ def expected(tnco):
 
 
 def test_every_catalogue_indicator_on_hand_built_inputs(hand):
-    """Proves that all 25 catalogue indicators equal the values worked out by hand for a small book."""
+    """Proves that all 25 catalog indicators equal the values worked out by hand for a small book."""
     M, C, tnco = hand
     exp = expected(tnco)
     assert {k[0] for k in exp} == {f"EWI-{i:02d}" for i in range(1, 26)}
@@ -274,7 +275,15 @@ def test_stress_timeline_green_amber_red_in_order(ews_history):
     ov = res.overall.set_index("date")
     start = res.stress_start
     pre, stress = ov[ov.index < start], ov[ov.index >= start]
-    assert (pre["overall_state"] == "GREEN").mean() >= 0.8
+    # EWI-14 (daily wSTWF near the $75bn category threshold) is a structural, not a
+    # stress, signal: since D-153 (register Q-011) the 180 - 270 Days bucket takes the
+    # higher FR Y-15 column C weight, and on the short test history the daily wSTWF
+    # sits at 95-97% of $75bn on its first days. Days whose only non-GREEN indicator
+    # is EWI-14 therefore count as calm here.
+    st = res.status[res.status["date"] < start]
+    other = st[(st["indicator_id"] != "EWI-14") & st["status"].isin(["AMBER", "RED", "BREACH"])]
+    calm = (pre["overall_state"] == "GREEN") | ~pre.index.astype(str).isin(set(other["date"].astype(str)))
+    assert calm.mean() >= 0.8
     assert stress["overall_state"].iloc[-1] in ("RED", "BREACH")
     sev = stress["overall_state"].map({"GREEN": 0, "AMBER": 1, "RED": 2, "BREACH": 3})
     assert sev.iloc[-5:].min() >= 2 and sev.iloc[0] <= 1  # not red on the first stress day, red at the end
@@ -314,3 +323,39 @@ def test_breaches_write_audit_events(ews_history, tmp_path):
     assert sum(r["event_type"] == "THRESHOLD_BREACH" for r in recs) == n_red
     assert any(r["event_type"] == "ASSUMPTION_REGISTERED" and r["details"]["kind"] == "ews_thresholds" for r in recs)
     assert a.verify_chain().ok
+
+
+def test_buffer_shortfall_is_breach_only_on_approved_parameters(ts):
+    """Proves that a Reg YY buffer shortfall is a BREACH on approved ILST parameters and RED for assessment on DRAFT ones (D-142, register Q-061)."""
+    # Buffer 90 against a need of 100: coverage 0.90 < 1.00.
+    draft = ST.evaluate_indicator(ts, "EWI-07", {col("EWI-07", "ula_coverage"): 0.90, col("EWI-07", "ilst_parameters_approved"): 0.0})
+    assert draft["status"] == "RED" and "D-142" in draft["notes"]
+    approved = ST.evaluate_indicator(ts, "EWI-07", {col("EWI-07", "ula_coverage"): 0.90, col("EWI-07", "ilst_parameters_approved"): 1.0})
+    assert approved["status"] == "BREACH" and "EWI-07.B1" in approved["rules_fired"]
+    # Coverage 1.05 (buffer 105, need 100) is only AMBER either way.
+    assert ST.evaluate_indicator(ts, "EWI-07", {col("EWI-07", "ula_coverage"): 1.05, col("EWI-07", "ilst_parameters_approved"): 1.0})["status"] == "AMBER"
+
+
+def test_breach_types_split_actual_and_projected(ts):
+    """Proves that an actual LCR below 100% is ACTUAL_BREACH and a projection-only breach is PROJECTED_BREACH without 249.40 wording (D-143, register Q-062)."""
+    actual = ST.evaluate_indicator(ts, "EWI-01", {col("EWI-01", "lcr"): 0.99, col("EWI-01", "lcr_projected_min"): 0.98, col("EWI-01", "lcr_subject"): 1.0})
+    assert actual["status"] == "BREACH" and actual["breach_type"] == ST.ACTUAL_BREACH
+    # LCR 1.02 today but projected 0.97 within 30 days (BAU roll-forward): projected only.
+    proj = ST.evaluate_indicator(ts, "EWI-01", {col("EWI-01", "lcr"): 1.02, col("EWI-01", "lcr_projected_min"): 0.97, col("EWI-01", "lcr_subject"): 1.0})
+    assert proj["status"] == "BREACH" and proj["breach_type"] == ST.PROJECTED_BREACH
+    assert "no 249.40(a) notification" in ST.BREACH_NOTIFY[ST.PROJECTED_BREACH] and "249.40" not in ST.BREACH_NOTIFY[ST.PROJECTED_BREACH_STRESS]
+    # Overall: a date whose only breach is projected carries the projected notify text.
+    st = pd.DataFrame([{"date": "d1", "indicator_id": "EWI-01", "status": "BREACH", "breach_type": ST.PROJECTED_BREACH, "main_category": "Regulatory ratio"}])
+    ov = ST.overall(st).iloc[0]
+    assert ov["breach_type"] == ST.PROJECTED_BREACH and ov["notify"] == ST.BREACH_NOTIFY[ST.PROJECTED_BREACH]
+
+
+def test_three_consecutive_actual_lcr_breaches_flag_the_plan_rule(ts):
+    """Proves that the third consecutive business day of actual LCR below 100% notes the 249.40(b)(2) plan, and a day at 100.08% breaks the run (D-143)."""
+    # LCR 0.99, 1.0008, 0.9996, 0.98, 0.97: the run restarts after the 100.08% day, so only the last date is day 3.
+    lcr = [0.99, 1.0008, 0.9996, 0.98, 0.97]
+    W = pd.DataFrame({col("EWI-01", "lcr"): lcr, col("EWI-01", "lcr_subject"): [1.0] * 5}, index=[f"2026-12-0{i}" for i in range(1, 6)])
+    out = ST.evaluate(W, ts)
+    e = out[out["indicator_id"] == "EWI-01"].set_index("date")
+    assert e["consecutive_actual_breach_days"].tolist() == [1, 0, 1, 2, 3]
+    assert "249.40(b)(2)" in e.loc["2026-12-05", "notes"] and "249.40(b)(2)" not in e.loc["2026-12-04", "notes"]

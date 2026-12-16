@@ -91,3 +91,32 @@ def test_affiliate_sets(firm) -> None:
     """Proves that affiliates are sorted into the right sets (U.S. depository subject to LCR, other banks)."""
     assert "LAKESHORE EXAMPLE BANK NA" in firm.affiliates_us_di_subject_to_lcr()
     assert "LAKESHORE EXAMPLE BANK INTERNATIONAL LTD" in firm.affiliates_bank_not_us_or_not_lcr()
+
+
+def test_oap_increase_transition_keeps_lower_pct_until_third_quarter() -> None:
+    """Proves that after an increase filed in 2027Q1 the prior 85% applies until 2027-10-01, then 100% (§249.30(d)(1), D-147)."""
+    from liquidity_ews.config import AdjustmentTransition
+
+    tr = AdjustmentTransition(prior_pct=0.85, filed_quarter="2027Q1")
+    before = make("III", 80.0, adjustment_transition=tr)
+    before = dataclasses.replace(before, as_of_date=dt.date(2027, 9, 30))
+    assert before.lcr_outflow_adjustment_pct == 0.85 and before.nsfr_rsf_adjustment_pct == 0.85
+    assert before.adjustment_pct_fully_phased == 1.00 and before.adjustment_transition_until == dt.date(2027, 10, 1)
+    after = dataclasses.replace(before, as_of_date=dt.date(2027, 10, 1))
+    assert after.lcr_outflow_adjustment_pct == 1.00 and after.adjustment_transition_until is None
+    # Early adoption: the firm may move to 100% at once ("may continue").
+    early = dataclasses.replace(before, adjustment_transition=AdjustmentTransition(0.85, "2027Q1", early_adoption=True))
+    assert early.lcr_outflow_adjustment_pct == 1.00
+
+
+def test_oap_decrease_transition_keeps_higher_pct_until_next_quarter() -> None:
+    """Proves that after a decrease filed in 2027Q1 the prior 100% must apply until 2027-04-01, then 85% (§249.30(d)(2), §249.105(c)(2), D-147)."""
+    from liquidity_ews.config import AdjustmentTransition
+
+    f = make("III", 60.0, adjustment_transition=AdjustmentTransition(prior_pct=1.00, filed_quarter="2027Q1", early_adoption=True))
+    f = dataclasses.replace(f, as_of_date=dt.date(2027, 3, 31))
+    assert f.lcr_outflow_adjustment_pct == 1.00 and f.nsfr_rsf_adjustment_pct == 1.00  # early adoption does not shorten a decrease
+    assert dataclasses.replace(f, as_of_date=dt.date(2027, 4, 1)).lcr_outflow_adjustment_pct == 0.85
+    with pytest.raises(ConfigError):
+        firm_from_dict({"name": "T", "category": "III", "entity_type": "BHC", "avg_wstwf_bn": 60.0, "as_of_date": "2026-12-10",
+                        "reporting_currency": "USD", "reporting_entity": "T", "adjustment_transition": {"prior_pct": 1.0}})

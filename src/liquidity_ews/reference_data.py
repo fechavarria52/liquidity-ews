@@ -13,7 +13,7 @@ Regulatory basis:
     supplementary rules are this project's additions (Decision D-50).
 
 How it fits:
-    Used by vocab.py, schema.py, rules.py, the engines, the EWS catalogue and the
+    Used by vocab.py, schema.py, rules.py, the engines, the EWS catalog and the
     workbook.
 
 Details:
@@ -51,6 +51,7 @@ REFERENCE_FILES: dict[str, str] = {
     "indicators": "indicators.csv",
     "indicator_plain_words": "indicator_plain_words.csv",
     "supplementary_rules": "supplementary_rules.csv",
+    "regulatory_parameters": "regulatory_parameters.csv",
 }
 
 #: Expected row counts, asserted on load (the spec states these counts).
@@ -72,7 +73,7 @@ class ReferenceDataError(RuntimeError):
 
 
 # Reading tip: ``@lru_cache`` is a decorator (a line starting with @ that adds
-# behaviour to the function below) that remembers results, so each file is read
+# behavior to the function below) that remembers results, so each file is read
 # from disk only once per run.
 @lru_cache(maxsize=None)
 def _read_text(name: str) -> str:
@@ -111,7 +112,7 @@ def products() -> pd.DataFrame:
 
 
 def fields() -> pd.DataFrame:
-    """Field list per table with the Appendix I mandatory/dependent colour."""
+    """Field list per table with the Appendix I mandatory/dependent color."""
     return load("fields")
 
 
@@ -153,6 +154,28 @@ def supplementary_rules() -> pd.DataFrame:
     return load("supplementary_rules")
 
 
+def regulatory_parameters() -> pd.DataFrame:
+    """Named supervisory parameters (rates, caps, weights) the engines use outside the mapping tables, each with its cite.
+
+    Why: CLAUDE.md rule 3, no supervisory parameter is hardcoded in an engine.
+    Columns: ``parameter``, ``framework``, ``value``, ``cfr_cite``, ``source``, ``notes``.
+    """
+    return load("regulatory_parameters")
+
+
+def parameter(name: str) -> float:
+    """The value of one named parameter in ``regulatory_parameters.csv`` as a number.
+
+    Example: ``parameter("nsfr_adjustment_fallback_asset_increase_rsf")`` -> 1.0.
+    An unknown or blank name raises ``ReferenceDataError`` instead of guessing.
+    """
+    df = _load_cached("regulatory_parameters")
+    hit = df.loc[df["parameter"] == name, "value"]
+    if len(hit) != 1 or hit.iloc[0] == "":
+        raise ReferenceDataError(f"regulatory_parameters.csv has no single value for {name!r}")
+    return float(hit.iloc[0])
+
+
 def indicators() -> pd.DataFrame:
-    """The 25 early-warning indicators (design catalogue, spec 04 Part B)."""
+    """The 25 early-warning indicators (design catalog, spec 04 Part B)."""
     return load("indicators")

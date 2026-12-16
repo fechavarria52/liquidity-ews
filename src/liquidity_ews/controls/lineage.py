@@ -187,7 +187,8 @@ def _trace_ilst(data_dir: Path, firm, date: str, metric: str, sha: str | None, f
     h = int(parts[3]) if len(parts) > 3 else 30
     snap = storage.read_snapshot(data_dir, date)
     inp = II.build_inputs(snap, history.firm_for_date(firm, date), cfg.settings.data["asset_classes"],
-                          cfg.settings.data["buffer"]["include_pledged_undrawn_hqla"], as_of=date, snapshot_hash=sha)
+                          cfg.settings.data["buffer"]["include_pledged_undrawn_hqla"], as_of=date, snapshot_hash=sha,
+                          payment_services_sub_products=II.payment_services_exclusions(cfg.settings.data["buffer"]), data_dir=data_dir)
     run = engine.run_scenario(inp, cfg, sid, engine.PRE, detail=True)
     det = run.detail
     col = f"cum_{h}"

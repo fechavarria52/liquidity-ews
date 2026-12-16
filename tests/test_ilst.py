@@ -63,7 +63,7 @@ def test_survival_day_and_buffer_by_arithmetic(tmp_path, firm):
 
 
 def test_contractual_behavioural_separation_sums_to_total(tmp_path, firm):
-    """Proves that contractual flows plus each behavioural module equal the total stressed flow every day."""
+    """Proves that contractual flows plus each behavioral module equal the total stressed flow every day."""
     snap = snapshot(deposits=[{"maturity_amount": 1000.0, "maturity_bucket": "Open"}, {"maturity_amount": 300.0, "maturity_bucket": "Day 20"}],
                     wholesale=[{"maturity_amount": 100.0, "maturity_bucket": "Day 3"}],
                     inflows=[{"maturity_amount": 80.0, "maturity_bucket": "Day 10"}],
@@ -95,7 +95,7 @@ def test_contractual_behavioural_separation_sums_to_total(tmp_path, firm):
 
 
 def test_monetisation_daily_cap_binds(tmp_path, firm):
-    """Proves that HQLA monetisation stops at the daily cap, so the cash path follows the capped schedule."""
+    """Proves that HQLA monetization stops at the daily cap, so the cash path follows the capped schedule."""
     snap = snapshot(deposits=[{"maturity_amount": 1000.0, "maturity_bucket": "Open"}],
                     wholesale=[{"maturity_amount": 100.0, "maturity_bucket": "Day 3"}])
     out = [50 * min(d, 10) + (100 if d >= 3 else 0) for d in range(366)]
@@ -195,7 +195,7 @@ def test_reverse_stress_reproduces_breaking_point(tmp_path, firm):
 
 def test_reverse_stress_breaks_at_zero(tmp_path, firm):
     """Proves that a firm already short without any stress is reported as breaking at multiplier 0."""
-    # an inflow-free firm whose committed-line purchased cannot help, and a contractual outflow with no behaviour: owned by contractual_only (O.O.22)
+    # an inflow-free firm whose committed-line purchased cannot help, and a contractual outflow with no behavior: owned by contractual_only (O.O.22)
     snap = snapshot(oo=[{"product": "O.O.22", "maturity_amount": 500.0, "maturity_bucket": "Day 5"}])
     cfg, inp = _setup(tmp_path, firm, snap, [scenario()])
     bp = R.solve_survival(inp, cfg, "S1", PRE, 30)
@@ -274,7 +274,7 @@ def test_schema_settings_actions_and_hash(tmp_path):
     s["modules"]["deposit_decay"]["segments"][0]["curve"] = {30: 0.2}
     (tmp_path / "S1.yaml").write_text(yaml.safe_dump(s))
     assert schema.load_config(p).config_hash() != h1
-    # scenario monetisation classes must match the settings
+    # scenario monetization classes must match the settings
     s["hqla_monetisation"]["classes"].pop("L2B")
     (tmp_path / "S1.yaml").write_text(yaml.safe_dump(s))
     with pytest.raises(schema.IlstConfigError, match="must equal"):
@@ -312,7 +312,7 @@ def test_generated_severity_ordering_and_outputs(generated, firm):
     rm = res.record_map()
     assert not rm.duplicated(["table", "record_id"]).any()
     assert (rm.loc[rm["owner"] == "excluded", "reason"] != "").all()
-    # a zero multiplier removes the behavioural shock: stressed flows = contractual + full reversal of demand amounts
+    # a zero multiplier removes the behavioral shock: stressed flows = contractual + full reversal of demand amounts
     r0 = run_scenario(res.inputs, cfg, "COMBINED", PRE, 0.0)
     # (only the day-0 reversal of open trigger deposits remains: with no shock they stay)
     p = res.inputs.pieces
@@ -339,3 +339,74 @@ def test_diversification_exemption_by_collateral_class(tmp_path):
     (tmp_path / "settings.yaml").write_text(yaml.safe_dump(bad))
     with pytest.raises(schema.IlstConfigError, match="diversification_exempt"):
         schema.load_config(tmp_path / "settings.yaml")
+
+
+# --------------------------------------------------------------------- counsel changes (docs/counsel)
+def test_peak_need_measure_sizes_buffer_to_worst_day(tmp_path, firm):
+    """Proves that the peak measure (D-140, register Q-055) sizes the buffer to the worst cumulative need within 30 days."""
+    # CP of 400 matures on day 5 and does not roll (100% failure); a loan of 300 repays on day 20 (no re-lending).
+    # Cumulative stressed flow: -400 from day 5, -400 + 300 = -100 from day 20. Buffer = cash 100 + UST 200 = 300.
+    # Peak need 400 (day 5) -> shortfall 100; day-30 need 100 -> surplus 200.
+    snap = snapshot(wholesale=[{"maturity_amount": 400.0, "maturity_bucket": "Day 5"}],
+                    inflows=[{"maturity_amount": 300.0, "maturity_bucket": "Day 20"}])
+    buf = dict(SETTINGS["buffer"], need_measure="peak")
+    cfg, inp = _setup(tmp_path, firm, snap, [scenario(wholesale_curve={1: 1.0})], buffer=buf)
+    row = B.buffer_requirement(inp, cfg)["by_scenario"].iloc[0]
+    assert row["net_stressed_need_day30"] == pytest.approx(100.0) and row["net_stressed_need_peak"] == pytest.approx(400.0)
+    assert row["peak_day"] == 5 and row["need"] == pytest.approx(400.0)
+    assert row["surplus"] == pytest.approx(-100.0) and row["status"] == "SHORTFALL"
+    # The same ladder under the literal day-30 reading gives a surplus of 200.
+    cfg30, inp30 = _setup(tmp_path / "d30", firm, snap, [scenario(wholesale_curve={1: 1.0})])
+    assert B.buffer_requirement(inp30, cfg30)["by_scenario"].iloc[0]["surplus"] == pytest.approx(200.0)
+
+
+def test_shipped_settings_use_peak_need_measure():
+    """Proves that the shipped ILST settings default the need measure to peak (D-140)."""
+    cfg = schema.load_config()
+    assert cfg.settings.data["buffer"]["need_measure"] == "peak"
+
+
+def test_governing_buffer_is_lower_of_discounted_and_monetisable(tmp_path, firm):
+    """Proves that the surplus is measured on min(discounted value, 30-day monetizable amount) (D-141, register Q-057)."""
+    # Cash 100 and UST 200 at a 10% haircut, daily cap 5 from day 0 (lag 0): sellable in 30 days = min(200, 5 x 31) = 155.
+    # Discounted buffer = 100 + 200 x 0.9 = 280; monetizable = 100 + 155 x 0.9 = 239.5. CP of 250 matures day 3 and does not roll.
+    snap = snapshot(wholesale=[{"maturity_amount": 250.0, "maturity_bucket": "Day 3"}])
+    cfg, inp = _setup(tmp_path, firm, snap, [scenario(wholesale_curve={1: 1.0}, haircut=0.10, cap=5.0)])
+    row = B.buffer_requirement(inp, cfg)["by_scenario"].iloc[0]
+    assert row["buffer_discounted_value"] == pytest.approx(280.0) and row["buffer_monetisable_30d"] == pytest.approx(239.5)
+    assert row["buffer"] == pytest.approx(239.5) and row["buffer_basis"] == "monetisable_30d"
+    assert row["surplus"] == pytest.approx(239.5 - 250.0) and row["status"] == "SHORTFALL"
+    assert row["surplus_discounted_value"] == pytest.approx(30.0)
+    # The alternative reading (discounted value governs) keeps the surplus of 30.
+    buf = dict(SETTINGS["buffer"], governing_value="discounted_value")
+    cfg2, inp2 = _setup(tmp_path / "alt", firm, snap, [scenario(wholesale_curve={1: 1.0}, haircut=0.10, cap=5.0)], buffer=buf)
+    assert B.buffer_requirement(inp2, cfg2)["by_scenario"].iloc[0]["surplus"] == pytest.approx(30.0)
+
+
+def test_payment_services_collateral_can_be_excluded(firm):
+    """Proves that pledged-undrawn HQLA at a listed I.A.2 sub-product leaves the buffer when the switch is on (D-141)."""
+    from helpers import frame
+    from liquidity_ews.ilst.inputs import payment_services_exclusions
+
+    snap = snapshot()
+    pledged = {"product": "I.A.2", "sub_product": "Federal Reserve Bank", "market_value": 50.0, "lendable_value": 50.0, "maturity_bucket": ">5 Yr",
+               "collateral_class": "A-1-Q", "currency": "USD"}
+    snap["I.A"] = frame("I.A", snap["I.A"].to_dict("records") + [pledged])
+    ac = SETTINGS["asset_classes"]
+    on = dict(SETTINGS["buffer"], exclude_payment_services_collateral=True)
+    assert payment_services_exclusions(SETTINGS["buffer"]) == ()
+    assert payment_services_exclusions(on) == ("Federal Reserve Bank",)
+    kept = build_inputs(snap, firm, ac).inventory["mv_usd"].sum()
+    dropped = build_inputs(snap, firm, ac, payment_services_sub_products=payment_services_exclusions(on)).inventory["mv_usd"].sum()
+    assert kept == pytest.approx(250.0) and dropped == pytest.approx(200.0)
+
+
+def test_buffer_shortfall_on_illustrative_parameters_is_logged_red(tmp_path, firm):
+    """Proves that a buffer shortfall on illustrative ILST parameters is recorded as RED for assessment, not BREACH (D-142, register Q-061)."""
+    # Need 600 (deposit run-off 500 + CP 100) against a buffer of 300, as in the first test: shortfall 300.
+    snap = snapshot(deposits=[{"maturity_amount": 1000.0, "maturity_bucket": "Open"}], wholesale=[{"maturity_amount": 100.0, "maturity_bucket": "Day 3"}])
+    cfg = schema.load_config(write_config(tmp_path, [scenario(deposit_curve={10: 0.5}, wholesale_curve={1: 1.0})]))
+    assert cfg.parameters_approved() is False
+    res = run_ilst(snap, firm, cfg, layers=(PRE,), detail=False)
+    b = [x for x in res.breaches if x["indicator_id"].endswith("buffer_surplus")][0]
+    assert b["value"] == pytest.approx(-300.0) and b["severity"] == "RED" and "D-142" in b["rule"]

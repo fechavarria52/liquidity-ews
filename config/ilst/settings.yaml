@@ -16,16 +16,24 @@ horizons:            # planning horizons, 252.35(a)(4): overnight, 30-day, 90-da
 survival_target_days: 30        # internal limit: survival horizon must exceed this (reverse-stress target)
 scenario_files: [idiosyncratic.yaml, market_wide.yaml, combined.yaml]
 actions_file: actions.yaml
-asset_classes:       # HQLA monetisation classes (collateral classes of FR 2052a Appendix III); diversification_exempt only
+asset_classes:       # HQLA monetization classes (collateral classes of FR 2052a Appendix III); diversification_exempt only
                      # when every class is U.S. Treasury / agency / GSE (252.35(b)(3)(v)); otherwise exemption is per collateral class
   L1_UST:   {level: L1,  diversification_exempt: true,  collateral_classes: [A-1-Q]}
   L1_OTHER: {level: L1,  diversification_exempt: false,  collateral_classes: [A-2-Q, A-3-Q, A-4-Q, A-5-Q, CB-1-Q, CB-2-Q, S-1-Q, S-2-Q, S-3-Q, S-4-Q]}
   L2A:      {level: L2A, diversification_exempt: false,  collateral_classes: [G-1-Q, G-2-Q, G-3-Q, CB-3-Q, S-5-Q, S-6-Q, S-7-Q]}
   L2B:      {level: L2B, diversification_exempt: false, collateral_classes: [E-1-Q, E-2-Q, IG-1-Q, IG-2-Q]}
 buffer:
-  need_measure: day30            # day30 = cumulative net need through day 30 (252.35(b)(2) text); peak = largest cumulative need within 30 days
+  need_measure: peak             # peak = largest cumulative need on any day 0..30 (never below day 30), the conservative reading recommended by counsel
+                                 # (docs/counsel register Q-055; Decision D-140); day30 = cumulative net need on day 30 (literal 252.35(b)(2) reading, always reported)
   concentration_limit: 0.25      # flag a non-exempt asset class above this share of the buffer (252.35(b)(3)(v)); illustrative
   include_pledged_undrawn_hqla: true   # HQLA pledged to a central bank / GSE with no credit extended counts as unencumbered (252.35(b)(3)(ii))
+  # Governing buffer figure (register Q-057; Decision D-141): the lower of the discounted value (252.35(b)(3)(iii)) and the part
+  # monetizable within 30 days under the scenario's caps and lags (252.35(b)(3)(iv)(B)); "discounted_value" = the alternative reading.
+  governing_value: lower_of_discounted_and_monetisable_30d
+  # Optional conservative policy (Q-057, D-141; aligns with 12 CFR 249.3 "Encumbered"): leave out pledged-undrawn HQLA at these
+  # I.A.2 sub-products because it supports access to central-bank payment services. Off until the firm confirms which pledges do.
+  exclude_payment_services_collateral: false
+  payment_services_sub_products: [Federal Reserve Bank]
 reverse_stress:
   multiplier_max: 20.0
   tolerance: 0.0001

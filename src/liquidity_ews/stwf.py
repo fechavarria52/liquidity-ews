@@ -22,7 +22,10 @@ Regulatory basis:
     already held in the CSV ``factor`` column (spec 03 §13). Item 1.d
     (STWF-09, firm short positions) has no column split in App VII: the
     record's own maturity column gets the Category 1 weight (spec 03 §13
-    [JUDGMENT], Decision D-58). Intragroup funding between consolidated
+    [JUDGMENT], Decisions D-58, D-153). The FR 2052a "180 - 270 Days" bucket
+    straddles columns C and D and is assigned to column C (conservative,
+    register Q-011, Decision D-153); the column D figure is reported in a
+    finding as the other end of the range. Intragroup funding between consolidated
     entities is excluded (Y-15 is consolidated).
 
     The daily figure is an early-warning estimate. The binding average wSTWF
@@ -46,7 +49,7 @@ from typing import Mapping
 import numpy as np
 import pandas as pd
 
-from . import buckets, rules
+from . import buckets, reference_data, rules
 from .common import Finding, add_usd, findings_frame, intragroup_mask
 from .config import FirmConfig
 
@@ -54,12 +57,16 @@ from .config import FirmConfig
 #: §217.406 Table 1 weights by category and column.
 #: Columns A-D are remaining maturity: A <= 30 days (or no maturity), B 31-90,
 #: C 91-180, D 181-365 days. Example: category 3, column B -> 0.50.
-#: Note: these weights are written here as well as in ``reference/stwf_mapping.csv``
-#: (``factor`` column). The CSV drives the calculation; this copy is used to
-#: cross-check the CSV (see the AssertionError in ``compute_stwf``) and to weight item 1.d.
+#: Note: the weights are read from ``reference/regulatory_parameters.csv``
+#: (``stwf_weight_category<n>_column_<x>``), a second source beside the ``factor``
+#: column of ``reference/stwf_mapping.csv``. The mapping CSV drives the
+#: calculation; this table cross-checks it (see the AssertionError in
+#: ``compute_stwf``) and weights item 1.d.
 CATEGORY_OF_ITEM = {"1.a": 1, "1.b": 1, "1.c": 1, "1.d": 1, "2.a": 2, "2.b": 2, "3.a": 3, "3.b": 3, "3.c": 3, "4": 4}
-WEIGHTS = {1: (0.25, 0.10, 0.0, 0.0), 2: (0.50, 0.25, 0.10, 0.0), 3: (0.75, 0.50, 0.25, 0.10), 4: (1.0, 0.75, 0.50, 0.25)}
 COLUMNS = ("A", "B", "C", "D")
+# Reading tip: the nested comprehension builds {1: (wA, wB, wC, wD), 2: (...), ...}:
+# for each category k, a tuple (an unchangeable list) of its four column weights.
+WEIGHTS = {k: tuple(reference_data.parameter(f"stwf_weight_category{k}_column_{c.lower()}") for c in COLUMNS) for k in (1, 2, 3, 4)}
 
 
 def column_of_bucket(label: object) -> str | None:
@@ -78,7 +85,7 @@ def column_of_bucket(label: object) -> str | None:
 
 
 # Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
-# behaviour to the definition below); it makes the class a dataclass (a simple
+# behavior to the definition below); it makes the class a dataclass (a simple
 # named container for related fields).
 @dataclass
 class StwfResult:
@@ -140,6 +147,18 @@ def compute_stwf(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, evaluat
     # Step 4: convert to USD (fixed synthetic FX rates, Decision D-41) and keep the record columns.
     m = add_usd(m, ("amount", "weighted_amount"))
     recs = m[["rule_id", "table", "record_id", "product", "counterparty", "collateral_class", "maturity_bucket", "currency", "stwf_item", "stwf_column", "amount_usd", "factor", "weighted_amount_usd"]].rename(columns={"weighted_amount_usd": "weighted_usd", "factor": "weight"}).reset_index(drop=True)
+    # Step 4b: the "180 - 270 Days" bucket is in column C (D-153). Report what
+    # wSTWF would be with it in column D, so the C-versus-D range is visible.
+    # Example: 1,000 of category 3 funding at 180 - 270 days weighs 0.25 x 1,000 = 250
+    # in column C and 0.10 x 1,000 = 100 in column D: the range is 150.
+    st = recs[recs["maturity_bucket"] == buckets.STRADDLE_BUCKET_C_D]
+    if not st.empty:
+        cat = st["stwf_item"].map(CATEGORY_OF_ITEM)
+        w_c = cat.map(lambda k: WEIGHTS[k][2])
+        w_d = cat.map(lambda k: WEIGHTS[k][3])
+        delta = float((st["amount_usd"] * (w_c - w_d)).sum())
+        findings.append(Finding("info", "STWF_180_270_IN_COLUMN_C", f"{len(st)} records in the 180 - 270 Days bucket weighted in column C (91 to 180 days); "
+                                f"in column D wSTWF would be {delta:,.1f} lower (D-153)", delta, "§217.406 Table 1"))
     # Step 5: the full Schedule G grid (every item x column, even if empty), then
     # the record amounts summed into it. ``merge(..., how="left")`` is a lookup that
     # keeps every grid cell, like a VLOOKUP that leaves blanks where nothing matches.

@@ -1,0 +1,191 @@
+# Liquidity risk LIMITS (12 CFR 252.34(g)), kept apart from the early-warning THRESHOLDS of config/thresholds.yaml.
+#
+# Why this file exists (counsel register Q-064, owner option 2, Decision D-157): for a Category III firm
+# 252.34(g)(2) requires limits on (i) concentrations in sources of funding by instrument type, single
+# counterparty, counterparty type, secured and unsecured funding; (ii) the amount of liabilities that mature
+# within various time horizons; (iii) off-balance sheet exposures and other exposures that could create
+# funding needs during liquidity stress events. Senior management must establish the limits and review
+# compliance at least quarterly (252.34(c)(5)), consistent with the board-approved liquidity risk tolerance
+# (252.34(g)(1)). The early-warning thresholds are monitoring triggers, not limits.
+#
+# USER-ENTERED FIELDS. Every `value`, `owner`, `approval_date` and `escalation` below is BLANK on purpose:
+# limit values come from senior management, not from this code, and are entered by users on the workbook
+# Config sheet (docs/counsel/config_tab_handoff.md lists the fields). A limit with a blank value is reported as
+# "PLACEHOLDER: not approved", never as within limit or breached. When a value is present the engine evaluates
+# it, reports utilization and headroom, and writes every breach to the audit chain (LIMIT_BREACH) with its
+# escalation route. A value without an owner and an approval date is evaluated but labeled NOT APPROVED.
+# An example file with illustrative values (for tests and a demonstration only) is
+# docs/counsel/examples/limits_example.yaml; its numbers are not limits.
+#
+# Units: share = decimal share (0.25 = 25%); usd_mn = USD millions. direction: max = the metric must not be
+# above the value (a ceiling); min = the metric must not be below the value (a floor).
+# Changes to this file are logged (ASSUMPTION_REGISTERED / ASSUMPTION_CHANGE with a diff) at every run.
+version: "LIM-2026.12-v0"
+framework_owner: ""          # USER-ENTERED: senior-management owner of the limit framework (252.34(c)(5))
+framework_approval_date: ""  # USER-ENTERED: YYYY-MM-DD
+approval_status: "NOT APPROVED - every limit value, owner and approval date is blank (placeholder)"
+limits:
+  - id: LIM-01
+    label: "Funding concentration by instrument type"
+    dimension: "(g)(2)(i) funding concentration: instrument type"
+    metric: "EWI-15|max_instrument_type_share"
+    metric_definition: "Largest FR 2052a product (instrument type) share of the funding base O.W + O.S + non-retail O.D (USD)"
+    direction: max
+    unit: share
+    value:          # USER-ENTERED
+    owner: ""       # USER-ENTERED
+    approval_date: ""  # USER-ENTERED, YYYY-MM-DD
+    escalation: ""  # USER-ENTERED: who is told and who decides on a breach
+    citation: "12 CFR 252.34(g)(2)(i): concentrations in sources of funding by instrument type (as recorded in counsel register Q-064)"
+    related_ewis: [EWI-15]
+  - id: LIM-02
+    label: "Funding concentration by single counterparty"
+    dimension: "(g)(2)(i) funding concentration: single counterparty"
+    metric: "EWI-15|top1_share"
+    metric_definition: "Largest single-counterparty share of the funding base, by the internal counterparty_id (FR 2052a has no single-counterparty identifier; counsel register Q-064)"
+    direction: max
+    unit: share
+    value:
+    owner: ""
+    approval_date: ""
+    escalation: ""
+    citation: "12 CFR 252.34(g)(2)(i): concentrations in sources of funding by single counterparty (as recorded in counsel register Q-064)"
+    related_ewis: [EWI-15]
+  - id: LIM-03
+    label: "Funding concentration by counterparty type"
+    dimension: "(g)(2)(i) funding concentration: counterparty type"
+    metric: "EWI-15|max_counterparty_type_share"
+    metric_definition: "Largest FR 2052a counterparty-type share of the funding base O.W + O.S + non-retail O.D (USD)"
+    direction: max
+    unit: share
+    value:
+    owner: ""
+    approval_date: ""
+    escalation: ""
+    citation: "12 CFR 252.34(g)(2)(i): concentrations in sources of funding by counterparty type (as recorded in counsel register Q-064)"
+    related_ewis: [EWI-15, EWI-11]
+  - id: LIM-04
+    label: "Secured versus unsecured funding"
+    dimension: "(g)(2)(i) funding concentration: secured and unsecured funding"
+    metric: "EWI-15|secured_share"
+    metric_definition: "Secured funding (O.S) as a share of the funding base O.W + O.S + non-retail O.D (USD)"
+    direction: max
+    unit: share
+    value:
+    owner: ""
+    approval_date: ""
+    escalation: ""
+    citation: "12 CFR 252.34(g)(2)(i): concentrations in sources of funding by secured and unsecured funding (as recorded in counsel register Q-064)"
+    related_ewis: [EWI-15, EWI-18]
+  - id: LIM-05
+    label: "Wholesale liabilities maturing within 7 days"
+    dimension: "(g)(2)(ii) liabilities maturing within a time horizon: 7 days"
+    metric: "EWI-16|m7_usd"
+    metric_definition: "O.W + O.S funding maturing within 7 days, Open-maturity funding included (USD mn)"
+    direction: max
+    unit: usd_mn
+    value:
+    owner: ""
+    approval_date: ""
+    escalation: ""
+    citation: "12 CFR 252.34(g)(2)(ii): the amount of liabilities that mature within various time horizons (as recorded in counsel register Q-064)"
+    related_ewis: [EWI-16, EWI-17]
+  - id: LIM-06
+    label: "Wholesale liabilities maturing within 30 days"
+    dimension: "(g)(2)(ii) liabilities maturing within a time horizon: 30 days"
+    metric: "EWI-16|m30_usd"
+    metric_definition: "O.W + O.S funding in maturity buckets up to 30 days (USD mn)"
+    direction: max
+    unit: usd_mn
+    value:
+    owner: ""
+    approval_date: ""
+    escalation: ""
+    citation: "12 CFR 252.34(g)(2)(ii): the amount of liabilities that mature within various time horizons (as recorded in counsel register Q-064)"
+    related_ewis: [EWI-16, EWI-17]
+  - id: LIM-07
+    label: "Off-balance-sheet exposure: undrawn committed facilities"
+    dimension: "(g)(2)(iii) off-balance sheet exposures: undrawn commitments"
+    metric: "EWI-24|undrawn"
+    metric_definition: "Undrawn committed credit and liquidity facilities provided, O.O.4 + O.O.5 (USD mn)"
+    direction: max
+    unit: usd_mn
+    value:
+    owner: ""
+    approval_date: ""
+    escalation: ""
+    citation: "12 CFR 252.34(g)(2)(iii): off-balance sheet exposures and other exposures that could create funding needs during liquidity stress events (as recorded in counsel register Q-064)"
+    related_ewis: [EWI-24]
+  - id: LIM-08
+    label: "Other exposure: contingent derivatives collateral"
+    dimension: "(g)(2)(iii) other exposures that could create funding needs: derivatives collateral"
+    metric: "EWI-23|contingent_collateral_usd"
+    metric_definition: "Net collateral called (O.O.2 minus I.O.2) plus collateral due on a 3-notch downgrade (O.O.11 + O.O.15) (USD mn)"
+    direction: max
+    unit: usd_mn
+    value:
+    owner: ""
+    approval_date: ""
+    escalation: ""
+    citation: "12 CFR 252.34(g)(2)(iii): off-balance sheet exposures and other exposures that could create funding needs during liquidity stress events (as recorded in counsel register Q-064)"
+    related_ewis: [EWI-23]
+
+# ---------------------------------------------------------------------------------------------------------------
+# Reg YY buffer CONCENTRATION limits (12 CFR 252.35(b)(3)(v)): counsel register Q-058, owner option 3, Decision D-159.
+# The rule bars significant concentrations of buffer assets by issuer, business sector, region or other factor,
+# except cash and securities issued or guaranteed by the U.S., a U.S. agency or a U.S. GSE (cash and Appendix III
+# A-1-Q to A-5-Q, G-1-Q to G-3-Q; the exemption is per collateral class, ilst/inputs.py US_EXEMPT_COLLATERAL). CB-1-Q is
+# treated as NON-EXEMPT, pending counsel's confirmation. Each test is the share of the (discounted) buffer held in
+# non-exempt assets of one group: one issuer group (connected issuers grouped through `issuer_group`; `issuer` when
+# blank), one sector, one region or one currency.
+#
+# The security attributes come from the firm's securities master, joined to the buffer holdings (FR 2052a I.A
+# records) through a link table. Until both files are given, every test reports "NOT TESTED: no issuer data" as a
+# visible finding, never a pass. Input layouts:
+#   security_attributes_file: security_id, issuer, issuer_group, sector, region, currency
+#   holding_link_file:        record_id, security_id[, as_of_date][, market_value]   (record_id of the I.A record; as_of_date
+#                             YYYY-MM-DD when the file covers several dates, because FR 2052a record ids are per snapshot;
+#                             market_value is needed when one record stands for several securities: its value is split pro rata)
+# Paths are relative to the repository root. The 25% asset-class limit of config/ilst/settings.yaml is illustrative
+# (register Q-058) and is not one of these limits.
+buffer_concentration:
+  treatment: exclude_excess   # exclude_excess: the amount above a limit is left out of the buffer | flag_only: reported, buffer unchanged
+  security_attributes_file: ""   # USER-ENTERED override path (blank = the date's front-office securities master, D-160)
+  holding_link_file: ""          # USER-ENTERED override path (blank = the date's front-office securities master, D-160)
+  limits:
+    - id: BCL-01
+      label: "Buffer concentration by issuer group"
+      dimension: issuer_group
+      unit: share                # share of the discounted buffer of each scenario
+      value:                     # USER-ENTERED: blank = PLACEHOLDER: not approved
+      owner: ""                  # USER-ENTERED
+      approval_date: ""          # USER-ENTERED, YYYY-MM-DD
+      escalation: ""             # USER-ENTERED
+      citation: "12 CFR 252.35(b)(3)(v): no significant concentrations by issuer (as recorded in counsel register Q-058)"
+    - id: BCL-02
+      label: "Buffer concentration by business sector"
+      dimension: sector
+      unit: share
+      value:
+      owner: ""
+      approval_date: ""
+      escalation: ""
+      citation: "12 CFR 252.35(b)(3)(v): no significant concentrations by business sector (as recorded in counsel register Q-058)"
+    - id: BCL-03
+      label: "Buffer concentration by region"
+      dimension: region
+      unit: share
+      value:
+      owner: ""
+      approval_date: ""
+      escalation: ""
+      citation: "12 CFR 252.35(b)(3)(v): no significant concentrations by region (as recorded in counsel register Q-058)"
+    - id: BCL-04
+      label: "Buffer concentration by currency"
+      dimension: currency
+      unit: share
+      value:
+      owner: ""
+      approval_date: ""
+      escalation: ""
+      citation: "12 CFR 252.35(b)(3)(v): no significant concentrations by other factor, here currency (counsel register Q-058 recommends a currency test)"

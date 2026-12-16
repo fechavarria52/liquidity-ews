@@ -34,7 +34,7 @@ engine results (LCR, NSFR, wSTWF, ILST PRE run, BAU projection, contractual
 ladder) into
 
 * ``metrics`` - ``{(indicator_id, metric): value}``: the *level* metrics of the
-  catalogue (trend metrics such as Δ5d or the 60-day z-score are derived later
+  catalog (trend metrics such as Δ5d or the 60-day z-score are derived later
   from the history, :mod:`liquidity_ews.ews.trend`);
 * ``components`` - one frame per indicator with the additive pieces of its
   *attribution base* (:data:`BASES`): either a ratio N / D (rows with
@@ -66,11 +66,11 @@ import pandas as pd
 
 from .. import buckets, lcr as L, nsfr as N, rules, storage, stwf as W
 from ..common import RETAIL, consolidated_entities, usd_rate
-from ..config import FirmConfig
+from ..config import WSTWF_CAT4_THRESHOLD_BN, WSTWF_DAILY_THRESHOLD_BN, FirmConfig
 from ..forecast import assumptions as FA
 from ..forecast import ladder as LAD
 
-# The attribution dimensions: every component row is labelled by these six columns,
+# The attribution dimensions: every component row is labeled by these six columns,
 # so a change can be broken down "by table", "by product", "by currency" and so on.
 DIMS = ("table", "product", "counterparty", "currency", "maturity_bucket", "detail")
 # Column layout of a component table: side (N = numerator, D = denominator,
@@ -109,15 +109,15 @@ BASES: dict[str, dict[str, str]] = {
 
 # wSTWF (weighted short-term wholesale funding) thresholds in USD millions used by
 # EWI-14 to measure the distance to the next category threshold: $50bn (Category IV
-# LCR applicability) and $75bn (Category II / III full requirement). These repeat
-# WSTWF_CAT4_THRESHOLD_BN and WSTWF_DAILY_THRESHOLD_BN in config.py (Decision D-11)
-# as a separate hardcoded copy. Reading tip: ``50_000.0`` is 50000.0; Python allows
-# underscores in numbers to make them easier to read.
-WSTWF_THRESHOLDS_MN = (50_000.0, 75_000.0)  # Category IV LCR applicability; Category II/III >= $75bn (12 CFR 252.5 / 249.30)
+# LCR applicability) and $75bn (Category II / III full requirement). They are
+# WSTWF_CAT4_THRESHOLD_BN and WSTWF_DAILY_THRESHOLD_BN of config.py (Decision D-11,
+# read from ``reference/regulatory_parameters.csv``) converted from billions to
+# millions (x 1,000).
+WSTWF_THRESHOLDS_MN = (WSTWF_CAT4_THRESHOLD_BN * 1000.0, WSTWF_DAILY_THRESHOLD_BN * 1000.0)  # 12 CFR 249.1(b)(1); 249.30(c)
 
 
 # Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
-# behaviour to what follows); it makes the class a dataclass (a simple named
+# behavior to what follows); it makes the class a dataclass (a simple named
 # container for related fields). ``field(default_factory=list)`` gives each new
 # object its own empty list.
 @dataclass
@@ -197,7 +197,7 @@ def build_inputs(data_dir: Path, firm: FirmConfig, date: str, ilst_cfg: Any = No
         from ..ilst.run import run_ilst
 
         cfg = ilst_cfg or IS.load_config()
-        il = run_ilst(snap, f, cfg, layers=(PRE,), detail=False, as_of=date)
+        il = run_ilst(snap, f, cfg, layers=(PRE,), detail=False, as_of=date, data_dir=Path(data_dir))
     proj = project_min(snap, f, lr, list(projection_days or []), projection_scenario, as_of=date) if projection_days else None
     lad = LAD.build_ladder(snap, f, horizon=90)["ladder_detail"] if with_ladder else None
     return DateInputs(date, f, snap, lr, nr, sr, il, proj, lad)
@@ -221,7 +221,7 @@ def _frame(df: pd.DataFrame, side: str, value: np.ndarray | pd.Series, detail: o
 
 
 def _row(side: str, value: float, label: str, detail: str = NA) -> pd.DataFrame:
-    """One non-record component row (e.g. caps, add-on), labelled in the ``table`` dimension."""
+    """One non-record component row (e.g. caps, add-on), labeled in the ``table`` dimension."""
     r = {"side": side, **{d: NA for d in DIMS}, "value": float(value)}
     r["table"] = f"({label})"
     r["product"] = f"({label})"
@@ -268,7 +268,7 @@ def _usd(df: pd.DataFrame, col: str) -> pd.DataFrame:
     """Add a ``usd`` column: the amount in ``col`` converted to USD at the fixed synthetic FX rates (Decisions D-29, D-41).
 
     Reading tip: ``.map(usd_rate)`` applies the function to every value of the
-    column at once (vectorised, applied to the whole column instead of row by row).
+    column at once (vectorized, applied to the whole column instead of row by row).
     """
     out = df.copy()
     rate = out["currency"].map(usd_rate) if "currency" in out.columns else 1.0
@@ -339,14 +339,17 @@ def tnco_components(r: L.LcrResult, side: str = "D") -> pd.DataFrame:
     return c
 
 
-def _ilst_need_components(run: Any, side: str, sign: float = 1.0) -> pd.DataFrame:
-    """30-day net stressed need of an ILST PRE run split into contractual + each behavioural module (D = need >= 0).
+def _ilst_need_components(run: Any, side: str, sign: float = 1.0, day: int = 30) -> pd.DataFrame:
+    """Net stressed need of an ILST PRE run on ``day`` split into contractual + each behavioral module (D = need >= 0).
 
     The need is never negative, so if flows are net positive a "need floored at
     zero" row brings the total back to 0. ``sign`` = -1 is used where the need is
-    subtracted (EWI-20 buffer surplus = buffer - need).
+    subtracted (EWI-20 buffer surplus = buffer - need). ``day`` is 30 for the
+    day-30 measure and the peak day for the peak measure (Decision D-140), so the
+    pieces add up to the need the buffer table reports.
+    Example: peak need 50 on day 12 and need 30 on day 30: with ``day=12`` the
+    pieces sum to 50.
     """
-    day = 30
     parts = [_row(side, sign * -float(run.contractual[day]), "ILST contractual flows", "contractual")]
     for k, v in run.modules.items():
         parts.append(_row(side, sign * -float(v[day]), f"ILST module {k}", k))
@@ -361,19 +364,30 @@ def _ilst_need_components(run: Any, side: str, sign: float = 1.0) -> pd.DataFram
 
 
 def _buffer_components(inp: DateInputs, scenario: str, side: str) -> pd.DataFrame:
-    """Reg YY liquidity buffer of one ILST scenario, one row per asset class (cash labelled I.A.3, other assets I.A)."""
+    """Reg YY liquidity buffer of one ILST scenario, one row per asset class (cash labeled I.A.3, other assets I.A)."""
     ba = inp.ilst.buffer["assets"]
     ba = ba[ba["scenario"] == scenario]
     rows = [_row(side, float(r.buffer_value), f"buffer {r.asset_class}", str(r.asset_class)) for r in ba.itertuples(index=False)]
+    # When the 30-day monetizable amount governs (Decision D-141), one more row takes the
+    # discounted values down to the governing buffer, so the rows still add up to it.
+    bs = inp.ilst.buffer["by_scenario"].set_index("scenario")
+    # An approved concentration excess left out of the buffer (Decision D-159) gets its own row.
+    excl = float(bs.loc[scenario, "concentration_excluded"]) if "concentration_excluded" in bs.columns else 0.0
+    if excl > 0:
+        rows.append(_row(side, -excl, "concentration excess excluded from the buffer", "CONCENTRATION_EXCLUDED"))
+    limit = float(bs.loc[scenario, "buffer"]) + excl - float(ba["buffer_value"].sum())
+    if abs(limit) > 1e-9:
+        rows.append(_row(side, limit, "buffer limited to the 30-day monetizable amount", "MONETISATION_LIMIT"))
     c = _cat(rows)
     for i in range(len(c)):
-        c.loc[i, "table"] = "I.A" if c.loc[i, "detail"] != "CASH" else "I.A.3"
+        if c.loc[i, "detail"] != "MONETISATION_LIMIT":
+            c.loc[i, "table"] = "I.A" if c.loc[i, "detail"] != "CASH" else "I.A.3"
     return c
 
 
 # ----------------------------------------------------------------------------- indicators
 def compute_date_metrics(inp: DateInputs, cfg: Mapping[str, Any] | None = None) -> tuple[dict[tuple[str, str], float], dict[str, pd.DataFrame]]:
-    """Level metrics and attribution components of all 25 catalogue indicators for one date.
+    """Level metrics and attribution components of all 25 catalog indicators for one date.
 
     Inputs: a :class:`DateInputs` and the ``settings`` section of
     config/thresholds.yaml. Output: ``M``, a dict keyed by (indicator id, metric
@@ -445,8 +459,8 @@ def compute_date_metrics(inp: DateInputs, cfg: Mapping[str, Any] | None = None) 
     # may be at most 0.1765 x (Level 1 + Level 2A) (15/85). Both are tested before
     # and after the unwind adjustment (adj_*), and the higher use counts.
     # Example: L1 60, L2A 30, L2B 5: L2 cap use = 35 / (0.6667 x 60) = 0.875.
-    # NOTE: 0.6667 and 0.1765 are written as literals here, a second copy of
-    # L2_CAP_FACTOR and L2B_CAP_FACTOR in lcr.py, not read from a reference file.
+    # The multipliers are L2_CAP_FACTOR and L2B_CAP_FACTOR of lcr.py, which reads
+    # them from ``reference/regulatory_parameters.csv``.
     h = r.hqla
     hrec = r.records[r.records["component"].isin(["HQLA_L1", "HQLA_L2A", "HQLA_L2B"])]
     l1rows = hrec[hrec["component"] == "HQLA_L1"]
@@ -456,8 +470,8 @@ def compute_date_metrics(inp: DateInputs, cfg: Mapping[str, Any] | None = None) 
                         _row("D", h["L1"] - float(l1rows["weighted_usd"].sum()), "reserve balance requirement") if abs(h["L1"] - float(l1rows["weighted_usd"].sum())) > 1e-9 else None])
     pre = h["L1"] + h["L2A"] + h["L2B"]
     M[("EWI-06", "l1_share")] = _ratio(h["L1"], pre)
-    M[("EWI-06", "l2_cap_use")] = np.nanmax([_ratio(h["L2A"] + h["L2B"], 0.6667 * h["L1"]), _ratio(h["adj_L2A"] + h["adj_L2B"], 0.6667 * h["adj_L1"])])
-    M[("EWI-06", "l2b_cap_use")] = np.nanmax([_ratio(h["L2B"], 0.1765 * (h["L1"] + h["L2A"])), _ratio(h["adj_L2B"], 0.1765 * (h["adj_L1"] + h["adj_L2A"]))])
+    M[("EWI-06", "l2_cap_use")] = np.nanmax([_ratio(h["L2A"] + h["L2B"], L.L2_CAP_FACTOR * h["L1"]), _ratio(h["adj_L2A"] + h["adj_L2B"], L.L2_CAP_FACTOR * h["adj_L1"])])
+    M[("EWI-06", "l2b_cap_use")] = np.nanmax([_ratio(h["L2B"], L.L2B_CAP_FACTOR * (h["L1"] + h["L2A"])), _ratio(h["adj_L2B"], L.L2B_CAP_FACTOR * (h["adj_L1"] + h["adj_L2A"]))])
     non1 = hrec[hrec["component"] != "HQLA_L1"].groupby("collateral_class")["weighted_usd"].sum()
     M[("EWI-06", "max_non_l1_class_share")] = _ratio(float(non1.max()), pre) if len(non1) else 0.0
     M[("EWI-06", "cap_use_max")] = float(np.nanmax([M[("EWI-06", "l2_cap_use")], M[("EWI-06", "l2b_cap_use")]]))
@@ -476,11 +490,15 @@ def compute_date_metrics(inp: DateInputs, cfg: Mapping[str, Any] | None = None) 
         run_b = il.runs[(bind, "PRE")]
         need = float(bs.loc[bind, "need"])
         buf = float(bs.loc[bind, "buffer"])
-        cn = _cat([_buffer_components(inp, bind, "N"), _ilst_need_components(run_b, "D")])
-        if il.buffer["by_scenario"]["need_measure"].iloc[0] != "day30":
-            inp.notes.append("ILST need measure is not day30: EWI-07 components use the day-30 need")
+        # The need components are taken on the day the need is measured: day 30, or the
+        # peak day under the peak measure (Decision D-140), so they add up to the need.
+        need_day = 30 if bs.loc[bind, "need_measure"] == "day30" else int(bs.loc[bind, "peak_day"])
+        cn = _cat([_buffer_components(inp, bind, "N"), _ilst_need_components(run_b, "D", 1.0, need_day)])
         C["EWI-07"] = cn
         M[("EWI-07", "ula_coverage")] = _ratio(buf, need) if need > 0 else 99.0
+        # 1 when the ILST parameters are approved (no file marked illustrative): only then is a
+        # buffer shortfall a regulatory-minimum BREACH rather than RED for assessment (Decision D-142).
+        M[("EWI-07", "ilst_parameters_approved")] = float(il.cfg.parameters_approved())
         M[("EWI-07", "buffer_usd")] = buf
         M[("EWI-07", "need_usd")] = need
         M[("EWI-07", "buffer_surplus_usd")] = buf - need
@@ -493,7 +511,8 @@ def compute_date_metrics(inp: DateInputs, cfg: Mapping[str, Any] | None = None) 
         M[("EWI-20", "min_survival_days")] = surv[worst]
         M[("EWI-20", "survival_scenario_surplus")] = float(bs.loc[worst, "surplus"])
         M[("EWI-20", "buffer_surplus_binding_usd")] = float(il.buffer["surplus"])
-        C["EWI-20"] = _cat([_as_side(_buffer_components(inp, worst, "S"), "S"), _ilst_need_components(il.runs[(worst, "PRE")], "S", -1.0)])
+        worst_day = 30 if bs.loc[worst, "need_measure"] == "day30" else int(bs.loc[worst, "peak_day"])
+        C["EWI-20"] = _cat([_as_side(_buffer_components(inp, worst, "S"), "S"), _ilst_need_components(il.runs[(worst, "PRE")], "S", -1.0, worst_day)])
         inp.notes.append(f"EWI-20 shortest-survival scenario {worst}; EWI-07 binding buffer scenario {bind}")
 
     # EWI-08 encumbrance = encumbered assets I.A.7 / (unencumbered I.A.1 +
@@ -566,6 +585,13 @@ def compute_date_metrics(inp: DateInputs, cfg: Mapping[str, Any] | None = None) 
         M[("EWI-15", "top1_share")] = float(fund.groupby("counterparty_id")["usd"].sum().max() / tot_f)
         M[("EWI-15", "top10_share")] = float(fund.groupby("counterparty_id")["usd"].sum().nlargest(10).sum() / tot_f)
     M[("EWI-15", "secured_share")] = _ratio(float(fund.loc[fund["table"] == "O.S", "usd"].sum()), tot_f)
+    # Limit metrics for the 252.34(g)(2)(i) funding-concentration limits (counsel register
+    # Q-064, Decision D-157): the largest counterparty-type share and the largest
+    # instrument-type (FR 2052a product) share of the same funding base. Example: products
+    # O.W.1 60, O.S.1 40 give a largest instrument-type share of 0.60.
+    M[("EWI-15", "max_counterparty_type_share")] = float(shares.max()) if tot_f and len(shares) else np.nan
+    by_pid = fund.groupby(fund["product"].fillna(NA))["usd"].sum()
+    M[("EWI-15", "max_instrument_type_share")] = float(by_pid.max() / tot_f) if tot_f and len(by_pid) else np.nan
 
     # EWI-16 wholesale maturing within 30 days: share of O.W (unsecured) + O.S
     # (secured) funding in maturity buckets up to 30 days (buckets.is_le30), plus the
@@ -639,6 +665,8 @@ def compute_date_metrics(inp: DateInputs, cfg: Mapping[str, Any] | None = None) 
     M[("EWI-23", "netcall_ratio")] = _ratio(max(0.0, netcall), hq)
     M[("EWI-23", "downgrade3_ratio")] = _ratio(down3, hq)
     M[("EWI-23", "contingent_collateral_ratio")] = _ratio(netcall + down3, hq)
+    # In USD for the 252.34(g)(2)(iii) off-balance-sheet limit (Decision D-157).
+    M[("EWI-23", "contingent_collateral_usd")] = netcall + down3
     M[("EWI-23", "disputes_usd")] = float(sdc.loc[sdc["product"] == "S.DC.13", "usd"].sum())
     M[("EWI-23", "disputes_ratio")] = _ratio(M[("EWI-23", "disputes_usd")], hq)
     M[("EWI-23", "vm_net_posted_usd")] = float(sdc.loc[sdc["product"].isin(["S.DC.8", "S.DC.9"]), "usd"].sum() - sdc.loc[sdc["product"] == "S.DC.10", "usd"].sum())

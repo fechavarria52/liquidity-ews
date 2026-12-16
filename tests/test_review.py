@@ -146,7 +146,7 @@ def test_escalation_rerun_and_cfp_stage_only_by_human_authority(env):
 
 
 def test_synthetic_seeds_are_labelled_and_chain_intact(ews_history, tmp_path):
-    """Proves that seeded decisions are labelled synthetic and the audit chain still verifies."""
+    """Proves that seeded decisions are labeled synthetic and the audit chain still verifies."""
     res, _ = ews_history
     q = W.build_queue(res.status, res.overall, res.run_id)
     a = AuditLog(tmp_path)
@@ -169,3 +169,10 @@ def test_band_widening_sign_off_in_reviewer_data(tmp_path):
     assert INTERIM_CONTROL_LABEL in W.review_log(a)["comment"].iloc[0]
     with pytest.raises(W.ReviewError):
         W.sign_off_assumption_change(a, chg, "t.reviewer1", "t.reviewer1", "x")
+
+
+def test_override_cannot_downgrade_a_regulatory_minimum_breach():
+    """Proves that an override can annotate but not downgrade a computed BREACH, and that the CFP trigger follows the computed status (D-142, register Q-061)."""
+    assert W.governed_value("BREACH", "RED")[0] == "BREACH" and "D-142" in W.governed_value("BREACH", "RED")[1]
+    assert W.governed_value("RED", "AMBER") == ("AMBER", None)
+    assert W.governed_value("BREACH", None) == ("BREACH", None)

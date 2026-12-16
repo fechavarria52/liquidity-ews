@@ -21,6 +21,7 @@ passes to the test automatically.
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 
 import pytest
 
@@ -139,8 +140,8 @@ def test_both_caps_binding(firm) -> None:
 
 
 def test_reserve_balance_requirement_deducted(firm) -> None:
-    """Proves that the reserve balance requirement is deducted from Level 1 reserves (§249.21(b)(1)): 100 - 40 = 60."""
-    f = firm_variant(firm, reserve_balance_requirement_mn=40.0)
+    """Proves that the reserve balance requirement is deducted from Level 1 reserves when I.A.3 is supplied gross (§249.21(b)(1); D-144): 100 - 40 = 60."""
+    f = firm_variant(firm, reserve_balance_requirement_mn=40.0, ia3_reported_gross_of_reserve_requirement=True)
     s = snap(I_A=[reserves(100), sec(200, L2A_CC)], O_D=[RETAIL_STABLE])
     r = run(f, s)
     l1 = 100.0 - 40.0  # §249.21(b)(1)
@@ -277,7 +278,7 @@ def test_maturity_days_later_of_rule() -> None:
     got = lcr.maturity_days(rec)
     exp = [12, np.nan, 7, 3, 1, np.nan, np.nan, np.nan]
     np.testing.assert_array_equal(got, np.array(exp, dtype=float))
-    # an open collateralised operational deposit under §249.32(j)(1) is not day 1 (§249.31(a)(4) carve-out)
+    # an open collateralized operational deposit under §249.32(j)(1) is not day 1 (§249.31(a)(4) carve-out)
     op = pd.DataFrame({"component": ["OUTFLOW", "OUTFLOW"], "cfr_cite": ["§249.32(j)(1)(ii)"] * 2, "maturity_bucket": ["Open", "Open"],
                        "effective_maturity_bucket": [None, None], "mma": ["Y_OPEN_DAY1"] * 2, "product": ["O.D.4", "O.D.6"]})
     got = lcr.maturity_days(op)
@@ -306,9 +307,9 @@ def test_outflow_adjustment_percentage(firm, category, wstwf, sub75, expected) -
         assert r.ratio == pytest.approx(100.0 / (expected * net))
 
 
-# ------------------------------------------------------------------ under-collateralised secured transactions
+# ------------------------------------------------------------------ under-collateralized secured transactions
 def test_undercollateralised_secured_funding_routed_by_counterparty(firm) -> None:
-    """Proves that the unsecured excess of under-collateralised secured funding is routed to the unsecured outflow rate of its counterparty."""
+    """Proves that the unsecured excess of under-collateralized secured funding is routed to the unsecured outflow rate of its counterparty."""
     s = snap(I_A=[reserves(1000)], O_S=[
         repo(100, 60, L1_CC, "Day 5", cp="Bank"),  # 0% on 60; excess 40 -> (h)(2) 100%
         repo(100, 70, L2A_CC, "Day 5", cp="Non-Financial Corporate"),  # 15% on 70; excess 30 -> (h)(1)(ii) 40%
@@ -328,7 +329,7 @@ def test_undercollateralised_secured_funding_routed_by_counterparty(firm) -> Non
 
 
 def test_undercollateralised_secured_lending_excess_is_unsecured_inflow(firm) -> None:
-    """Proves that the uncollateralised excess of secured lending is an unsecured inflow: 0% x 80 + 50% x 20 = 10."""
+    """Proves that the uncollateralized excess of secured lending is an unsecured inflow: 0% x 80 + 50% x 20 = 10."""
     s = snap(I_A=[reserves(1000)], O_D=[dep("O.D.6", "Bank", 1000.0, "Day 30")],
              I_S=[{"product": "I.S.1", "maturity_amount": 100.0, "maturity_bucket": "Day 5", "collateral_class": L1_CC, "collateral_value": 80.0,
                    "unencumbered": "Y", "treasury_control": "Y", "internal": "N", "counterparty": "Non-Financial Corporate", "settlement": "Bilateral"}])
@@ -336,7 +337,7 @@ def test_undercollateralised_secured_lending_excess_is_unsecured_inflow(firm) ->
     assert r.inflows == pytest.approx(0.0 * 80 + 0.50 * 20)  # (f)(1)(iii) 0% + (d)(2) 50% on the excess
 
 
-# ------------------------------------------------------------------ itemisation
+# ------------------------------------------------------------------ itemization
 def test_every_line_has_rule_and_cite(firm) -> None:
     """Proves that every LCR line and record carries a rule id and a §249 cite (traceability)."""
     s = snap(I_A=[reserves(100), sec(50, L2A_CC)], O_D=[RETAIL_STABLE, dep("O.D.6", "Bank", 10.0)], O_S=[repo(100, 60, L1_CC, "Day 5")],
@@ -400,7 +401,7 @@ def test_property_inflow_cap(firm) -> None:
 
 
 def test_undercollateralised_operational_deposit_excess_at_operational_rate(firm) -> None:
-    """Collateralised operational deposit (O.D.4) with Collateral Value < balance: excess at the (h)(3)/(h)(4) rate."""
+    """Collateralized operational deposit (O.D.4) with Collateral Value < balance: excess at the (h)(3)/(h)(4) rate."""
     s = snap(I_A=[reserves(1000)], O_D=[
         dep("O.D.4", "Non-Financial Corporate", 100.0, "Open", insured="FDIC", collateral_class=L1_CC, collateral_value=60.0, rehypothecated="Y"),
         dep("O.D.4", "Non-Financial Corporate", 100.0, "Open", insured="Uninsured", collateral_class=L1_CC, collateral_value=60.0, rehypothecated="Y"),
@@ -408,3 +409,80 @@ def test_undercollateralised_operational_deposit_excess_at_operational_rate(firm
     r = run(firm, s)
     assert r.outflows == pytest.approx(0.0 * 60 * 2 + 0.05 * 40 + 0.25 * 40)
     assert r.addon == 0  # operational deposits are outside the add-on
+
+
+def test_reserve_requirement_not_deducted_twice_from_net_ia3(firm) -> None:
+    """Proves that with FR 2052a I.A.3 (net of the requirement) the 40 requirement is not deducted again: Level 1 stays 100 (D-144, register Q-014)."""
+    f = firm_variant(firm, reserve_balance_requirement_mn=40.0)
+    s = snap(I_A=[reserves(100), sec(200, L2A_CC)], O_D=[RETAIL_STABLE])
+    r = run(f, s)
+    assert r.hqla["reserve_balance_requirement"] == 0.0 and r.hqla["L1"] == pytest.approx(100.0)
+    assert any(x.code == "RESERVE_REQUIREMENT_IN_IA3" for x in r.findings)
+
+
+
+def test_routed_excess_add_on_scope_follows_its_paragraph() -> None:
+    """Proves that routed excess enters the add-on only when its own paragraph is in §249.30(b)(1): retail (a) and operational (h)(3)/(h)(4) are out (D-145, register Q-020)."""
+    cases = [("OUTFLOW", "O.S", "O.S.1", "Retail", None), ("OUTFLOW", "O.D", "O.D.4", "Non-Financial Corporate", "FDIC"),
+             ("OUTFLOW", "O.D", "O.D.7", "Non-Financial Corporate", None), ("OUTFLOW", "O.S", "O.S.1", "Bank", None),
+             ("OUTFLOW", "O.D", "O.D.6", "Non-Financial Corporate", "FDIC"), ("INFLOW", "I.S", "I.S.1", "Retail", None)]
+    for comp, table, prod, cp, ins in cases:
+        rt = lcr.route_unsecured_excess(comp, table, prod, cp, ins)
+        assert (rt.mma != "N") == lcr.mma_in_scope(rt.cite, comp), (prod, cp, rt)
+    assert lcr.route_unsecured_excess("OUTFLOW", "O.S", "O.S.1", "Retail", None).cite == "§249.32(a)(5)"
+    assert lcr.route_unsecured_excess("INFLOW", "I.S", "I.S.1", "Retail", None).rate == 0.50  # §249.33(c)
+
+
+def test_insured_brokered_excess_is_not_at_20_percent() -> None:
+    """Proves that the excess of a fully insured non-financial deposit takes 20% only if it is not brokered: O.D.6 20%, O.D.8 40% (D-145)."""
+    # Excess of 10 on each: O.D.6 -> 0.20 x 10 = 2; O.D.8 (brokered) -> 0.40 x 10 = 4.
+    assert lcr.route_unsecured_excess("OUTFLOW", "O.D", "O.D.6", "Non-Financial Corporate", "FDIC").rate * 10 == pytest.approx(2.0)
+    rt = lcr.route_unsecured_excess("OUTFLOW", "O.D", "O.D.8", "Non-Financial Corporate", "FDIC")
+    assert rt.cite == "§249.32(h)(1)(ii)(B)" and rt.rate * 10 == pytest.approx(4.0)
+
+
+def test_retail_free_credits_beyond_30_days_are_40_percent(firm) -> None:
+    """Proves that retail free credits beyond 30 days take the §249.32(a)(5) 40% rate, not 0% (D-146)."""
+    # 100 at day 45 -> 0.40 x 100 = 40 outflow; retail funding is outside the add-on.
+    s = snap(I_A=[reserves(1000)], O_W=[{"product": "O.W.18", "counterparty": "Retail", "maturity_amount": 100.0, "maturity_bucket": "Day 45",
+                                          "internal": "N"}])
+    r = run(firm, s)
+    assert r.outflows == pytest.approx(40.0)
+    assert r.addon == 0
+
+
+def test_coverage_gap_fallback_weights_and_flags_fdic_l2a_rehypothecated(firm) -> None:
+    """Proves that an FDIC-insured O.D.4 against rehypothecated L2A is weighted 15% on the covered part plus routed excess, and flagged (D-146)."""
+    # Balance 100, collateral 90: 0.15 x 90 = 13.5, excess 10 at (h)(3) 5% (fully insured operational) = 0.5. Total 14.0.
+    s = snap(I_A=[reserves(1000)], O_D=[
+        dep("O.D.4", "Non-Financial Corporate", 100.0, "Open", insured="FDIC", collateral_class=L2A_CC, collateral_value=90.0, rehypothecated="Y")])
+    r = run(firm, s)
+    assert r.outflows == pytest.approx(13.5 + 0.5)
+    assert any(f.code == "COVERAGE_GAP_FALLBACK" for f in r.findings)
+    assert "UNEXPLAINED_RECORDS" not in {f.code for f in r.findings}
+
+
+def test_coverage_gap_fallback_sovereign_deposit_uses_conservative_rate(firm) -> None:
+    """Proves that FDIC-insured sovereign O.D.6 takes (j)(1)(iv) 50% on L2B and (j)(1)(vi) 100% on non-HQLA when rehypothecated, else (j)(2) 20% (D-146)."""
+    # Rehypothecated: L2B 0.50 x 100 = 50; non-HQLA (class A-2) 1.00 x 100 = 100.
+    # Not rehypothecated, L2B: (j)(2) lower unsecured rate (h)(1)(i) 0.20 x 100 = 20. Total 170.
+    s = snap(I_A=[reserves(1000)], O_D=[
+        dep("O.D.6", "Sovereign", 100.0, "Day 5", insured="FDIC", collateral_class=L2B_CC, collateral_value=100.0, rehypothecated="Y"),
+        dep("O.D.6", "Sovereign", 100.0, "Day 5", insured="FDIC", collateral_class="A-2", collateral_value=100.0, rehypothecated="Y"),
+        dep("O.D.6", "Sovereign", 100.0, "Day 5", insured="FDIC", collateral_class=L2B_CC, collateral_value=100.0, rehypothecated="N")])
+    r = run(firm, s)
+    assert r.outflows == pytest.approx(170.0)
+    assert any(f.code == "COVERAGE_GAP_FALLBACK" for f in r.findings)
+
+
+def test_transition_ratio_shown_beside_fully_phased(firm) -> None:
+    """Proves that during an OAP increase transition the LCR uses the prior 85% and also reports the 100% figure (D-147)."""
+    from liquidity_ews.config import AdjustmentTransition
+
+    # Retail stable 1000 at 3% = 30 outflow. HQLA 1000. At 85%: TNCO 25.5, LCR 39.2157; fully phased 100%: TNCO 30, LCR 33.3333.
+    f = firm_variant(firm, avg_wstwf_bn=80.0, adjustment_transition=AdjustmentTransition(0.85, "2027Q1"), as_of_date=dt.date(2027, 6, 30))
+    r = run(f, snap(I_A=[reserves(1000)], O_D=[RETAIL_STABLE]))
+    assert r.oap == 0.85 and r.tnco == pytest.approx(25.5)
+    assert r.oap_fully_phased == 1.00 and r.ratio_fully_phased == pytest.approx(1000 / 30)
+    assert r.oap_cite.startswith("§249.30(d)(1)")
+    assert any(f_.code == "ADJUSTMENT_TRANSITION" for f_ in r.findings)

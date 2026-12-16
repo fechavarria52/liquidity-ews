@@ -190,3 +190,74 @@ def test_trace_ilst_ties_to_stressed_need_and_cli(generated, firm, tmp_path):
     assert cli.main(["trace", "--config", str(CONFIG), "--data", str(data), "--date", d, "--metric", "lcr.hqla", "--out", str(out)]) == 0
     assert out.exists()
     assert cli.main(["trace", "--config", str(CONFIG), "--data", str(data), "--metric", "bogus"]) == 2
+
+
+def _recon_hand_built(res, snapshot) -> R._Checks:
+    """Run the NSFR re-performance on a hand-built snapshot; the raw view is every cell as text, blanks as ""."""
+    import math
+
+    idx = {(t, str(r["record_id"])): {k: ("" if (v is None or (isinstance(v, float) and math.isnan(v))) else str(v)) for k, v in r.items()}
+           for t, df in snapshot.items() for r in df.to_dict("records")}
+    ck = R._Checks("T", keep_passing=False)
+    R.reconcile_nsfr(ck, res, idx)
+    return ck
+
+
+def _nsfr_test_helpers():
+    """The hand-built record helpers of test_nsfr.py."""
+    import sys
+
+    sys.path.insert(0, str(ROOT / "tests"))
+    import test_nsfr
+
+    return test_nsfr
+
+
+def test_unroutable_adjustment_fallback_reconciles_independently(firm):
+    """Proves that the Decimal re-performance ties an unmatched S.B.6 asset increase at 100% RSF (+40 -> 40), with its own factor copy (D-148)."""
+    from liquidity_ews import nsfr
+
+    tn = _nsfr_test_helpers()
+    s = tn.snap(S_B=[tn.CAPITAL, {"product": "S.B.6", "maturity_amount": 40.0, "maturity_bucket": ">2 Yr <= 3 Yr", "internal": "N",
+                                  "collection_reference": "I.U", "product_reference": "I.U.6", "counterparty": tn.CP_NFC}])
+    res = nsfr.compute_nsfr(s, firm)
+    ck = _recon_hand_built(res, s)
+    assert ck.failed == 0, ck.rows
+    assert R.independent_factor("ADJ-FB-ASSET-INCREASE+S.B.6") == Decimal("1.00")
+    assert res.rsf_lines_total == pytest.approx(40.0)
+
+
+def test_aged_fail_receivables_reconcile_independently(firm):
+    """Proves that the re-performance ties failed trade date receivables at 15% (bank 100 -> 15) and 50% (corporate 100 -> 50) (D-149)."""
+    from liquidity_ews import nsfr
+
+    tn = _nsfr_test_helpers()
+    s = tn.snap(S_B=[tn.CAPITAL], O_S=[tn._unsettled_sale(tn.CP_FSE, 100.0, "Open"), tn._unsettled_sale(tn.CP_NFC, 100.0, "Open")])
+    res = nsfr.compute_nsfr(s, firm)
+    ck = _recon_hand_built(res, s)
+    assert ck.failed == 0, ck.rows
+    assert res.rsf_lines_total == pytest.approx(65.0)
+
+
+def test_open_brokered_retail_reconciles_independently(firm):
+    """Proves that the re-performance ties an Open brokered retail deposit at 0% ASF (100 -> 0) using its own factor copy (D-150)."""
+    from liquidity_ews import nsfr
+
+    tn = _nsfr_test_helpers()
+    s = tn.snap(S_B=[tn.CAPITAL], O_D=[tn.dep("O.D.8", "Retail", 100.0, "Open")])
+    res = nsfr.compute_nsfr(s, firm)
+    ck = _recon_hand_built(res, s)
+    assert ck.failed == 0, ck.rows
+    assert res.asf == pytest.approx(1000.0)
+
+
+def test_open_fund_shares_reconcile_independently(firm):
+    """Proves that the re-performance ties an Open E-7 holding at 85% RSF (100 -> 85) using its own factor copy (D-151)."""
+    from liquidity_ews import nsfr
+
+    tn = _nsfr_test_helpers()
+    s = tn.snap(S_B=[tn.CAPITAL], I_A=[tn.ia("I.A.1", 100.0, "E-7", "Open")])
+    res = nsfr.compute_nsfr(s, firm)
+    ck = _recon_hand_built(res, s)
+    assert ck.failed == 0, ck.rows
+    assert res.rsf_lines_total == pytest.approx(85.0)

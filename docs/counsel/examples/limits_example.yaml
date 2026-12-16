@@ -1,0 +1,126 @@
+# ILLUSTRATIVE EXAMPLE ONLY - NOT LIMITS (Decision D-157).
+# Same layout as config/limits.yaml, with made-up values so the tests and a demonstration can show utilization,
+# headroom and a breach. None of these numbers was set or approved by senior management; do not copy them into
+# config/limits.yaml. LIM-02 carries an example owner and date to show the APPROVED label; the others show NOT APPROVED.
+# Demonstration: PYTHONPATH=src python -m liquidity_ews limits --date 2026-12-10 --limits docs/counsel/examples/limits_example.yaml
+version: LIM-EXAMPLE-ILLUSTRATIVE
+framework_owner: EXAMPLE ONLY - not an owner
+framework_approval_date: ''
+approval_status: ILLUSTRATIVE EXAMPLE - NOT LIMITS. Values chosen only to demonstrate the engine (some within limit, one breach on 2026-12-10); not approved, not calibrated
+limits:
+- id: LIM-01
+  label: Funding concentration by instrument type
+  dimension: '(g)(2)(i) funding concentration: instrument type'
+  metric: EWI-15|max_instrument_type_share
+  metric_definition: Largest FR 2052a product (instrument type) share of the funding base O.W + O.S + non-retail O.D (USD)
+  direction: max
+  unit: share
+  value: 0.4
+  owner: ''
+  approval_date: ''
+  escalation: ''
+  citation: '12 CFR 252.34(g)(2)(i): concentrations in sources of funding by instrument type (as recorded in counsel register Q-064)'
+  related_ewis:
+  - EWI-15
+- id: LIM-02
+  label: Funding concentration by single counterparty
+  dimension: '(g)(2)(i) funding concentration: single counterparty'
+  metric: EWI-15|top1_share
+  metric_definition: Largest single-counterparty share of the funding base, by the internal counterparty_id (FR 2052a has no single-counterparty identifier; counsel register Q-064)
+  direction: max
+  unit: share
+  value: 0.2
+  owner: EXAMPLE ONLY - Treasurer (placeholder)
+  approval_date: '2026-12-01'
+  escalation: EXAMPLE ONLY - Treasurer and Head of Liquidity Risk same day; ALCO
+  citation: '12 CFR 252.34(g)(2)(i): concentrations in sources of funding by single counterparty (as recorded in counsel register Q-064)'
+  related_ewis:
+  - EWI-15
+- id: LIM-03
+  label: Funding concentration by counterparty type
+  dimension: '(g)(2)(i) funding concentration: counterparty type'
+  metric: EWI-15|max_counterparty_type_share
+  metric_definition: Largest FR 2052a counterparty-type share of the funding base O.W + O.S + non-retail O.D (USD)
+  direction: max
+  unit: share
+  value: 0.35
+  owner: ''
+  approval_date: ''
+  escalation: ''
+  citation: '12 CFR 252.34(g)(2)(i): concentrations in sources of funding by counterparty type (as recorded in counsel register Q-064)'
+  related_ewis:
+  - EWI-15
+  - EWI-11
+- id: LIM-04
+  label: Secured versus unsecured funding
+  dimension: '(g)(2)(i) funding concentration: secured and unsecured funding'
+  metric: EWI-15|secured_share
+  metric_definition: Secured funding (O.S) as a share of the funding base O.W + O.S + non-retail O.D (USD)
+  direction: max
+  unit: share
+  value: 0.45
+  owner: ''
+  approval_date: ''
+  escalation: ''
+  citation: '12 CFR 252.34(g)(2)(i): concentrations in sources of funding by secured and unsecured funding (as recorded in counsel register Q-064)'
+  related_ewis:
+  - EWI-15
+  - EWI-18
+- id: LIM-05
+  label: Wholesale liabilities maturing within 7 days
+  dimension: '(g)(2)(ii) liabilities maturing within a time horizon: 7 days'
+  metric: EWI-16|m7_usd
+  metric_definition: O.W + O.S funding maturing within 7 days, Open-maturity funding included (USD mn)
+  direction: max
+  unit: usd_mn
+  value: 15000
+  owner: ''
+  approval_date: ''
+  escalation: ''
+  citation: '12 CFR 252.34(g)(2)(ii): the amount of liabilities that mature within various time horizons (as recorded in counsel register Q-064)'
+  related_ewis:
+  - EWI-16
+  - EWI-17
+- id: LIM-06
+  label: Wholesale liabilities maturing within 30 days
+  dimension: '(g)(2)(ii) liabilities maturing within a time horizon: 30 days'
+  metric: EWI-16|m30_usd
+  metric_definition: O.W + O.S funding in maturity buckets up to 30 days (USD mn)
+  direction: max
+  unit: usd_mn
+  value: 30000
+  owner: ''
+  approval_date: ''
+  escalation: ''
+  citation: '12 CFR 252.34(g)(2)(ii): the amount of liabilities that mature within various time horizons (as recorded in counsel register Q-064)'
+  related_ewis:
+  - EWI-16
+  - EWI-17
+- id: LIM-07
+  label: 'Off-balance-sheet exposure: undrawn committed facilities'
+  dimension: '(g)(2)(iii) off-balance sheet exposures: undrawn commitments'
+  metric: EWI-24|undrawn
+  metric_definition: Undrawn committed credit and liquidity facilities provided, O.O.4 + O.O.5 (USD mn)
+  direction: max
+  unit: usd_mn
+  value: 100000
+  owner: ''
+  approval_date: ''
+  escalation: ''
+  citation: '12 CFR 252.34(g)(2)(iii): off-balance sheet exposures and other exposures that could create funding needs during liquidity stress events (as recorded in counsel register Q-064)'
+  related_ewis:
+  - EWI-24
+- id: LIM-08
+  label: 'Other exposure: contingent derivatives collateral'
+  dimension: '(g)(2)(iii) other exposures that could create funding needs: derivatives collateral'
+  metric: EWI-23|contingent_collateral_usd
+  metric_definition: Net collateral called (O.O.2 minus I.O.2) plus collateral due on a 3-notch downgrade (O.O.11 + O.O.15) (USD mn)
+  direction: max
+  unit: usd_mn
+  value: 5000
+  owner: ''
+  approval_date: ''
+  escalation: ''
+  citation: '12 CFR 252.34(g)(2)(iii): off-balance sheet exposures and other exposures that could create funding needs during liquidity stress events (as recorded in counsel register Q-064)'
+  related_ewis:
+  - EWI-23

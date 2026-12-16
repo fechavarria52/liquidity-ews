@@ -138,7 +138,7 @@ _TABLE_CODE = re.compile(r"\(([A-Z]{1,2}\.[A-Z]{1,2})\)\s*$")
 
 # ===================================================================== model
 # Reading tip: ``@dataclass(frozen=True)`` is a decorator (a line starting with
-# @ that adds behaviour to the definition below) that makes the class a
+# @ that adds behavior to the definition below) that makes the class a
 # dataclass (a simple named container for related fields) which cannot be
 # changed after creation. Parsed rules are frozen so nothing can alter them.
 @dataclass(frozen=True)
@@ -461,7 +461,7 @@ def _parse_mma(rule_id: str, notes: str) -> str:
         return "Y_OPEN_DAY1"
     if "excluded" in detail:
         return "Y_OPEN_EXCLUDED"
-    raise RuleParseError(f"{rule_id}: unrecognised MMA detail {m.group(0)!r}")
+    raise RuleParseError(f"{rule_id}: unrecognized MMA detail {m.group(0)!r}")
 
 
 def _field_column(rule_id: str, key: str) -> str:
@@ -774,11 +774,14 @@ def _amount(rule: Rule, fr: _Frame, idx: np.ndarray) -> tuple[np.ndarray, np.nda
         v = np.fmin(ma, cv)
         v = np.where(np.isnan(ma) | np.isnan(cv), np.nan, v)
         return v, np.isnan(v)
-    # The 1.0 / 0.85 weights mirror the App VI amount expression ``_COMMITMENT_EXPR`` above.
+    # The 1.0 / 0.85 weights mirror the App VI amount expression ``_COMMITMENT_EXPR`` above;
+    # they are the §249.21(b)(1)-(2) shares of fair value that count, read from
+    # ``reference/regulatory_parameters.csv``.
     if a.kind == "commitment_net":
         cv = np.nan_to_num(fr.num("collateral_value")[idx], nan=0.0)
         cc = fr.values("collateral_class").iloc[idx]
-        w = np.where(cc.isin(COLLATERAL_SETS["L1"]).to_numpy(), 1.0, np.where(cc.isin(COLLATERAL_SETS["L2A"]).to_numpy(), 0.85, 0.0))
+        w1, w2a = ref.parameter("lcr_haircut_factor_level1"), ref.parameter("lcr_haircut_factor_level2a")
+        w = np.where(cc.isin(COLLATERAL_SETS["L1"]).to_numpy(), w1, np.where(cc.isin(COLLATERAL_SETS["L2A"]).to_numpy(), w2a, 0.0))
         v = np.maximum(0.0, ma - cv * w)
         return v, np.isnan(ma)
     if a.kind == "first_nonnull":
@@ -1014,7 +1017,7 @@ COVERAGE_REASONS: dict[str, str] = {
 
 
 def _reasons(fw: str, rec: pd.DataFrame, mapped_tables: set[str], mapped_pids: set[str]) -> np.ndarray:
-    """Vectorised coverage reason for unmatched records (first applicable reason wins, D-35)."""
+    """Vectorized coverage reason for unmatched records (first applicable reason wins, D-35)."""
     t = rec["table"].astype(object).to_numpy()
     p = rec["product"].astype(object).to_numpy()
     mb = rec["maturity_bucket"].astype(object).to_numpy()

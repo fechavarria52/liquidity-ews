@@ -50,7 +50,7 @@ RULE_KINDS = ("level", "trend")
 
 
 class ThresholdError(ValueError):
-    """Raised when the threshold file is malformed or not labelled as uncalibrated."""
+    """Raised when the threshold file is malformed or not labeled as uncalibrated."""
     pass
 
 
@@ -134,7 +134,7 @@ def load(path: str | Path | None = None) -> ThresholdSet:
     """Load and check the threshold file (default config/thresholds.yaml).
 
     Why: control C5 (spec 04 B.3.7). The loader refuses a file that lacks the
-    required top-level keys, that is not approved and not labelled UNCALIBRATED,
+    required top-level keys, that is not approved and not labeled UNCALIBRATED,
     or that has a rule with an unknown status, kind or operator, a duplicate id or
     a non-numeric value. All problems are reported together.
     Output: a :class:`ThresholdSet`.
@@ -150,7 +150,20 @@ def load(path: str | Path | None = None) -> ThresholdSet:
     if probs:
         raise ThresholdError(f"{p}: " + "; ".join(probs))
     if "UNCALIBRATED" not in str(doc["calibration_status"]).upper() and "APPROVED" not in str(doc["approval_status"]).upper():
-        raise ThresholdError(f"{p}: a threshold set that is not approved must be labelled UNCALIBRATED (calibration_status)")
+        raise ThresholdError(f"{p}: a threshold set that is not approved must be labeled UNCALIBRATED (calibration_status)")
+    # Step 1a: the deposit-baseline use limit is a user setting (Decision D-158); refuse
+    # values the status logic does not know, so a typo cannot switch the limit off.
+    ul = (doc.get("settings") or {}).get("baseline_use_limit")
+    if ul is not None:
+        if not isinstance(ul, dict):
+            probs.append("settings.baseline_use_limit must be a mapping")
+        else:
+            for k in ("enabled", "require_corroboration_for_red", "exclude_from_cfp_trigger"):
+                if k in ul and not isinstance(ul[k], bool):
+                    probs.append(f"settings.baseline_use_limit.{k} must be true or false")
+            for k in ("cap", "corroboration_min_status"):
+                if k in ul and ul[k] not in ("AMBER", "RED"):
+                    probs.append(f"settings.baseline_use_limit.{k} {ul[k]!r} not in AMBER/RED")
     # Step 2: check each rule. Rules under "breach" get status BREACH; rules under
     # "rules" carry their own AMBER / RED status.
     rules: list[Rule] = []

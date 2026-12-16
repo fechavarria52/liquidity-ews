@@ -31,7 +31,7 @@ Three kinds of file, each with ``kind`` and ``schema_version`` at the top:
 * ``settings`` (``config/ilst/settings.yaml``) - horizons, survival target,
   scenario and action files, HQLA asset classes, buffer and reverse-stress settings;
 * ``scenario`` (one per scenario, e.g. ``idiosyncratic.yaml``) - the parameters
-  of every behavioural shock module and of HQLA monetisation;
+  of every behavioral shock module and of HQLA monetization;
 * ``actions`` (``actions.yaml``) - the management-action set.
 
 Validation is a small declarative schema (no new dependency): every key is
@@ -140,7 +140,9 @@ SETTINGS_SPEC = M({
     "asset_classes": (M({}, extra=M({"collateral_classes": (L(S(), 1), True), "diversification_exempt": (B(), True),
                                      "level": (S(enum=("L1", "L2A", "L2B")), True)})), True),
     "buffer": (M({"need_measure": (S(enum=("day30", "peak")), True), "concentration_limit": (N(0, 1), True),
-                  "include_pledged_undrawn_hqla": (B(), True)}), True),
+                  "include_pledged_undrawn_hqla": (B(), True),
+                  "governing_value": (S(enum=("lower_of_discounted_and_monetisable_30d", "discounted_value")), True),
+                  "exclude_payment_services_collateral": (B(), True), "payment_services_sub_products": (L(S(), 0), True)}), True),
     "reverse_stress": (M({"multiplier_max": (N(1, 1000), True), "tolerance": (N(1e-9, 0.1), True), "max_iter": (I(10, 1000), True)}), True),
     "hqla_sale_priority_post_action": (I(0, 1000), True),
 })
@@ -316,7 +318,7 @@ def validate_document(doc: Any, kind: str) -> list[str]:
 
 # ----------------------------------------------------------------- loaded files
 # Reading tip: ``@dataclass(frozen=True)`` is a decorator (a line starting with @
-# that adds behaviour) making the class a dataclass (a simple named container
+# that adds behavior) making the class a dataclass (a simple named container
 # for related fields) that cannot be changed after creation.
 @dataclass(frozen=True)
 class ConfigFile:
@@ -383,6 +385,16 @@ class IlstConfig:
     def scenario_ids(self) -> list[str]:
         """All scenario ids, in the order the settings list them."""
         return [s.data["scenario_id"] for s in self.scenarios]
+
+    def parameters_approved(self) -> bool:
+        """True only when no settings, scenario or actions file is marked ``illustrative``.
+
+        Why: counsel's reading (register Q-061, Decision D-142) is that a Reg YY
+        buffer shortfall is a regulatory-minimum BREACH and CFP trigger on the
+        *approved* stress test; on DRAFT, illustrative parameters it is flagged
+        for assessment instead.
+        """
+        return not any(bool(f.data.get("illustrative", True)) for f in (self.settings, *self.scenarios, self.actions))
 
     def refs(self) -> list[dict[str, str]]:
         """References of every file (settings, scenarios, actions)."""

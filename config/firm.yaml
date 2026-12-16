@@ -8,7 +8,15 @@ firm:
   category: "III"              # I, II, III or IV (12 CFR 252.5 / 238.10)
   entity_type: "BHC"           # BHC (U.S. top-tier holding company) or IHC (FBO intermediate holding company)
   avg_wstwf_bn: 60.0           # four-quarter average weighted STWF (FR Y-15); 60 -> Cat III < $75bn -> 85%
-  reserve_balance_requirement_mn: 0.0   # Regulation D 204.5 requirement (currently zero), deducted from Level 1 (249.21(b)(1))
+  reserve_balance_requirement_mn: 0.0   # Regulation D 204.5 requirement (currently zero); 249.21(b)(1)
+  ia3_reported_gross_of_reserve_requirement: false   # FR 2052a I.A.3 is net of the requirement, so it is not deducted again (Q-014, D-144)
+  # OAP / RSF adjustment percentage change still being phased in (12 CFR 249.30(d), 249.105(c); Q-035, D-147).
+  # Leave prior_pct blank when no change is in progress. Otherwise give the percentage used before the change
+  # and the quarter in which the FR Y-15 (or other report) showing the new level was filed, e.g. "2027Q1".
+  adjustment_transition:
+    prior_pct:                  # e.g. 0.85
+    change_report_filed_quarter:   # e.g. "2027Q1"
+    early_adoption: false       # true = move to a higher percentage before the deadline ("may continue")
   as_of_date: 2026-12-10       # last snapshot date; must be a business day
   reporting_currency: "USD"
   reporting_entity: "LAKESHORE EXAMPLE BANCORP CONSOLIDATED"

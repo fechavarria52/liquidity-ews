@@ -372,7 +372,7 @@ def collect(as_of: str, config_path: Path | None = None, data_dir: Path | None =
     vdate = vdates[-1] if vdates else None
     validation = {}
     if vdate:
-        for name in ("checks", "sensitivities", "findings", "limitations", "outcomes", "band_comparison", "mri", "interim_controls"):
+        for name in ("checks", "sensitivities", "findings", "limitations", "outcomes", "band_comparison", "internal_findings", "interim_controls"):
             df = _csv(vdir / vdate / f"validation_{name}.csv")
             if df is not None:
                 validation[name] = df

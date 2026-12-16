@@ -40,7 +40,7 @@ reverse-stress solver:
 * ``cash0`` - opening liquidity: unrestricted reserve balances (I.A.3, all
   currencies at the fixed synthetic FX rates, D-41) less the reserve balance
   requirement.
-* ``inventory`` - highly liquid securities available to monetise: unencumbered
+* ``inventory`` - highly liquid securities available to monetize: unencumbered
   I.A.1 under treasury control in an HQLA collateral class, plus (if configured)
   HQLA pledged to a central bank / FHLB with no credit extended (I.A.2,
   12 CFR 252.35(b)(3)(ii)); each mapped to an asset class of the settings.
@@ -53,7 +53,8 @@ reverse-stress solver:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Mapping
+from pathlib import Path
+from typing import Any, Mapping
 
 import numpy as np
 import pandas as pd
@@ -84,7 +85,7 @@ MODULE_OF_TABLE = {"O.D": "deposit_decay", "O.W": "wholesale_rollover", "O.S": "
 
 
 # Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
-# behaviour) making the class a dataclass (a simple named container for related fields).
+# behavior) making the class a dataclass (a simple named container for related fields).
 @dataclass
 class IlstInputs:
     """Everything the ILST scenarios share for one as-of date (see the module docstring for each field)."""
@@ -102,6 +103,9 @@ class IlstInputs:
     excluded: pd.DataFrame
     snapshot_hash: str | None = None
     notes: list[str] = field(default_factory=list)
+    #: Data folder the snapshot was read from; the buffer concentration test finds the date's
+    #: securities master through it (Decision D-160). None for a snapshot built in memory.
+    data_dir: Path | None = None
 
     def contractual_daily(self, affiliate: bool | None = None) -> np.ndarray:
         """Signed contractual flows per day 0..365 (``affiliate`` None = all, True/False = intragroup affiliate flows only / excluded)."""
@@ -134,9 +138,32 @@ def _attrs(snapshot: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
     return pd.concat(rows, ignore_index=True)
 
 
+def payment_services_exclusions(buffer_settings: Mapping[str, Any]) -> tuple[str, ...]:
+    """I.A.2 sub-products whose pledged-undrawn HQLA is left out of the buffer as payment-services collateral.
+
+    Why: counsel's optional conservative policy (register Q-057, Decision D-141),
+    aligning the Reg YY buffer with the 12 CFR 249.3 "Encumbered" test, which
+    keeps pledged collateral out when it supports access to central-bank payment
+    services. Read from ``buffer`` in config/ilst/settings.yaml; empty when the
+    switch ``exclude_payment_services_collateral`` is off.
+    Example: switch on, list ["Federal Reserve Bank"]: HQLA pledged at the Federal
+    Reserve Bank with no credit drawn no longer counts.
+    """
+    if not buffer_settings.get("exclude_payment_services_collateral"):
+        return ()
+    return tuple(buffer_settings.get("payment_services_sub_products") or ())
+
+
 def build_inputs(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, asset_classes: Mapping[str, Mapping],
-                 include_pledged_undrawn_hqla: bool = True, as_of: str | None = None, snapshot_hash: str | None = None) -> IlstInputs:
-    """Ingest one snapshot for the ILST (see module docstring)."""
+                 include_pledged_undrawn_hqla: bool = True, as_of: str | None = None, snapshot_hash: str | None = None,
+                 payment_services_sub_products: tuple[str, ...] = (), data_dir: str | Path | None = None) -> IlstInputs:
+    """Ingest one snapshot for the ILST (see module docstring).
+
+    ``payment_services_sub_products`` (from :func:`payment_services_exclusions`)
+    removes pledged-undrawn HQLA at those I.A.2 sub-products (Decision D-141).
+    ``data_dir`` is the folder the snapshot came from, kept so the buffer
+    concentration test can find the date's securities master (Decision D-160).
+    """
     as_of = as_of or str(firm.as_of_date)
     # Step 1: the contractual ladder for 365 days, the same as the forecast ladder (Decision D-87).
     lad = L.build_ladder(snapshot, firm, horizon=HORIZON)
@@ -172,10 +199,10 @@ def build_inputs(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, asset_c
     owner = owner.mask(rec["consolidated_intragroup"], "excluded")
     reason = reason.mask(rec["consolidated_intragroup"], "intragroup between consolidated entities (no consolidated cash flow)")
     owner = owner.mask(rec["affiliate"] & ~rec["consolidated_intragroup"], "contractual_only")
-    reason = reason.mask(rec["affiliate"] & ~rec["consolidated_intragroup"], "affiliate (intragroup outside the consolidation scope): contractual, no behavioural shock")
+    reason = reason.mask(rec["affiliate"] & ~rec["consolidated_intragroup"], "affiliate (intragroup outside the consolidation scope): contractual, no behavioral shock")
     fwd = rec["forward"] & rec["in_ladder"] & ~rec["consolidated_intragroup"] & ~rec["affiliate"]
     owner = owner.mask(fwd, "contractual_only")
-    reason = reason.mask(fwd, "forward-starting: contractual (no behavioural change, D-70)")
+    reason = reason.mask(fwd, "forward-starting: contractual (no behavioral change, D-70)")
     perp = (rec["maturity_bucket"] == buckets.PERPETUAL) & ~rec["consolidated_intragroup"]
     reason = reason.mask(perp & (owner != "excluded"), "perpetual: no cash flow within 365 days")
     notin = ~rec["in_ladder"] & ~rec["consolidated_intragroup"]
@@ -208,7 +235,8 @@ def build_inputs(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, asset_c
     ia = snapshot.get("I.A")
     ia = add_usd(ia.assign(amount=pd.to_numeric(ia["market_value"], errors="coerce").fillna(0.0), lend=pd.to_numeric(ia["lendable_value"], errors="coerce").fillna(0.0)), ("amount", "lend"))
     cash = ia[ia["product"] == "I.A.3"][["record_id", "product", "sub_product", "currency", "amount_usd"]].copy()
-    rbr = float(firm.reserve_balance_requirement_mn)
+    # Deducted only when I.A.3 is supplied gross; FR 2052a I.A.3 is net of it (Decision D-144).
+    rbr = float(firm.reserve_balance_deduction_mn)
     cash0 = float(cash["amount_usd"].sum()) - rbr
     cls_of: dict[str, tuple[str, str, bool]] = {}
     for name, spec in asset_classes.items():
@@ -221,7 +249,7 @@ def build_inputs(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, asset_c
     inv = ia[unenc & ia["collateral_class"].isin(list(cls_of))].copy()
     inv["pledged_undrawn"] = False
     if include_pledged_undrawn_hqla:
-        pl = ia[(ia["product"] == "I.A.2") & ia["collateral_class"].isin(list(cls_of))].copy()
+        pl = ia[(ia["product"] == "I.A.2") & ia["collateral_class"].isin(list(cls_of)) & ~ia["sub_product"].isin(list(payment_services_sub_products))].copy()
         pl["pledged_undrawn"] = True
         inv = pd.concat([inv, pl], ignore_index=True)
     inv["asset_class"] = inv["collateral_class"].map(lambda c: cls_of[c][0])
@@ -239,7 +267,8 @@ def build_inputs(snapshot: Mapping[str, pd.DataFrame], firm: FirmConfig, asset_c
     ex = rec[rec["owner"] == "excluded"][["table", "record_id", "product", "amount_usd", "reason"]]
     return IlstInputs(as_of=as_of, firm=firm, pieces=_tag_pieces(pieces, rec), records=rec, contingent=cont.reset_index(drop=True), cash0=cash0,
                       cash_detail=cash, inventory=inv.reset_index(drop=True), non_hqla_mv=float(nonh["amount_usd"].sum()), capacity=capacity,
-                      excluded=ex.reset_index(drop=True), snapshot_hash=snapshot_hash, notes=notes)
+                      excluded=ex.reset_index(drop=True), snapshot_hash=snapshot_hash, notes=notes,
+                      data_dir=Path(data_dir) if data_dir is not None else None)
 
 
 def _tag_pieces(pieces: pd.DataFrame, rec: pd.DataFrame) -> pd.DataFrame:

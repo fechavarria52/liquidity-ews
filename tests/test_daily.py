@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_daily_run_passes_all_gates(generated, firm, ews_history, tmp_path):
-    """Proves that a clean day passes all nine gates in order and writes its outputs and audit record."""
+    """Proves that a clean day passes all ten gates in order and writes its outputs and audit record."""
     data, _ = generated
     _, hist_dir = ews_history
     a = AuditLog(tmp_path / "audit")
@@ -37,6 +37,15 @@ def test_daily_run_passes_all_gates(generated, firm, ews_history, tmp_path):
     assert ind.detail["history_available"] is True
     fc = next(g for g in r.gates if g.name == "forecast")
     assert fc.detail["lcr_projected_min"] is not None
+    # Limits gate (Decision D-157): with the shipped blank limits every limit is a PLACEHOLDER and nothing is logged as a breach.
+    lg = next(g for g in r.gates if g.name == "limits")
+    assert lg.detail["status_counts"] == {"PLACEHOLDER: not approved": 8} and lg.detail["n_limit_breach_records"] == 0
+    assert (tmp_path / "out" / "limits.csv").exists()
+    # ILST gate (Decisions D-159, D-160): the securities master gives every scenario its issuer data, so all
+    # result rows are tested shares; the limits are blank, so each reads PLACEHOLDER and none is a NOT TESTED row.
+    ig = next(g for g in r.gates if g.name == "ilst")
+    bc = ig.detail["buffer_concentration"]
+    assert set(bc) == {"PLACEHOLDER: not approved"} and bc["PLACEHOLDER: not approved"] >= 12
     ev = [x["event_type"] for x in a.records()]
     assert "EXPLANATION_DRAFT" in ev and ev[-1] == "ENGINE_RUN" and a.records()[-1]["details"]["engine"] == "daily-run"
     assert a.verify_chain().ok

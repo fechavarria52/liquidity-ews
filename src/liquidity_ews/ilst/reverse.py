@@ -1,9 +1,9 @@
-"""Reverse stress test: find how much stronger a scenario's behavioural shocks must be before the firm breaks.
+"""Reverse stress test: find how much stronger a scenario's behavioral shocks must be before the firm breaks.
 
 Plain-English summary:
     A normal stress test asks "what happens under this scenario?". A reverse
     stress test asks "how bad would it have to get before we fail?". Here
-    every behavioural shock of a scenario is scaled by a multiplier m (m = 1
+    every behavioral shock of a scenario is scaled by a multiplier m (m = 1
     is the scenario as configured, m = 2 doubles the shocks), and the module
     searches for the smallest m at which (a) survival falls below the target
     or (b) the 30-day need uses up the buffer. It also names the module
@@ -25,9 +25,9 @@ Run it:
 
 Method:
 
-The multiplier m scales every behavioural shock module of the scenario (see
+The multiplier m scales every behavioral shock module of the scenario (see
 :mod:`.modules`: rates ``min(1, m x rate)``, collateral amounts ``m x amount``);
-contractual flows, opening liquidity and the HQLA monetisation parameters are
+contractual flows, opening liquidity and the HQLA monetization parameters are
 not scaled (they are the counterbalancing side, not the shock). Two breaking
 points per scenario and layer:
 
@@ -39,7 +39,7 @@ points per scenario and layer:
 Both functions of m are monotone (more shock -> earlier wall, larger need), so a
 bisection on [0, ``multiplier_max``] is robust. The solver first checks the
 bracket: if the target is already breached at m = 0 it reports 0 ("breaks with
-no behavioural shock"); if it holds at ``multiplier_max`` it reports
+no behavioral shock"); if it holds at ``multiplier_max`` it reports
 ``> multiplier_max``. It then bisects to ``tolerance`` and verifies both ends.
 The **binding driver** is the module whose shock adds the largest cumulative
 outflow at the breaking point (module flows at m minus module flows at m = 0,
@@ -63,14 +63,15 @@ from typing import Callable
 import numpy as np
 import pandas as pd
 
-from .buffer import buffer_assets
+from . import concentration as CONC
+from .buffer import buffer_assets, governing_buffer
 from .engine import POST, PRE, ScenarioRun, run_scenario
 from .inputs import IlstInputs
 from .schema import IlstConfig
 
 
 # Reading tip: ``@dataclass`` is a decorator (a line starting with @ that adds
-# behaviour) that makes the class a dataclass (a simple named container for related fields).
+# behavior) that makes the class a dataclass (a simple named container for related fields).
 @dataclass
 class Breakpoint:
     """One reverse-stress result: scenario, layer (PRE / POST), target, multiplier found, status, bracket and drivers."""
@@ -115,7 +116,7 @@ def bisect(pred: Callable[[float], bool], lo: float, hi: float, tol: float, max_
 
 
 def _drivers(run: ScenarioRun, through: int, inputs: IlstInputs | None = None, cfg: IlstConfig | None = None) -> dict[str, float]:
-    """Outflow caused by each module's shock through ``through``: module(m) - module(0) (m = 0: no behavioural shock)."""
+    """Outflow caused by each module's shock through ``through``: module(m) - module(0) (m = 0: no behavioral shock)."""
     base = run_scenario(inputs, cfg, run.scenario_id, run.layer, 0.0).modules if inputs is not None else {k: np.zeros_like(v) for k, v in run.modules.items()}
     d = {k: float(-(v[through] - base[k][through])) for k, v in run.modules.items()}
     return dict(sorted(d.items(), key=lambda kv: -kv[1]))
@@ -134,10 +135,10 @@ def solve_survival(inputs: IlstInputs, cfg: IlstConfig, scenario_id: str, layer:
         return w is not None and w < target
 
     name = f"survival < {target} days"
-    # Step 1: check the bracket: already broken with no behavioural shock, or never broken up to the maximum.
+    # Step 1: check the bracket: already broken with no behavioral shock, or never broken up to the maximum.
     if breaks(0.0):
         r = run_scenario(inputs, cfg, scenario_id, layer, 0.0)
-        return Breakpoint(scenario_id, layer, name, 0.0, "BREAKS_AT_ZERO", 0.0, 0.0, 0, "contractual", 0.0, {}, f"wall on day {r.wall_day} with no behavioural shock")
+        return Breakpoint(scenario_id, layer, name, 0.0, "BREAKS_AT_ZERO", 0.0, 0.0, 0, "contractual", 0.0, {}, f"wall on day {r.wall_day} with no behavioral shock")
     if not breaks(mmax):
         r = run_scenario(inputs, cfg, scenario_id, layer, mmax)
         return Breakpoint(scenario_id, layer, name, None, "NOT_REACHED", mmax, mmax, 0, "", 0.0, _drivers(r, 30, inputs, cfg), f"survival {r.survival} at m = {mmax:g}")
@@ -156,7 +157,13 @@ def solve_buffer(inputs: IlstInputs, cfg: IlstConfig, scenario_id: str) -> Break
     rs = st["reverse_stress"]
     mmax, tol, mi = float(rs["multiplier_max"]), float(rs["tolerance"]), int(rs["max_iter"])
     measure = st["buffer"]["need_measure"]
-    buf = float(buffer_assets(inputs, cfg, cfg.scenario(scenario_id).data)["buffer_value"].sum())
+    ba = buffer_assets(inputs, cfg, cfg.scenario(scenario_id).data)
+    # The governing buffer (lower of discounted value and 30-day monetizable amount, Decision D-141).
+    buf = governing_buffer(float(ba["buffer_value"].sum()), float(ba["monetisable_30d"].sum()), st["buffer"])[0]
+    # Less any approved concentration excess the treatment excludes (Decision D-159), as in buffer_requirement.
+    excl = float(CONC.for_scenario(inputs, cfg.scenario(scenario_id).data)["excluded_total"])
+    if excl > 0:
+        buf -= excl
 
     def need(m: float) -> float:
         """30-day net stressed need with shocks scaled by m (PRE layer)."""
@@ -165,7 +172,7 @@ def solve_buffer(inputs: IlstInputs, cfg: IlstConfig, scenario_id: str) -> Break
 
     name = "buffer exhausted (need = buffer)"
     if need(0.0) >= buf:
-        return Breakpoint(scenario_id, PRE, name, 0.0, "BREAKS_AT_ZERO", 0.0, 0.0, 0, "contractual", 0.0, {}, f"need {need(0.0):,.1f} >= buffer {buf:,.1f} with no behavioural shock")
+        return Breakpoint(scenario_id, PRE, name, 0.0, "BREAKS_AT_ZERO", 0.0, 0.0, 0, "contractual", 0.0, {}, f"need {need(0.0):,.1f} >= buffer {buf:,.1f} with no behavioral shock")
     if need(mmax) < buf:
         r = run_scenario(inputs, cfg, scenario_id, PRE, mmax)
         return Breakpoint(scenario_id, PRE, name, None, "NOT_REACHED", mmax, mmax, 0, "", 0.0, _drivers(r, 30, inputs, cfg), f"need {need(mmax):,.1f} < buffer {buf:,.1f} at m = {mmax:g}")

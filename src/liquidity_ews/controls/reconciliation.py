@@ -108,10 +108,24 @@ EXCESS_RATES = {"XS-H3": "0.05", "XS-H4": "0.25", "XS-A2": "0.10", "XS-A5": "0.4
                 "XS-H5": "1.00", "XS-C": "0.50", "XS-D1": "1.00", "XS-D2R": "0", "XS-D2": "0.50", "XS-H": "0"}
 #: NSFR rule-text overrides of interest payable / receivable (D-64).
 RT_FACTORS = {"NSFR-043": "0.50", "NSFR-071": "0.15"}
+#: Fallback factors for unroutable S.B.5 / S.B.6 adjustments (register Q-007, D-148), by line id
+#: prefix: asset increase 100% RSF (§249.106(a)(7)), liability increase 0% ASF, liability decrease 100% ASF.
+#: Failed trade date receivables treated as aged fails (register Q-038, D-149), by line suffix:
+#: financial sector entity 15% (§249.106(a)(3)(ii)), other 50% (§249.106(a)(4)(iv)).
+AGED_FAIL_FACTORS = {"AF-FSE": "0.15", "AF": "0.50"}
+#: Open non-reciprocal brokered retail deposits not evidenced as transactional (register Q-039, D-150): §249.104(e)(2) 0%.
+NTX_FACTOR = "0"
+#: Open E-5 to E-10 holdings read as perpetual (register Q-047, D-151): §249.106(a)(6)(iv) 85%.
+PERP_FACTOR = "0.85"
+ADJ_FALLBACK_FACTORS = {"ADJ-FB-ASSET-INCREASE": "1.00", "ADJ-FB-LIABILITY-INCREASE": "0", "ADJ-FB-LIABILITY-DECREASE": "1.00"}
 # Level 1 and Level 2A collateral classes (Appendix III), written out independently of asset_categories.csv;
 # used only for the committed-facility amount expression (§249.32(e)).
 L1_SET = {"A-0-Q", "A-1-Q", "A-2-Q", "A-3-Q", "A-4-Q", "A-5-Q", "CB-1-Q", "CB-2-Q", "S-1-Q", "S-2-Q", "S-3-Q", "S-4-Q"}
 L2A_SET = {"CB-3-Q", "G-1-Q", "G-2-Q", "G-3-Q", "S-5-Q", "S-6-Q", "S-7-Q"}
+#: §249.30(b)(1)(i): outflow and inflow paragraphs in the maturity mismatch add-on, written out
+#: independently of lcr.py (Decision D-145): a routed excess line counts by its own paragraph.
+MMA_OUTFLOW_SCOPE = ("§249.32(g)", "§249.32(h)(1)", "§249.32(h)(2)", "§249.32(h)(5)", "§249.32(j)", "§249.32(k)", "§249.32(l)")
+MMA_INFLOW_SCOPE = ("§249.33(c)", "§249.33(d)", "§249.33(e)", "§249.33(f)")
 SNAPSHOT_TABLES = ("I.A", "I.U", "I.S", "I.O", "O.W", "O.S", "O.D", "O.O", "S.DC", "S.L", "S.B", "S.I", "S.FX")
 LADDER_TABLES = {"I.U": "inflow", "I.S": "inflow", "I.O": "inflow", "O.W": "outflow", "O.S": "outflow", "O.D": "outflow", "O.O": "outflow"}
 
@@ -192,6 +206,14 @@ def independent_factor(rule_id: str) -> Decimal:
     if "+XS-" in rule_id:
         return Decimal(EXCESS_RATES[rule_id.split("+", 1)[1]])
     base = rule_id.split("+")[0]
+    if base.startswith("ADJ-FB-"):
+        return Decimal(ADJ_FALLBACK_FACTORS[base])
+    if base.endswith("*PERP"):
+        return Decimal(PERP_FACTOR)
+    if base.endswith("*NTX"):
+        return Decimal(NTX_FACTOR)
+    if "*AF" in base:
+        return Decimal(AGED_FAIL_FACTORS[base.split("*", 1)[1]])
     if base.endswith("*RT"):
         return Decimal(RT_FACTORS[base[:-3]])
     f = FACTORS.get(base)
@@ -293,9 +315,18 @@ def _records(ck: _Checks, fw: str, recs: pd.DataFrame, idx: Mapping, rule_col: s
             ck.exact(fw, "record", key, "present", "missing in raw snapshot", "record exists")
             continue
         src = getattr(r, "source", "")
-        if src == "ADJUSTMENT":  # §249.102 S.B.5 / S.B.6 routing: S.B.5 Maturity Amount, S.B.6 Market Value if reported
+        if src == "ADJUSTMENT":
+            # §249.102 S.B.5 / S.B.6 routing (D-67, D-148): S.B.5 is Maturity Amount; a routed S.B.6
+            # takes the amount field of the line it reaches; an unroutable one ("ADJ-FB-" line) takes the
+            # reported field, or the larger in size if both are reported.
             prod = raw.get("product")
-            amt = D(raw.get("maturity_amount")) if prod == "S.B.5" or not (raw.get("market_value") or "").strip() else D(raw.get("market_value"))
+            if prod == "S.B.5":
+                amt = D(raw.get("maturity_amount"))
+            elif str(line).startswith("ADJ-FB-"):
+                vals = [D(raw.get(k)) for k in ("maturity_amount", "market_value") if (raw.get(k) or "").strip()]
+                amt = max(vals, key=abs)
+            else:
+                amt = independent_amount(raw, r.amount_field)
         else:
             amt = independent_amount(raw, r.amount_field)
         rate = fx(raw.get("currency") or "USD")
@@ -364,6 +395,12 @@ def reconcile_lcr(ck: _Checks, res, idx: Mapping) -> dict[str, Decimal]:
     addon = D(res.addon)
     # add-on: its day table must be backed by the in-scope weighted records (engine day mapping, independent sums)
     mma_recs = res.records[res.records["mma_day"].notna()]
+    # add-on scope: every record in the day table must carry, as its own cite (the part before
+    # " [" on a routed excess line), a paragraph listed in §249.30(b)(1) (Decision D-145).
+    own = mma_recs["cfr_cite"].astype(str).str.split(" [", regex=False).str[0].str.split(";").str[0].str.strip()
+    scope = [MMA_OUTFLOW_SCOPE if c == "OUTFLOW" else MMA_INFLOW_SCOPE for c in mma_recs["component"]]
+    out_of_scope = sum(1 for o, sc in zip(own, scope) if not o.startswith(sc))
+    ck.exact("LCR", "total", "add-on records outside §249.30(b)(1) scope", out_of_scope, 0, "n_records")
     ind_k = ind.set_index(["line", "table", "record_id"])
     for c, col in (("OUTFLOW", "outflow_day"), ("INFLOW", "inflow_day")):
         sel = mma_recs[mma_recs["component"] == c]
