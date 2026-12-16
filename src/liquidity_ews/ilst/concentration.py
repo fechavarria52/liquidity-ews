@@ -273,6 +273,35 @@ def _rebuilt_sources(as_of: str, data_dir: Path) -> pd.DataFrame:
     return cur["bank"].last_sources
 
 
+#: The front office of the last few (data folder, snapshot) pairs; kept small because one date's tables are large.
+_FRONT_OFFICE: dict[tuple[str, str], Any] = {}
+_FRONT_OFFICE_KEEP = 2
+
+
+def rebuilt_front_office(as_of: str, data_dir: str | Path) -> Any:
+    """The front-office view (``source_codes.FrontOffice``) of ``as_of``, rebuilt and checked as in :func:`_rebuilt_sources`.
+
+    Why: one shared route to the front office for every engine that needs a
+    bank-internal attribute the FR 2052a data do not carry (Decision D-160 for
+    the securities master, Decision D-171 for the NSFR flags), so the I.A hash
+    control runs once and the slow rebuild is not repeated for the same date.
+    Output: the FrontOffice (source rows, products, desks, customers,
+    securities, collateral). Raises ``sources.SourceRowsError`` or
+    ``storage.StorageError`` when the date cannot be rebuilt.
+    """
+    from .. import source_codes as SC, storage
+
+    data = Path(data_dir)
+    entry = next((e for e in storage.load_manifest(data)["snapshots"] if e["date"] == as_of), {})
+    ck = (str(data.resolve()), str(entry.get("snapshot_sha256")) + as_of)
+    if ck not in _FRONT_OFFICE:
+        fo = SC.front_office_frame(_rebuilt_sources(as_of, data), as_of)
+        while len(_FRONT_OFFICE) >= _FRONT_OFFICE_KEEP:
+            _FRONT_OFFICE.pop(next(iter(_FRONT_OFFICE)))
+        _FRONT_OFFICE[ck] = fo
+    return _FRONT_OFFICE[ck]
+
+
 def master_links(as_of: str, data_dir: str | Path) -> pd.DataFrame:
     """Link each FR 2052a I.A record of ``as_of`` to its securities in the front-office securities master, with weights and attributes.
 
@@ -291,14 +320,14 @@ def master_links(as_of: str, data_dir: str | Path) -> pd.DataFrame:
     Example: record I.A-000010 with source rows 60 in security SM-00021 and 40
     in SM-00022 gives weights 0.6 and 0.4.
     """
-    from .. import source_codes as SC, storage
+    from .. import storage
 
     data = Path(data_dir)
     entry = next((e for e in storage.load_manifest(data)["snapshots"] if e["date"] == as_of), {})
     ck = (str(data.resolve()), str(entry.get("snapshot_sha256")) + as_of)
     if ck in _LINKS:
         return _LINKS[ck].copy()
-    fo = SC.front_office_frame(_rebuilt_sources(as_of, data), as_of)
+    fo = rebuilt_front_office(as_of, data)
     # Step 1: the I.A source rows and the security each one holds (through its collateral item).
     rows = fo.rows[fo.rows["record_id"].astype(str).str.startswith("I.A-")]
     sec_of = fo.collateral.set_index("collateral_id")["security_id"]

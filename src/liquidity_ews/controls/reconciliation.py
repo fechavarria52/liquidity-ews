@@ -117,6 +117,14 @@ AGED_FAIL_FACTORS = {"AF-FSE": "0.15", "AF": "0.50"}
 NTX_FACTOR = "0"
 #: Open E-5 to E-10 holdings read as perpetual (register Q-047, D-151): §249.106(a)(6)(iv) 85%.
 PERP_FACTOR = "0.85"
+#: Retail O.D.15 balances with no identified retail payee, treated as wholesale (register Q-039 (i), D-171):
+#: §249.104(d)(1) 50%, by line suffix "*UNID".
+UNID_FACTOR = "0.50"
+#: Retail P-1 loans flagged multifamily (register Q-047 (i), D-172), by line suffix: §249.106(a)(5)(ii) 65% when
+#: risk-weighted 20% or less ("MF-073"), else §249.106(a)(6)(ii) 85% ("MF-078"). The 20% cut-off is written out
+#: here too, so the routing by risk weight is re-performed from the raw record.
+MF_FACTORS = {"MF-073": "0.65", "MF-078": "0.85"}
+MF_RISK_WEIGHT_CUTOFF = Decimal("0.20")
 ADJ_FALLBACK_FACTORS = {"ADJ-FB-ASSET-INCREASE": "1.00", "ADJ-FB-LIABILITY-INCREASE": "0", "ADJ-FB-LIABILITY-DECREASE": "1.00"}
 # Level 1 and Level 2A collateral classes (Appendix III), written out independently of asset_categories.csv;
 # used only for the committed-facility amount expression (§249.32(e)).
@@ -212,6 +220,10 @@ def independent_factor(rule_id: str) -> Decimal:
         return Decimal(PERP_FACTOR)
     if base.endswith("*NTX"):
         return Decimal(NTX_FACTOR)
+    if base.endswith("*UNID"):
+        return Decimal(UNID_FACTOR)
+    if "*MF-" in base:
+        return Decimal(MF_FACTORS[base.split("*", 1)[1]])
     if "*AF" in base:
         return Decimal(AGED_FAIL_FACTORS[base.split("*", 1)[1]])
     if base.endswith("*RT"):
@@ -329,8 +341,12 @@ def _records(ck: _Checks, fw: str, recs: pd.DataFrame, idx: Mapping, rule_col: s
                 amt = independent_amount(raw, r.amount_field)
         else:
             amt = independent_amount(raw, r.amount_field)
+        # A record split by a front-office flag (D-171, D-172) appears once per part with its share of the
+        # record; the share is taken from the engine (it comes from the front office, not the FR 2052a file)
+        # and the shares of each record are checked to add up to 1 in reconcile_nsfr.
+        share = D(repr(float(getattr(r, "split_share", 1.0))))
         rate = fx(raw.get("currency") or "USD")
-        a_usd = amt * rate
+        a_usd = amt * share * rate
         f = independent_factor(line)
         w_usd = a_usd * f
         ck.money(fw, "record", key, r.amount_usd, a_usd, "amount")
@@ -422,6 +438,18 @@ def reconcile_nsfr(ck: _Checks, res, idx: Mapping) -> dict[str, Decimal]:
     """
     recs = res.records
     ind = _records(ck, "NSFR", recs, idx, "rule_id", "factor")
+    # Records split by a front-office flag (D-171, D-172): the parts of each record add up to the whole record,
+    # and a multifamily part is on the risk-weight line its raw record calls for (own 20% cut-off).
+    if "split_share" in recs.columns:
+        sp = recs[recs["split_share"].astype(float) != 1.0]
+        for (tab, rid), g in recs[recs.set_index(["table", "record_id"]).index.isin(sp.set_index(["table", "record_id"]).index)].groupby(["table", "record_id"]):
+            tot = sum((D(repr(float(x))) for x in g["split_share"]), ZERO)
+            ck.ratio("NSFR", "record", f"split|{tab}|{rid}", tot, Decimal(1))
+    for r in recs[recs["rule_id"].astype(str).str.contains(r"\*MF-", regex=True)].itertuples(index=False):
+        raw = idx.get((r.table, r.record_id)) or {}
+        rw = (raw.get("risk_weight") or "").strip()
+        want = "MF-073" if rw and Decimal(rw) <= MF_RISK_WEIGHT_CUTOFF else "MF-078"
+        ck.exact("NSFR", "record", f"{r.rule_id}|{r.table}|{r.record_id}", str(r.rule_id).split("+")[0].split("*", 1)[1], want, "multifamily line by risk weight")
     meta = recs[["rule_id", "component"]].drop_duplicates("rule_id").set_index("rule_id")
     ind["component"] = ind["line"].map(meta["component"])
     lines = res.lines[res.lines["component"].isin(["ASF", "RSF"])].set_index("rule_id")

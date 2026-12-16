@@ -344,3 +344,109 @@ def test_margin_asset_factor_defaults_unknown_maturity_non_hqla_to_85_percent() 
     """Proves that posted margin takes its asset's factor by class: cash 0%, L2A 15%, non-HQLA debt of unknown maturity 85%, loans 100% (D-61, D-152)."""
     # Excess VM of 100 in each class: A-0-Q (cash) -> 0; G-2-Q (L2A) -> 15; IG-3 (non-HQLA corporate debt) -> 85; L-1 (loans) -> 100.
     assert [100 * nsfr.asset_rsf_factor(c) for c in ("A-0-Q", "G-2-Q", "IG-3", "L-1")] == pytest.approx([0.0, 15.0, 85.0, 100.0])
+
+
+# ------------------------------------------------------------------ front-office flags (D-171, D-172)
+def mortgage(amt: float, rw: float) -> dict:
+    """Helper: one retail I.S.8 loan on residential property (P-1) maturing beyond five years, unencumbered."""
+    return loan("I.S.8", "Retail", amt, ">5 Yr", rw, collateral_class="P-1", collateral_value=1.5 * amt, unencumbered="N",
+                treasury_control="N", settlement="Bilateral")
+
+
+def front_office(rows: list[tuple], collateral: list[tuple] | None = None, payee: bool = True, family: bool = True):
+    """Helper: a hand-made front office: source rows (record_id, amount, collateral_id, payee flag) and collateral (id, one-to-four-family flag)."""
+    import pandas as pd
+
+    from liquidity_ews import nsfr_flags
+
+    r = pd.DataFrame(rows, columns=["record_id", "maturity_amount", "collateral_id", nsfr_flags.PAYEE_COLUMN])
+    c = pd.DataFrame(collateral or [], columns=["collateral_id", nsfr_flags.FAMILY_COLUMN])
+    if not payee:
+        r = r.drop(columns=nsfr_flags.PAYEE_COLUMN)
+    if not family:
+        c = c.drop(columns=nsfr_flags.FAMILY_COLUMN)
+    return nsfr_flags.FrontOfficeInput(r, c, "hand-made front office")
+
+
+def test_od15_without_payee_identification_is_wholesale_at_50_percent(firm) -> None:
+    """Proves that a retail O.D.15 balance of 400 with no front office takes 50% ASF (200, not 360) with a warning, and the switch restores 90% (D-171)."""
+    s = snap(S_B=[CAPITAL], O_D=[dep("O.D.15", "Retail", 400.0)])
+    r = run(firm, s)
+    # ASF = capital 1000 x 100% + 400 x 50% = 1200.
+    assert r.asf == pytest.approx(1200.0)
+    assert r.records.loc[r.records["record_id"] == "O.D-T001", "rule_id"].tolist() == ["SUPP-NSFR-001*UNID"]
+    f = {x.code: x for x in r.findings}["OD15_PAYEE_NOT_IDENTIFIED"]
+    assert f.severity == "warning" and f.amount == pytest.approx(400.0)
+    # The switch off: 1000 + 400 x 90% = 1360, as before D-171.
+    assert run(firm, s, options=nsfr.NsfrOptions(od15_unidentified_payee_is_wholesale=False)).asf == pytest.approx(1360.0)
+    # A front office without the column reads the same as none at all.
+    no_col = run(firm, s, front_office=front_office([("O.D-T001", 400.0, None, "Y")], payee=False))
+    assert no_col.asf == pytest.approx(1200.0) and "no identified_retail_payee column" in {x.code: x for x in no_col.findings}["OD15_PAYEE_NOT_IDENTIFIED"].message
+
+
+def test_od15_split_by_payee_flag_of_its_source_rows(firm) -> None:
+    """Proves that an O.D.15 record of 400 whose source rows are 300 identified (Y) and 100 blank is split: 300 x 90% + 100 x 50% = 320 (D-171)."""
+    s = snap(S_B=[CAPITAL], O_D=[dep("O.D.15", "Retail", 400.0)])
+    r = run(firm, s, front_office=front_office([("O.D-T001", 300.0, None, "Y"), ("O.D-T001", 100.0, None, None)]))
+    assert r.asf == pytest.approx(1320.0)
+    parts = r.records[r.records["record_id"] == "O.D-T001"].set_index("rule_id")
+    assert parts.loc["SUPP-NSFR-001", "amount_usd"] == pytest.approx(300.0) and parts.loc["SUPP-NSFR-001", "split_share"] == pytest.approx(0.75)
+    assert parts.loc["SUPP-NSFR-001*UNID", "weighted_usd"] == pytest.approx(50.0) and parts.loc["SUPP-NSFR-001*UNID", "split_share"] == pytest.approx(0.25)
+    assert "OD15_PAYEE_SPLIT" in {x.code for x in r.findings} and "OD15_PAYEE_NOT_IDENTIFIED" not in {x.code for x in r.findings}
+    # Every source row identified: the whole 400 keeps 90%: 1000 + 360 = 1360, one line, no finding.
+    ally = run(firm, s, front_office=front_office([("O.D-T001", 300.0, None, "Y"), ("O.D-T001", 100.0, None, "y ")]))
+    assert ally.asf == pytest.approx(1360.0) and ally.records["rule_id"].tolist().count("SUPP-NSFR-001") == 1
+    assert not {"OD15_PAYEE_SPLIT", "OD15_PAYEE_NOT_IDENTIFIED"} & {x.code for x in ally.findings}
+
+
+def test_multifamily_part_of_p1_retail_loans_leaves_the_mortgage_lines(firm) -> None:
+    """Proves that P-1 retail loans are split by the one-to-four-family flag: 60 Y / 40 N at RW 50% gives 39 + 34; N at RW 20% goes to 65%, N at RW 100% to 85% (D-172)."""
+    # T001 RW 50% (NSFR-072, 65%): source rows 60 on COL-1 (Y) and 40 on COL-2 (N) -> 60 x 65% + 40 x 85% (RW > 20%, NSFR-078) = 73.
+    # T002 RW 100% (NSFR-077, 85%): all N -> NSFR-078 85% = 85.  T003 RW 20% (NSFR-072): all N -> NSFR-073 65% = 65.
+    s = snap(S_B=[CAPITAL], I_S=[mortgage(100.0, 0.5), mortgage(100.0, 1.0), mortgage(100.0, 0.2)])
+    base = run(firm, s)
+    assert base.rsf_lines_total == pytest.approx(65.0 + 85.0 + 65.0)
+    fo = front_office([("I.S-T001", 60.0, "COL-1", None), ("I.S-T001", 40.0, "COL-2", None), ("I.S-T002", 100.0, "COL-3", None),
+                       ("I.S-T003", 100.0, "COL-4", None)], [("COL-1", "Y"), ("COL-2", "N"), ("COL-3", "N"), ("COL-4", "N")])
+    r = run(firm, s, front_office=fo)
+    assert r.rsf_lines_total == pytest.approx(73.0 + 85.0 + 65.0)
+    lines = r.records.groupby("rule_id")["weighted_usd"].sum()
+    assert lines["NSFR-072"] == pytest.approx(39.0) and lines["NSFR-072*MF-078"] == pytest.approx(34.0)
+    assert lines["NSFR-077*MF-078"] == pytest.approx(85.0) and lines["NSFR-072*MF-073"] == pytest.approx(65.0)
+    assert {x.code: x for x in r.findings}["MULTIFAMILY_RETAIL_LOANS"].amount == pytest.approx(40.0 + 100.0 + 100.0)
+
+
+def test_missing_one_to_four_family_flag_keeps_the_mortgage_treatment_and_says_not_tested(firm) -> None:
+    """Proves that with no flag (no front office, no column, or a blank row) the P-1 loans keep 65% / 85% and the finding reads NOT TESTED (D-172)."""
+    s = snap(S_B=[CAPITAL], I_S=[mortgage(100.0, 0.5), mortgage(100.0, 1.0)])
+    for fo in (None, front_office([("I.S-T001", 100.0, "COL-1", None)], [("COL-1", "N")], family=False)):
+        r = run(firm, s, front_office=fo)
+        assert r.rsf_lines_total == pytest.approx(65.0 + 85.0)
+        f = {x.code: x for x in r.findings}["ONE_TO_FOUR_FAMILY_NOT_TESTED"]
+        assert f.message.startswith("NOT TESTED: no one-to-four-family flag") and f.severity == "warning" and f.amount == pytest.approx(200.0)
+    # Flag present but blank on T002's collateral and T001 not in the front office: both keep their lines, 200 not tested.
+    part = run(firm, s, front_office=front_office([("I.S-T002", 100.0, "COL-2", None)], [("COL-2", "")]))
+    assert part.rsf_lines_total == pytest.approx(150.0)
+    assert {x.code: x for x in part.findings}["ONE_TO_FOUR_FAMILY_NOT_TESTED"].amount == pytest.approx(200.0)
+
+
+def test_flags_do_not_touch_other_lines(firm) -> None:
+    """Proves that a non-retail O.D.15 (corporate, 100 at 50%) and a non-P-1 retail loan keep their lines whatever the flags say (D-171, D-172)."""
+    s = snap(S_B=[CAPITAL], O_D=[dep("O.D.15", CP_NFC, 100.0)], I_S=[loan("I.S.8", "Retail", 100.0, ">5 Yr", 1.0, collateral_class="P-2",
+                                                                       collateral_value=150.0, unencumbered="N", treasury_control="N", settlement="Bilateral")])
+    fo = front_office([("O.D-T001", 100.0, None, "N"), ("I.S-T001", 100.0, "COL-1", None)], [("COL-1", "N")])
+    a, b = run(firm, s), run(firm, s, front_office=fo)
+    assert a.asf == pytest.approx(b.asf) and a.rsf_lines_total == pytest.approx(b.rsf_lines_total)
+    assert not any("*UNID" in x or "*MF-" in x for x in b.records["rule_id"])
+
+
+def test_flag_shares_split_by_source_amount():
+    """Proves that shares follow the source amounts (300 Y / 100 blank -> 0.75 / 0.25), fall back to row counts at zero amounts, and a record with no row is UNKNOWN in full."""
+    from liquidity_ews import nsfr_flags as F
+
+    fo = front_office([("R1", 300.0, None, "Y"), ("R1", 100.0, None, ""), ("R2", 0.0, None, "Y"), ("R2", 0.0, None, "N")])
+    sh = F.shares(fo, F.PAYEE_COLUMN, ["R1", "R2", "R3"]).set_index(["record_id", "flag"])["share"]
+    assert sh[("R1", "Y")] == pytest.approx(0.75) and sh[("R1", "UNKNOWN")] == pytest.approx(0.25)
+    assert sh[("R2", "Y")] == pytest.approx(0.5) and sh[("R2", "N")] == pytest.approx(0.5)
+    assert sh[("R3", "UNKNOWN")] == 1.0
+    assert not F.unavailable("x").available and F.load(None, "2026-12-10").source.startswith("none:")

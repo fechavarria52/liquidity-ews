@@ -38,7 +38,7 @@ from typing import Sequence
 
 import pandas as pd
 
-from . import lcr, nsfr, rules, storage, stwf
+from . import lcr, nsfr, nsfr_flags, rules, storage, stwf
 from .config import FirmConfig
 
 
@@ -63,11 +63,18 @@ def firm_for_date(firm: FirmConfig, date: str | dt.date) -> FirmConfig:
 
 
 def compute_date(data_dir: Path, firm: FirmConfig, date: str, lcr_options: lcr.LcrOptions = lcr.LcrOptions(), nsfr_options: nsfr.NsfrOptions = nsfr.NsfrOptions()) -> DateResult:
-    """Read one snapshot, evaluate the mapping rules once, and run LCR, NSFR and wSTWF on the shared result."""
+    """Read one snapshot, evaluate the mapping rules once, and run LCR, NSFR and wSTWF on the shared result.
+
+    The NSFR also gets the date's front office (:func:`liquidity_ews.nsfr_flags.load`),
+    for the two bank-internal flags of Decisions D-171 and D-172; the LCR and
+    wSTWF do not use it.
+    """
     snap = storage.read_snapshot(Path(data_dir), date)
     f = firm_for_date(firm, date)
     ev = rules.evaluate(snap, rules.RuleContext.from_config(f), supplementary=True)
-    return DateResult(date, lcr.compute_lcr(snap, f, ev, lcr_options, as_of=date), nsfr.compute_nsfr(snap, f, ev, nsfr_options, as_of=date), stwf.compute_stwf(snap, f, ev, as_of=date))
+    fo = nsfr_flags.load(Path(data_dir), date)
+    return DateResult(date, lcr.compute_lcr(snap, f, ev, lcr_options, as_of=date), nsfr.compute_nsfr(snap, f, ev, nsfr_options, as_of=date, front_office=fo),
+                      stwf.compute_stwf(snap, f, ev, as_of=date))
 
 
 def _summarize(data_dir: str, firm: FirmConfig, date: str, reconcile: bool = False) -> tuple:

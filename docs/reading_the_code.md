@@ -55,6 +55,7 @@ the place to start reading; the docstring there gives the paragraph-level detail
 | §249.105 to §249.106 RSF, encumbrance §249.106(c) | `src/liquidity_ews/nsfr.py` | `asset_rsf_factor`, `_encumbrance_class` |
 | §249.105(b) RSF adjustment by category | `src/liquidity_ews/config.py` | `FirmConfig.nsfr_rsf_adjustment_pct` |
 | §249.102 rules of construction (S.B.5 / S.B.6) | `src/liquidity_ews/nsfr.py` | `_route_adjustments` |
+| §249.104(c)(1) / (d)(1) identified retail payee on O.D.15, §249.3 one-to-four family retail mortgage (D-171, D-172) | `src/liquidity_ews/nsfr_flags.py`, `src/liquidity_ews/nsfr.py` | `nsfr_flags.load`, `nsfr_flags.shares`, `_split_by_flag` (Steps 6e, 6f) |
 | §249.107 derivatives RSF | `src/liquidity_ews/nsfr.py` | `_derivatives` |
 | §249.3 average wSTWF; FR Y-15 Schedule G and §217.406 Table 1 weights (Appendix VII) | `src/liquidity_ews/stwf.py` | `compute_stwf`, `column_of_bucket`, `rolling_average` |
 | FR 2052a Appendices I to V (fields, products, collateral classes, buckets) | `src/liquidity_ews/schema.py`, `vocab.py`, `buckets.py` | `schema.validate`, `vocab.canonical`, `buckets.is_le30` |
@@ -228,7 +229,8 @@ owner to decide.
 - Still written in code, on purpose or for another branch: the reconciliation in
   `controls/reconciliation.py` keeps deliberate independent copies (`L2_CAP`,
   `L2B_CAP`, `INFLOW_CAP`, `EXCESS_RATES`, `RT_FACTORS`, the new `AGED_FAIL_FACTORS`,
-  `NTX_FACTOR`, `PERP_FACTOR` and `ADJ_FALLBACK_FACTORS`, and the 1.00 / 0.85 weights in
+  `NTX_FACTOR`, `PERP_FACTOR`, `UNID_FACTOR`, `MF_FACTORS`, `MF_RISK_WEIGHT_CUTOFF` (D-171,
+  D-172) and `ADJ_FALLBACK_FACTORS`, and the 1.00 / 0.85 weights in
   `independent_amount`), because an independent check must not read the engine's
   source. The category table in `workbook/calc_sheets.py` now takes the Table 1
   percentages and the $75bn / $50bn thresholds from the same `config.py` constants
