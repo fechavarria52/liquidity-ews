@@ -80,7 +80,7 @@ def build(inp: WorkbookInputs, with_reports: bool = True) -> tuple[Workbook, cs.
     wb.calculation = CalcProperties(fullCalcOnLoad=True)
     wb.properties.title = f"Liquidity EWS workbook {inp.as_of} (synthetic)"
     wb.properties.creator = "liquidity_ews.workbook"
-    wb.properties.subject = "SYNTHETIC DATA - illustrative, uncalibrated - not for regulatory reporting"
+    wb.properties.subject = "Data: synthetic (fictional bank) - thresholds illustrative and uncalibrated"
     wb.active = 0
     return wb, ctx
 

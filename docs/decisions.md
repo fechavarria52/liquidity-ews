@@ -1,3 +1,4 @@
+- **D-167 Neutral data label in the EUC (Felix, 2026-12-16).** Felix asked to drop "NOT FOR REGULATORY REPORTING" from the workbook, because the tool is meant to grow into regulatory reporting. The README, the Dashboard heading and the page footer now carry one neutral fact, "Data: synthetic (fictional bank)", so a reader who opens the file cold does not take the figures for a real bank's. When real data is loaded, that line names the data source instead. The ILLUSTRATIVE AND UNCALIBRATED note on thresholds and stress parameters stays, because it states their status (D-103).
 # Decisions
 
 Where the spec (`docs/spec/`) or the regulation leaves a point open, this file records the choice made (steps 2 and 3) and the reason. Code refers to these entries by number.

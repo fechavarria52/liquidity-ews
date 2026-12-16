@@ -191,7 +191,7 @@ def test_owner_required_texts(asof_formulas):
     issues = text("Issues")
     assert "FND-01" in issues and "structural separation before production sign-off" in issues and "OPEN" in issues
     readme = text("README")
-    assert "SYNTHETIC DATA" in readme and "UNCALIBRATED" in readme and "NOT FOR REGULATORY REPORTING" in readme
+    assert "Data: synthetic (fictional bank)" in readme and "UNCALIBRATED" in readme and "NOT FOR REGULATORY REPORTING" not in readme
 
 
 @needs_shipped

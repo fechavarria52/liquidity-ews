@@ -34,10 +34,11 @@ from .styles import (FONT, cf_fill, F_INT, F_PCT, F_SCI, F_USD, LEGEND, Writer, 
                      status_colors)
 
 DISCLAIMERS = [
-    "SYNTHETIC DATA: every record describes a fictional Category III firm (Lakeshore Example Bancorp); no real balance sheet.",
+    # Felix, 2026-12-16 (Decision D-167): one neutral fact about the data, no cautionary wording; when real
+    # data is loaded this line names the data source instead.
+    "Data: synthetic (fictional bank). Every record describes a fictional Category III firm (Lakeshore Example Bancorp).",
     "ILLUSTRATIVE AND UNCALIBRATED: all EWS thresholds, ILST shock parameters, haircuts, daily caps, management-action capacities, "
     "behavioral run-off / rollover / draw rates and internal targets are placeholders that need calibration and approval by the firm.",
-    "NOT FOR REGULATORY REPORTING: the LCR / NSFR / wSTWF here are prototype calculations on synthetic data, not FR 2052a / FR Y-15 / public disclosure figures.",
     "The system never declares a CFP stage; explanations are drafts until a reviewer acts and never change any number or status.",
 ]
 
@@ -1405,7 +1406,7 @@ def sheet_dashboard(ctx: Ctx) -> None:
     ov = T["ews_overall_history"]
     o = ov[ov["date"] == inp.as_of].iloc[0] if (ov["date"] == inp.as_of).any() else None
     w.title(f"Dashboard - liquidity early warning, as of {inp.as_of}", f"{inp.firm.name} - USD millions")
-    w.put(3, 1, "SYNTHETIC DATA - thresholds, shocks and behavioral rates ILLUSTRATIVE AND UNCALIBRATED - NOT FOR REGULATORY REPORTING", "warn")
+    w.put(3, 1, "Data: synthetic (fictional bank) - thresholds, shocks and behavioral rates ILLUSTRATIVE AND UNCALIBRATED", "warn")
     r = 5
     w.section(r, "Headline", 5)
     r += 1

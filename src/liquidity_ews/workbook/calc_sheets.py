@@ -1230,7 +1230,7 @@ def sheet_lcr(ctx: Ctx) -> None:
     c = Calc(ctx, ws, "LCR")
     w = c.w
     w.title(f"LCR - liquidity coverage ratio, 12 CFR part 249 subparts B-D, as of {inp.as_of} (formulas only)",
-            f"{inp.firm.name} - USD millions - SYNTHETIC DATA - not for regulatory reporting",
+            f"{inp.firm.name} - USD millions - Data: synthetic (fictional bank)",
             "Every value is a live formula over LCR_Data (record match rows) x Rules (rates) x Config (OAP, reserve requirement). "
             "Click a cell and follow its references down to the FR 2052a record (LCR_Data column A links to the record on FR2052a).")
     w.header(5, 1, ["Ref", "Item", "CFR cite", "USD mn / ratio", "Basis"])
@@ -1365,7 +1365,7 @@ def sheet_nsfr(ctx: Ctx) -> None:
     c = Calc(ctx, ws, "NSFR")
     w = c.w
     w.title(f"NSFR - net stable funding ratio, 12 CFR part 249 subpart K, as of {inp.as_of} (formulas only)",
-            f"{inp.firm.name} - USD millions - SYNTHETIC DATA - not for regulatory reporting",
+            f"{inp.firm.name} - USD millions - Data: synthetic (fictional bank)",
             "ASF / RSF are SUMIFS over NSFR_Data (factor from Rules); the derivatives RSF is built step by step from Deriv_Data per §249.107; RSF adjustment from Config.")
     w.header(5, 1, ["Ref", "Item", "CFR cite", "USD mn / ratio", "Basis"])
     R = ctx.ranges
