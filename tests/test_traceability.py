@@ -260,3 +260,50 @@ def test_indicator_formula_logic_matches_engine_on_every_date():
         if got != exp:
             bad.append((rec["date"], ind, exp, got))
     assert not bad, bad[:10]
+
+
+@pytest.mark.skipif(not HAVE_SOFFICE, reason="LibreOffice (soffice) not installed: recalculation tests skipped")
+def test_config_limit_formulas_match_engine(generated, tmp_path):
+    """Proves that the Config tab's limit and buffer concentration formulas give the engine's statuses for blank, within, breach, floor, missing-metric and not-tested cases (D-133, D-134)."""
+    import copy
+    from pathlib import Path
+
+    import openpyxl
+
+    from liquidity_ews import limits as LIM
+    from liquidity_ews.ilst import concentration as CONC
+
+    data, _ = generated
+    d = storage.list_dates(data)[-1]
+    inp = collect(d, data_dir=data)
+    cfg = copy.deepcopy(inp.limits_cfg)
+    lims = cfg["limits"]
+    # Illustrative test values only (not limits): a ceiling breached, an approved ceiling met,
+    # a floor breached, a limit whose metric is missing, and the rest left blank.
+    lims[0].update(value=0.01, escalation="Treasurer, then ALCO")
+    lims[1].update(value=0.99, owner="Treasurer", approval_date="2026-12-01")
+    lims[2].update(value=0.50, direction="min")
+    lims[3].update(value=0.20)
+    metrics = {lims[0]["metric"]: 0.30, lims[1]["metric"]: 0.20, lims[2]["metric"]: 0.30, lims[4]["metric"]: 1000.0}
+    inp.limits_cfg = cfg
+    inp.tables["limits_asof"] = LIM.evaluate(metrics, LIM.LimitSet(Path("test.yaml"), cfg, ""), d)
+    bcl = cfg["buffer_concentration"]["limits"]
+    bcl[0]["value"] = 0.05
+    st = {"treatment": "exclude_excess", "limits": bcl}
+    h = pd.DataFrame({"record_id": ["R1", "R2", "R3"], "diversification_exempt": [False, False, True], "buffer_value": [300.0, 100.0, 600.0]})
+    attrs = pd.DataFrame({"record_id": ["R1", "R2"], "security_id": ["S1", "S2"], "issuer": ["I1", "I2"], "issuer_group": ["G1", "G2"],
+                          "sector": ["Corp", "Corp"], "region": ["NA", "NA"], "currency": ["USD", "USD"], "weight": [1.0, 1.0]})
+    tested = CONC.assess(h, 1000.0, attrs, st, scenario="IDIOSYNCRATIC")["rows"]
+    untested = CONC.assess(h, 1000.0, None, st, scenario="MARKET_WIDE")["rows"]
+    inp.tables["ilst_buffer_concentration"] = pd.concat([tested, untested], ignore_index=True)
+    path, ctx = build.write(inp, tmp_path / "limits.xlsx", with_reports=False)
+    vals = recalc.read_values(recalc.recalculate(path, tmp_path / "rc"))
+    res = build.verify_values(vals, ctx)
+    assert res["n_errors"] == 0, res["errors"][:5]
+    assert res["recon_status"] == "PASS", res["recon_fails"][:5]
+    got = set(vals["Config"].values())
+    assert {LIM.BREACH, LIM.WITHIN, LIM.PLACEHOLDER, LIM.NOT_AVAILABLE, LIM.APPROVED, CONC.NOT_TESTED} <= got
+    # A blank limit value stays an empty, unlocked input cell (never 0).
+    ws = openpyxl.load_workbook(path)["Config"]
+    r = int(ctx.refs[f"limit.{lims[5]['id']}.status"].split("$")[-1])
+    assert ws[f"I{r}"].value is None and ws[f"I{r}"].protection.locked is False

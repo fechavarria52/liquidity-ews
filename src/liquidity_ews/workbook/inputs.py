@@ -42,7 +42,7 @@ from ..report_tables import ROOT, build_report_tables
 from ..synth import FX_RATES_USD
 
 #: Workbook layout / formula version (bumped whenever a formula or tab changes).
-WORKBOOK_VERSION = "WB-2026.12-v2"
+WORKBOOK_VERSION = "WB-2026.12-v3"
 
 #: Supplementary-table key for routed unsecured excess lines (lcr.route_unsecured_excess).
 XS_ROUTES: list[tuple[str, str, str, str, object, object]] = [
@@ -135,6 +135,14 @@ class WorkbookInputs:
     source_tie: pd.DataFrame | None = None
     appendix_fails: dict[str, set[str]] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
+    #: config/limits.yaml as loaded by the engine (252.34(g) limits and buffer concentration limits; D-157, D-159).
+    limits_cfg: dict[str, Any] = field(default_factory=dict)
+    #: settings.baseline_use_limit of config/thresholds.yaml with the engine's defaults (D-158).
+    use_limit: dict[str, Any] = field(default_factory=dict)
+    #: The last MODEL_USE_DECISION audit record (a human KEEP or LIFT of the use limit), or None.
+    use_limit_decision: dict[str, Any] | None = None
+    #: The buffer section of config/ilst/settings.yaml (need measure, governing value; D-140, D-141).
+    ilst_buffer_settings: dict[str, Any] = field(default_factory=dict)
 
 
 # ----------------------------------------------------------------------------- rules
@@ -394,7 +402,7 @@ def collect(as_of: str, config_path: Path | None = None, data_dir: Path | None =
 
     st = fa.load_settings()
     cfg_files = {"config/firm.yaml": ROOT / "config" / "firm.yaml", "config/forecast.yaml": ROOT / "config" / "forecast.yaml",
-                 "config/thresholds.yaml": ROOT / "config" / "thresholds.yaml",
+                 "config/thresholds.yaml": ROOT / "config" / "thresholds.yaml", "config/limits.yaml": ROOT / "config" / "limits.yaml",
                  "config/assumptions/behavioural_assumptions.csv": ROOT / "config" / "assumptions" / "behavioural_assumptions.csv"}
     for p in sorted((ROOT / "config" / "ilst").glob("*.yaml")):
         cfg_files[f"config/ilst/{p.name}"] = p
@@ -424,6 +432,16 @@ def collect(as_of: str, config_path: Path | None = None, data_dir: Path | None =
         targets={"lcr": st.lcr_target, "nsfr": st.nsfr_target}, fx_rates=dict(FX_RATES_USD), asset_rsf=asset_rsf,
         manifest_counts={k: int(v) for k, v in snap_entry.get("records", {}).items() if k != "Comments"},
     )
+    # The user-entered limit and use-limit settings shown on the Config tab (Decisions D-133 to D-135).
+    # They are read through the engine's own loaders, so the tab shows exactly what the engine reads.
+    from .. import limits as lim_mod
+    from ..ews import status as ews_status, thresholds as ews_thresholds
+    from ..ilst import schema as ilst_schema
+
+    inp.limits_cfg = lim_mod.load().data
+    inp.use_limit = ews_status.use_limit_settings(ews_thresholds.load().settings)
+    inp.use_limit_decision = log.last("MODEL_USE_DECISION")
+    inp.ilst_buffer_settings = dict(ilst_schema.load_config().settings.data.get("buffer") or {})
     if with_sources:
         # Traceability below the record (Decision D-116): the source rows and the Python tie-out.
         from .. import sources as src_mod

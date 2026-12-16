@@ -39,11 +39,16 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.hyperlink import Hyperlink
 
 from .. import lcr as lcr_mod
+from .. import limits as LIM
+from ..ilst import concentration as CONC
 from ..config import (ADJ_PCT_CAT1_2, ADJ_PCT_CAT3_GE75, ADJ_PCT_CAT3_LT75, ADJ_PCT_CAT4_GE50, WSTWF_CAT4_THRESHOLD_BN,
                       WSTWF_DAILY_THRESHOLD_BN)
 from ..stwf import CATEGORY_OF_ITEM, COLUMNS, WEIGHTS
 from .inputs import WorkbookInputs
-from .styles import (F_INT, F_NUM4, F_PCT, F_RATE, F_USD, Writer, get_column_letter, print_setup, protect)
+from openpyxl.formatting.rule import FormulaRule
+from openpyxl.styles import Font
+
+from .styles import (F_INT, F_NUM4, F_PCT, F_RATE, F_USD, Writer, cf_fill, get_column_letter, pass_fail, print_setup, protect, word_fills)
 
 
 @dataclass
@@ -131,7 +136,12 @@ def sheet_config(ctx: Ctx) -> None:
         ("entity", "Entity type", f.entity_type, "input", None, "BHC or IHC (ILST: 252.35 / 252.157)", ""),
         ("wstwf", "Average weighted short-term wholesale funding", f.avg_wstwf_bn, "input", "#,##0.0", "USD billions (four-quarter average, FR Y-15)", "§249.3"),
         ("sub75", "Consolidated subsidiary of a Category III firm with wSTWF >= $75bn", "Y" if f.is_consolidated_sub_of_cat3_ge75 else "N", "input", None, "Y / N", "§249.30(c); §249.105(b)"),
-        ("rbr", "Reserve balance requirement", f.reserve_balance_requirement_mn, "input", F_USD, "USD millions; deducted from Level 1", "§249.21(b)(1); Reg D §204.5"),
+        ("rbr", "Reserve balance requirement", f.reserve_balance_requirement_mn, "input", F_USD, "USD millions; deducted from Level 1 only when the flag below is TRUE", "§249.21(b)(1); Reg D §204.5"),
+        # Q-014 (Decision D-144): FR 2052a I.A.3 is reported net of the requirement, so the engine deducts it
+        # only when the firm says its I.A.3 input is gross. The flag comes from config/firm.yaml.
+        ("ia3gross", "FR 2052a I.A.3 reported gross of the reserve requirement", bool(f.ia3_reported_gross_of_reserve_requirement), "input", None,
+         "TRUE or FALSE (config/firm.yaml ia3_reported_gross_of_reserve_requirement); FR 2052a defines I.A.3 net, so FALSE", "§249.21(b)(1), (f)(1); D-144"),
+        ("rbr_ded", "Reserve balance requirement deducted from Level 1", None, "formula", F_USD, "formula IF(flag above, requirement, 0); feeds LCR line lcr.rbr", "§249.21(b)(1), (f)(1); D-144"),
         ("lcr_target", "Internal LCR target", inp.targets["lcr"], "input", F_PCT, "config/forecast.yaml internal_targets (illustrative)", "internal"),
         ("nsfr_target", "Internal NSFR target", inp.targets["nsfr"], "input", F_PCT, "illustrative", "internal"),
     ]
@@ -144,6 +154,8 @@ def sheet_config(ctx: Ctx) -> None:
         w.put(r, 5, cite)
         pos[key] = r
         r += 1
+    # Step: the deduction row is a formula over the two rows above it, written once their rows are known (D-133).
+    w.put(pos["rbr_ded"], 3, f"=IF($C${pos['ia3gross']},$C${pos['rbr']},0)", "formula", F_USD)
     t0 = r + 10  # category table start (header)
     tk, td, toap, trsf, tsub = (rng("Config", c, t0 + 1, t0 + len(CATEGORY_TABLE)) for c in "BCDEF")
     for j, k in enumerate(("key", "oap", "rsfadj", "subject", "label", "freq")):
@@ -206,16 +218,340 @@ def sheet_config(ctx: Ctx) -> None:
     dv3 = DataValidation(type="list", formula1='"Y,N"', allow_blank=False)
     ws.add_data_validation(dv3)
     dv3.add(f"C{pos['sub75']}")
-    for k, nm in (("oap", "OAP"), ("rsfadj", "RSF_ADJ"), ("rbr", "RBR"), ("category", "CATEGORY"), ("lcr_target", "LCR_TARGET"), ("nsfr_target", "NSFR_TARGET"),
+    for k, nm in (("oap", "OAP"), ("rsfadj", "RSF_ADJ"), ("rbr", "RBR"), ("rbr_ded", "RBR_DED"), ("category", "CATEGORY"), ("lcr_target", "LCR_TARGET"), ("nsfr_target", "NSFR_TARGET"),
                   ("label", "RATIO_LABEL"), ("wstwf", "AVG_WSTWF_BN")):
         ctx.names[nm] = A("Config", "C", pos[k])
         ctx.refs[f"config.{k}"] = A("Config", "C", pos[k])
     ctx.rec("Config", "LCR outflow adjustment percentage", "§249.30(c)", ctx.names["OAP"], inp.lcr.oap, "rate")
     ctx.rec("Config", "NSFR RSF adjustment percentage", "§249.105(b)", ctx.names["RSF_ADJ"], inp.nsfr.rsf_adjustment, "rate")
+    # The user-entered limit and use-limit fields (counsel handoff docs/counsel/config_tab_handoff.md sections 1 to 3).
+    r = _config_user_fields(ctx, w, op0 + 8)
     w.widths({"A": 2, "B": 52, "C": 34, "D": 44, "E": 26, "F": 14})
+    for col in "GHIJKLMNOPQRSTUVW":
+        ws.column_dimensions[col].width = 18
     ws.freeze_panes = "A6"
     print_setup(ws, landscape=False)
     protect(ws)
+
+
+# ============================================================================ Config: user-entered limit fields
+# The counsel handoff (docs/counsel/config_tab_handoff.md sections 1 to 3) lists the fields
+# users enter for the 252.34(g) limits, the buffer concentration limits and the deposit-baseline
+# use limit. The engine reads only config/limits.yaml and config/thresholds.yaml, so the yellow
+# cells here are pre-filled with the file values and anything typed is a what-if (Decision D-133).
+
+#: Colors of the limit status words (fill, font), so that a status that is not a pass never looks
+#: like one (Decision D-134). NOT TESTED is a finding (red fill); PLACEHOLDER and NOT APPROVED are
+#: amber; NOT AVAILABLE is grey like N/A.
+LIMIT_WORDS = {
+    LIM.WITHIN: ("C6EFCE", "006100"), LIM.BREACH: ("7F0000", "FFFFFF"), LIM.PLACEHOLDER: ("FFEB9C", "9C5700"),
+    LIM.NOT_AVAILABLE: ("D9D9D9", "404040"), CONC.NOT_TESTED: ("FFC7CE", "9C0006"), LIM.APPROVED: ("C6EFCE", "006100"),
+    LIM.NOT_APPROVED: ("FFEB9C", "9C5700"),
+}
+
+#: Status shown when a typed limit value is not a number; the engine refuses such a file
+#: (limits.check_entry raises LimitError), so the sheet must not evaluate it either (D-134).
+REFUSED_VALUE = "REFUSED: value is not a number (the engine would stop: limits.check_entry)"
+
+
+def _q(text: str) -> str:
+    """Text as an Excel string literal: in double quotes, with any quote inside doubled.
+
+    Example: the text NOT APPROVED becomes "NOT APPROVED" (with the quotes), ready to go into a formula.
+    """
+    return '"' + str(text).replace('"', '""') + '"'
+
+
+def _user(v: Any) -> Any:
+    """A user-entered YAML value as it goes into a yellow cell: blank stays blank (never 0 or a default).
+
+    Why: the handoff rule "the engine never fills a blank field" (D-157); a
+    blank limit read as 0 would turn every metric into a BREACH.
+    Example: ``None`` or ``""`` gives None (an empty cell); ``0.2`` stays 0.2;
+    a YAML date such as 2026-12-01 becomes the text "2026-12-01".
+    """
+    if LIM.is_blank(v):
+        return None
+    return v.isoformat() if hasattr(v, "isoformat") else v
+
+
+def _config_user_fields(ctx: "Ctx", w: Writer, r: int) -> int:
+    """Write the three user-entered sections of the Config tab and return the next free row.
+
+    Why: counsel register Q-064, Q-058 and Q-067 (Decisions D-157 to D-159) put these
+    fields on the workbook Config sheet; the workbook shows them, tests them by
+    formula and ties the formula statuses to the engine (Decision D-133).
+    """
+    ws = w.ws
+    w.section(r, "User-entered limit fields (counsel handoff docs/counsel/config_tab_handoff.md; Decisions D-133 to D-135)", 8, 2)
+    r += 1
+    w.put(r, 2, ("WHAT-IF ONLY: the engine reads config/limits.yaml and config/thresholds.yaml, never this sheet. The yellow cells below start with "
+                 "the values in those files. A value typed here changes the statuses on this sheet only; the engine, the audit log and every "
+                 "report keep the file value until someone copies it into the file and the next run logs the change. There is no tool that "
+                 "writes this sheet back to the files."), "warn", wrap=True)
+    ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=8)
+    ws.row_dimensions[r].height = 54
+    r += 2
+    r = _config_limits(ctx, w, r)
+    r = _config_buffer_concentration(ctx, w, r)
+    r = _config_use_limit(ctx, w, r)
+    return r
+
+
+def _config_limits(ctx: "Ctx", w: Writer, r: int) -> int:
+    """Section A: the eight 252.34(g) limits with formula approval state, status, utilization, headroom and a tie to the engine.
+
+    Why: 12 CFR 252.34(g)(2) and (c)(5) as recorded in counsel register Q-064
+    (Decision D-157): senior management sets the limits; a blank value is a
+    placeholder, never a pass.
+    Worked example: a ceiling of 0.20 typed in "Limit value" and a metric of
+    0.15 give utilization 75%, headroom 0.05 and WITHIN LIMIT, as limits.evaluate_value.
+    """
+    inp = ctx.inp
+    ws = w.ws
+    cfg = inp.limits_cfg
+    la = inp.tables.get("limits_asof")
+    eng = {str(e["limit_id"]): e for e in la.to_dict("records")} if la is not None and not la.empty else {}
+    w.section(r, "A. Liquidity risk limits, 12 CFR 252.34(g) (config/limits.yaml; Decision D-157)", 8, 2)
+    r += 1
+    # Step 1: the framework fields (one cell each).
+    fw = {}
+    for key, label, val, kind, note in (
+            ("owner", "Framework owner (senior management, 252.34(c)(5))", _user(cfg.get("framework_owner")), "input", "user-entered: framework_owner"),
+            ("date", "Framework approval date", _user(cfg.get("framework_approval_date")), "input", "user-entered: framework_approval_date, YYYY-MM-DD"),
+            ("status_text", "File approval status (config/limits.yaml approval_status)", cfg.get("approval_status"), "engine", "engine-owned text"),
+            ("version", "Limit file version", cfg.get("version"), "engine", "engine-owned")):
+        w.put(r, 2, label)
+        w.put(r, 3, val, kind, wrap=True)
+        w.put(r, 4, note, "note")
+        fw[key] = r
+        r += 1
+    w.put(r, 2, "Framework approval state", "label_b")
+    w.put(r, 3, f'=IF(AND($C${fw["owner"]}<>"",$C${fw["date"]}<>""),{_q(LIM.APPROVED)},{_q(LIM.NOT_APPROVED)})', "formula")
+    w.put(r, 4, "APPROVED only when owner and date are both filled", "note")
+    word_fills(ws, f"C{r}", LIMIT_WORDS)
+    r += 2
+    hdr = ["Limit id", "Label", "252.34(g)(2) dimension", "Metric", "Direction", "Unit", "Metric value for the date (engine)", "Limit value (user)",
+           "Owner (user)", "Approval date (user)", "Escalation route (user)", "Approval state (formula)", "Status (formula)", "Utilization (formula)",
+           "Headroom (formula)", "Escalation shown (formula)", "Engine status (limits_asof)", "Engine approval state", "Check: formula = engine",
+           "Citation", "Monitoring indicators", "Metric definition"]
+    w.header(r, 2, hdr)
+    ws.row_dimensions[r].height = 42
+    r0 = r + 1
+    for i, e in enumerate(cfg.get("limits") or []):
+        rr = r0 + i
+        g = eng.get(str(e["id"]), {})
+        fmt = F_PCT if e.get("unit") == "share" else F_USD
+        w.put(rr, 2, e["id"])
+        w.put(rr, 3, e["label"], wrap=True)
+        w.put(rr, 4, e["dimension"], wrap=True)
+        w.put(rr, 5, e["metric"])
+        w.put(rr, 6, e.get("direction", "max"))
+        w.put(rr, 7, e["unit"])
+        w.put(rr, 8, g.get("metric_value"), "engine", fmt)
+        w.put(rr, 9, _user(e.get("value")), "input", fmt)
+        w.put(rr, 10, _user(e.get("owner")), "input")
+        w.put(rr, 11, _user(e.get("approval_date")), "input")
+        w.put(rr, 12, _user(e.get("escalation")), "input", wrap=True)
+        # Step 2: approval state, as limits.approval_state: both owner and approval date filled.
+        w.put(rr, 13, f'=IF(AND(J{rr}<>"",K{rr}<>""),{_q(LIM.APPROVED)},{_q(LIM.NOT_APPROVED)})', "formula")
+        # Step 3: status in the engine's order (limits.evaluate_value): blank value first, then a missing metric,
+        # then the test in the limit's direction (max = ceiling, min = floor).
+        w.put(rr, 14, f'=IF(I{rr}="",{_q(LIM.PLACEHOLDER)},IF(NOT(ISNUMBER(I{rr})),{_q(REFUSED_VALUE)},IF(NOT(ISNUMBER(H{rr})),{_q(LIM.NOT_AVAILABLE)},'
+                      f'IF(F{rr}="max",IF(H{rr}>I{rr},{_q(LIM.BREACH)},{_q(LIM.WITHIN)}),IF(H{rr}<I{rr},{_q(LIM.BREACH)},{_q(LIM.WITHIN)})))))', "formula")
+        tested = f'OR(N{rr}={_q(LIM.BREACH)},N{rr}={_q(LIM.WITHIN)})'
+        # Step 4: utilization (metric / limit for a ceiling, limit / metric for a floor) and headroom; blank
+        # when there is nothing to measure. A zero divisor is left blank (the engine reports infinity).
+        w.put(rr, 15, f'=IF({tested},IF(F{rr}="max",IF(I{rr}=0,"",H{rr}/I{rr}),IF(H{rr}=0,"",I{rr}/H{rr})),"")', "formula", F_PCT)
+        w.put(rr, 16, f'=IF({tested},IF(F{rr}="max",I{rr}-H{rr},H{rr}-I{rr}),"")', "formula", fmt)
+        w.put(rr, 17, f'=IF(L{rr}="",{_q(LIM.ESCALATION_NOT_SET)},L{rr})', "formula", wrap=True)
+        w.put(rr, 18, g.get("status"), "engine")
+        w.put(rr, 19, g.get("approval_state"), "engine")
+        w.put(rr, 20, f'=IF(R{rr}="","NOT RUN",IF(AND(N{rr}=R{rr},M{rr}=S{rr}),"PASS","FAIL"))', "check")
+        w.put(rr, 21, e["citation"], "note", wrap=True)
+        w.put(rr, 22, ", ".join(e.get("related_ewis") or []))
+        w.put(rr, 23, e.get("metric_definition"), "note", wrap=True)
+        ws.row_dimensions[rr].height = 40
+        ctx.refs[f"limit.{e['id']}.status"] = A("Config", "N", rr)
+        if g:
+            # Step 5: tie the formula results to the engine (limits_asof) on the Reconciliation tab.
+            ctx.rec("Limits 252.34(g)", f"{e['id']} status", "252.34(g)", A("Config", "N", rr), str(g["status"]), "text")
+            ctx.rec("Limits 252.34(g)", f"{e['id']} approval state", "252.34(c)(5)", A("Config", "M", rr), str(g["approval_state"]), "text")
+            ctx.rec("Limits 252.34(g)", f"{e['id']} escalation route", "252.34(g)", A("Config", "Q", rr), str(g["escalation"]), "text")
+            for col, key in (("O", "utilisation"), ("P", "headroom")):
+                v = g.get(key)
+                if v is not None and v == v and np.isfinite(float(v)):
+                    kind = "ratio" if key == "utilisation" or e.get("unit") == "share" else "usd"
+                    ctx.rec("Limits 252.34(g)", f"{e['id']} {'utilization' if key == 'utilisation' else key}", "252.34(g)", A("Config", col, rr), float(v), kind)
+    r1 = r0 + max(len(cfg.get("limits") or []), 1) - 1
+    word_fills(ws, f"M{r0}:N{r1} R{r0}:S{r1}", LIMIT_WORDS)
+    pass_fail(ws, f"T{r0}:T{r1}")
+    if not eng:
+        w.put(r1 + 1, 2, "No engine evaluation (limits_asof) for this date: run the daily run or `limits` command; the check column shows NOT RUN.", "note")
+    return r1 + 3
+
+
+def _config_buffer_concentration(ctx: "Ctx", w: Writer, r: int) -> int:
+    """Section B: the buffer concentration limits BCL-01 to BCL-04, their settings and the per-scenario statuses.
+
+    Why: 12 CFR 252.35(b)(3)(v) as recorded in counsel register Q-058 (Decisions
+    D-159, D-160). "NOT TESTED: no issuer data" is a finding, never a pass.
+    Worked example (concentration.assess): issuer group worth 300 in a buffer of
+    1,000 with a 25% limit: share 30%, excess 300 - 0.25 x 1,000 = 50, BREACH.
+    """
+    inp = ctx.inp
+    ws = w.ws
+    sec = dict(inp.limits_cfg.get("buffer_concentration") or {})
+    w.section(r, "B. Buffer concentration limits, 12 CFR 252.35(b)(3)(v) (config/limits.yaml buffer_concentration; Decisions D-159, D-160)", 8, 2)
+    r += 1
+    # Step 1: the settings (treatment and the two optional file paths).
+    pos = {}
+    for key, label, val, note in (
+            ("treatment", "Treatment of an amount above a limit", sec.get("treatment") or "exclude_excess",
+             "exclude_excess (the excess is taken off the buffer) or flag_only (reported, buffer unchanged); a missing key means exclude_excess"),
+            ("attr", "Security attribute file (override)", _user(sec.get("security_attributes_file")), "path; blank = the date's front-office securities master (D-160)"),
+            ("link", "Holding link file (override)", _user(sec.get("holding_link_file")), "path; blank = the date's front-office securities master (D-160)")):
+        w.put(r, 2, label)
+        w.put(r, 3, val, "input")
+        w.put(r, 4, note, "note", wrap=True)
+        if key != "treatment":
+            w.put(r, 5, f'=IF(C{r}="","securities master of the date (D-160)",C{r})', "formula")
+        pos[key] = r
+        r += 1
+    dv = DataValidation(type="list", formula1=f'"{",".join(CONC.TREATMENTS)}"', allow_blank=False)
+    ws.add_data_validation(dv)
+    dv.add(f"C{pos['treatment']}")
+    r += 1
+    w.header(r, 2, ["Limit id", "Label", "Dimension", "Unit", "Limit value (user; share of the discounted buffer)", "Owner (user)", "Approval date (user)",
+                    "Escalation route (user)", "Approval state (formula)", "Escalation shown (formula)", "Citation"])
+    ws.row_dimensions[r].height = 42
+    l0 = r + 1
+    lims = sec.get("limits") or []
+    for i, e in enumerate(lims):
+        rr = l0 + i
+        w.put(rr, 2, e["id"])
+        w.put(rr, 3, e["label"], wrap=True)
+        w.put(rr, 4, e["dimension"])
+        w.put(rr, 5, e["unit"])
+        w.put(rr, 6, _user(e.get("value")), "input", F_PCT)
+        w.put(rr, 7, _user(e.get("owner")), "input")
+        w.put(rr, 8, _user(e.get("approval_date")), "input")
+        w.put(rr, 9, _user(e.get("escalation")), "input", wrap=True)
+        w.put(rr, 10, f'=IF(AND(G{rr}<>"",H{rr}<>""),{_q(LIM.APPROVED)},{_q(LIM.NOT_APPROVED)})', "formula")
+        w.put(rr, 11, f'=IF(I{rr}="",{_q(LIM.ESCALATION_NOT_SET)},I{rr})', "formula", wrap=True)
+        w.put(rr, 12, e.get("citation"), "note", wrap=True)
+        ws.row_dimensions[rr].height = 30
+    l1 = l0 + max(len(lims), 1) - 1
+    word_fills(ws, f"J{l0}:J{l1}", LIMIT_WORDS)
+    ids, vals = rng("Config", "B", l0, l1), rng("Config", "F", l0, l1)
+    r = l1 + 2
+    # Step 2: one row per scenario, dimension and group from the engine (ilst_buffer_concentration).
+    bc = inp.tables.get("ilst_buffer_concentration")
+    w.put(r, 2, "Statuses per scenario, dimension and group (engine values purple; status, share, excess and exclusion by formula)", "label_b")
+    r += 1
+    if bc is None or bc.empty:
+        w.put(r, 2, f"No buffer concentration results for {inp.as_of}: run the ILST for the date, then rebuild the workbook.", "warn")
+        return r + 3
+    w.header(r, 2, ["Scenario", "Limit id", "Dimension", "Group", "Non-exempt value (engine)", "Discounted buffer (engine)", "Issuer data linked (engine)",
+                    "Share of buffer (formula)", "Limit value (from the table above)", "Excess over the limit (formula)", "Status (formula)",
+                    "Engine status", "Check: formula = engine", "Excluded from the buffer (formula)", "Attribute source (engine)"])
+    ws.row_dimensions[r].height = 42
+    b0 = r + 1
+    for i, e in enumerate(bc.to_dict("records")):
+        rr = b0 + i
+        w.put(rr, 2, e["scenario"])
+        w.put(rr, 3, _user(e.get("limit_id")))
+        w.put(rr, 4, e["dimension"])
+        w.put(rr, 5, e["group"])
+        w.put(rr, 6, e["non_exempt_value"], "engine", F_USD)
+        w.put(rr, 7, e["buffer_total"], "engine", F_USD)
+        # The engine says NOT TESTED when no attribute data cover the holdings; that fact is pasted as Y / N.
+        w.put(rr, 8, "N" if e["status"] == CONC.NOT_TESTED else "Y", "engine")
+        w.put(rr, 9, f'=IF(G{rr}>0,F{rr}/G{rr},"")', "formula", F_PCT)
+        # Reading tip: INDEX(range, MATCH(key, keys, 0)) is a lookup (find the key's row, take that row's value).
+        # A blank limit must stay blank, so the lookup is tested for "" before it is used (never read as 0).
+        w.put(rr, 10, f'=IF(COUNTIF({ids},C{rr})=0,"",IF(INDEX({vals},MATCH(C{rr},{ids},0))="","",INDEX({vals},MATCH(C{rr},{ids},0))))', "formula", F_PCT)
+        w.put(rr, 11, f'=IF(OR(H{rr}="N",J{rr}=""),0,MAX(0,F{rr}-J{rr}*G{rr}))', "formula", F_USD)
+        w.put(rr, 12, f'=IF(H{rr}="N",{_q(CONC.NOT_TESTED)},IF(J{rr}="",{_q(LIM.PLACEHOLDER)},IF(K{rr}>0,{_q(LIM.BREACH)},{_q(LIM.WITHIN)})))', "formula")
+        w.put(rr, 13, e["status"], "engine")
+        w.put(rr, 14, f'=IF(L{rr}=M{rr},"PASS","FAIL")', "check")
+        w.put(rr, 15, f'=IF(AND(L{rr}={_q(LIM.BREACH)},$C${pos["treatment"]}="exclude_excess"),K{rr},0)', "formula", F_USD)
+        w.put(rr, 16, _user(e.get("attribute_source")), "engine")
+        item = f"{e['scenario']} {_user(e.get('limit_id')) or e['dimension']} {e['group']}"
+        ctx.rec("Buffer concentration", f"{item}: status", "252.35(b)(3)(v)", A("Config", "L", rr), str(e["status"]), "text")
+        ctx.rec("Buffer concentration", f"{item}: excess", "252.35(b)(3)(v)", A("Config", "K", rr), float(e["excess"]))
+        ctx.rec("Buffer concentration", f"{item}: excluded", "252.35(b)(3)(v)", A("Config", "O", rr), float(e["excluded"]))
+        if e["buffer_total"] > 0:
+            ctx.rec("Buffer concentration", f"{item}: share of buffer", "252.35(b)(3)(v)", A("Config", "I", rr), float(e["share_of_buffer"]), "ratio")
+    b1 = b0 + len(bc) - 1
+    word_fills(ws, f"L{b0}:M{b1}", LIMIT_WORDS)
+    pass_fail(ws, f"N{b0}:N{b1}")
+    ws.auto_filter.ref = f"B{b0 - 1}:P{b1}"
+    return b1 + 3
+
+
+def _config_use_limit(ctx: "Ctx", w: Writer, r: int) -> int:
+    """Section C: the deposit-baseline use-limit settings, each beside the file value, and a flag for an unapproved switch-off.
+
+    Why: counsel register Q-067, owner option 3 (Decision D-158): the use limit is
+    lifted only by a human LIFT decision in the audit chain (MODEL_USE_DECISION);
+    switching it off without that record is an unapproved configuration change.
+    Layout: Decision D-135.
+    """
+    inp = ctx.inp
+    ws = w.ws
+    ul = inp.use_limit
+    dec = inp.use_limit_decision
+    w.section(r, "C. Deposit-baseline use limit (config/thresholds.yaml settings.baseline_use_limit; Decision D-158)", 8, 2)
+    r += 1
+    w.header(r, 2, ["Setting", "Value on this sheet", "Value in config/thresholds.yaml (engine)", "Allowed values", "This sheet vs the file (formula)"])
+    r += 1
+    join = lambda v: ", ".join(v) if isinstance(v, (list, tuple)) else v  # noqa: E731 - a list shown as one text cell
+    rows = [
+        ("enabled", "Use limit on", "input", "TRUE or FALSE (type it; other values are refused)"),
+        ("cap", "Cap (highest status the baseline band rules alone may give)", "input", "AMBER or RED"),
+        ("require_corroboration_for_red", "Needs a second indicator before RED", "input", "TRUE or FALSE"),
+        ("corroborating_indicators", "Corroborating indicators", "input", "indicator ids, comma separated"),
+        ("corroboration_min_status", "Minimum status of the second indicator", "input", "AMBER or RED"),
+        ("exclude_from_cfp_trigger", "Excluded from CFP-trigger logic while on", "input", "TRUE or FALSE"),
+        ("indicators", "Indicators covered", "label", "engine-owned (read-only)"),
+        ("rule_metrics", "Band rule metrics", "label", "engine-owned (read-only)"),
+        ("remediation_date", "Remediation date", "input", "text or YYYY-MM-DD"),
+    ]
+    pos = {}
+    for key, label, kind, allowed in rows:
+        v = join(ul.get(key))
+        w.put(r, 2, label)
+        w.put(r, 3, _user(v) if kind == "input" else v, kind)
+        w.put(r, 4, v, "engine")
+        w.put(r, 5, allowed, "note")
+        # Text comparison (&"") so that TRUE and "TRUE" or 1 and "1" compare the same way in both programs.
+        w.put(r, 6, f'=IF(C{r}&""=D{r}&"","same as the file","WHAT-IF: differs from config/thresholds.yaml")', "formula")
+        pos[key] = r
+        r += 1
+    for key in ("cap", "corroboration_min_status"):
+        dv = DataValidation(type="list", formula1='"AMBER,RED"', allow_blank=False)
+        ws.add_data_validation(dv)
+        dv.add(f"C{pos[key]}")
+    r += 1
+    last = (f"{dec.get('decision')} by {dec.get('actor')} on {dec.get('timestamp_utc')} (audit seq {dec.get('seq')})" if dec else "none recorded")
+    w.put(r, 2, "Last use-limit decision (audit log, MODEL_USE_DECISION)")
+    w.put(r, 3, last, "engine", wrap=True)
+    pos["last"] = r
+    r += 1
+    w.put(r, 2, "LIFT decision recorded (Y / N)")
+    w.put(r, 3, "Y" if dec and dec.get("decision") == "LIFT" else "N", "engine")
+    pos["lift"] = r
+    r += 1
+    en = f"$C${pos['enabled']}"
+    w.put(r, 2, "Use-limit state", "label_b")
+    w.put(r, 3, f'=IF({en}=TRUE,"ON",IF({en}=FALSE,IF($C${pos["lift"]}="Y","OFF: LIFT decision recorded",'
+                f'"UNAPPROVED CONFIGURATION CHANGE: use limit off without a LIFT decision (D-158)"),"REFUSED: enabled must be TRUE or FALSE"))', "formula", wrap=True)
+    w.put(r, 4, "Lifting needs `baseline-use-limit decide --decision LIFT` (refused unless the recalibration report says it may be lifted)", "note", wrap=True)
+    ws.conditional_formatting.add(f"C{r}", FormulaRule(formula=[f'LEFT(C{r},3)<>"ON"'], fill=cf_fill("FFC7CE"), font=Font(name="Arial", bold=True, color="9C0006")))
+    ws.conditional_formatting.add(f"F{pos['enabled']}:F{pos['remediation_date']}",
+                                  FormulaRule(formula=[f'LEFT(F{pos["enabled"]},7)="WHAT-IF"'], fill=cf_fill("FFEB9C"), font=Font(name="Arial", bold=True, color="9C5700")))
+    return r + 2
 
 
 # ============================================================================ Rules
@@ -808,7 +1144,9 @@ def sheet_lcr(ctx: Ctx) -> None:
     c.section("1. High-quality liquid assets (§249.20-.22)")
     c.line("lcr.l1_fv", "Level 1 eligible HQLA fair value (incl. subtractive items)", "§249.21(b)(1)", f"={FV('HQLA_L1')}", basis="sum of USD amount x sign(rate) of HQLA_L1 rows", engine=h["L1_fair_value"])
     l1g = c.line("lcr.l1_gross", "Level 1 weighted amount before the reserve requirement", "§249.21(b)(1)", f"={S('HQLA_L1')}", basis="SUMIFS weighted, component HQLA_L1")
-    rbr = c.line("lcr.rbr", "Reserve balance requirement", "§249.21(b)(1); Reg D §204.5", f"={ctx.names['RBR']}", basis="Config", style="link", engine=h["reserve_balance_requirement"])
+    # Q-014 (Decision D-144): the amount deducted is the requirement only when I.A.3 is reported gross, else 0 (Config, D-133).
+    rbr = c.line("lcr.rbr", "Reserve balance requirement deducted (0 unless I.A.3 is reported gross)", "§249.21(b)(1); Reg D §204.5",
+                 f"={ctx.names['RBR_DED']}", basis="Config: =IF(I.A.3 gross flag, requirement, 0) (D-144)", style="link", engine=h["reserve_balance_requirement"])
     l1 = c.line("lcr.l1", "Level 1 liquid asset amount", "§249.21(b)(1)", f"={l1g}-{rbr}", engine=h["L1"])
     c.line("lcr.l2a_fv", "Level 2A fair value", "§249.21(b)(2)", f"={FV('HQLA_L2A')}", engine=h["L2A_fair_value"])
     l2a = c.line("lcr.l2a", "Level 2A liquid asset amount (85%)", "§249.21(b)(2)", f"={S('HQLA_L2A')}", basis="rates in Rules carry the 15% haircut", engine=h["L2A"])

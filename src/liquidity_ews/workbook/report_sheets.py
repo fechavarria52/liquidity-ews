@@ -46,8 +46,11 @@ DISPLAY_FMT = {"pct": "0.00%", "pp": '0.00%;-0.00%', "pct_change": "0.00%", "rat
 
 SHEET_GUIDE = [
     ("README", "This page: purpose, run identity, legend, disclaimers, tab guide."),
-    ("Dashboard", "Overall EWS state, LCR / NSFR / wSTWF / ILST headline (links to the formula tabs), 29 indicators, trend charts, reconciliation status."),
-    ("Config", "Firm category, average wSTWF, reserve requirement, targets (inputs); OAP / RSF adjustment looked up from the §249.30(c) / §249.105(b) tables."),
+    ("Dashboard", "Overall EWS state and breach type, LCR / NSFR / wSTWF / ILST headline (links to the formula tabs), 29 indicators with the status before the use limit, "
+                  "breach type, CFP trigger and override note, trend charts, reconciliation status."),
+    ("Config", "Firm category, average wSTWF, reserve requirement and the I.A.3 gross flag, targets (inputs); OAP / RSF adjustment looked up from the §249.30(c) / "
+               "§249.105(b) tables; the user-entered 252.34(g) limits, buffer concentration limits and deposit-baseline use-limit settings (what-if; the engine reads "
+               "only the YAML files) with statuses by formula tied to the engine."),
     ("FR2052a", "Every FR 2052a record of the as-of date, with formula counts of its LCR / NSFR / wSTWF rows."),
     ("Product_Map", "How each FR 2052a product maps to the LCR, NSFR and wSTWF: products with their rules, and every Appendix VI / VII / VIII rule with its filters and counts."),
     ("Record_Checks", "Traceability of every record: Appendix I to IV checks of its fields (live formulas) and tie-out of its amounts to its source rows."),
@@ -69,14 +72,16 @@ SHEET_GUIDE = [
     ("NSFR", "NSFR: ASF and RSF by factor, derivatives RSF step by step, RSF adjustment, ratio; every rule line."),
     ("wSTWF", "wSTWF by Y-15 item, maturity column and weight."),
     ("Forecast", "Cash-flow ladder (contractual and behavioural separately, cumulative gaps by formula), assumptions, projected LCR / NSFR, deposit-band comparison."),
-    ("ILST", "Reg YY stress test per scenario: survival horizon, day-30 waterfall, PRE and POST actions side by side, buffer, surplus, binding scenario, reverse stress, shock parameters."),
+    ("ILST", "Reg YY stress test per scenario: survival horizon, day-30 waterfall, PRE and POST actions side by side, governing buffer by formula (lower of discounted "
+             "value and 30-day monetizable), surplus, binding scenario, reverse stress, shock parameters."),
     ("ILST_Daily", "Daily cumulative waterfall per scenario and layer (days 0-365); stressed net, monetisation and closing position by formula."),
     ("Indicators", "Indicator catalogue; every status recomputed by formula from the metrics and threshold rules and checked against the engine; threshold rules with a fires? formula; metrics (LCR / NSFR linked); full driver attribution with an add-up check."),
     ("Indicator_History", "Status heat-map, 250 dates x 29 indicators, and the overall state / escalation tier per date."),
     ("Ratio_History", "LCR / NSFR / wSTWF history (engine) with the 100% line and internal targets; feeds the Dashboard charts."),
-    ("Review", "Review queue, explanations (AI-drafted / template label state, checks), decisions, overrides, approvals, IC-01 sign-off, blank sign-off block."),
+    ("Review", "Review queue, status detail (breach type, status before the use limit, CFP trigger, override note), explanations (AI-drafted / template label state, "
+               "checks), decisions, overrides, approvals, IC-01 sign-off, blank sign-off block."),
     ("Model_Inventory", "Model inventory: SR 26-2 / SR 10-6 mapping, AI scope (footnote 3), interim compensating control IC-01."),
-    ("Issues", "Risk issue register incl. the open internal finding FND-01, validation findings, interim controls."),
+    ("Issues", "Risk issue register incl. the open internal findings FND-01 and FND-02 (banners), validation findings, interim controls."),
     ("Validation", "Model Validation Summary: checks, sensitivities, outcomes, findings, limitations."),
     ("Reconciliation", "Every Excel calculation line vs the Python engine at $0.01; record counts and completeness; overall PASS / FAIL."),
     ("Audit", "Audit-log extract, hash-chain verification and head hash."),
@@ -423,7 +428,7 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
     ws = ctx.wb.create_sheet("ILST")
     w = Writer(ws)
     w.title(f"ILST - Reg YY internal liquidity stress test (12 CFR 252.35 / 252.157), as of {inp.as_of}",
-            "Survival horizon, waterfall, net stressed need, buffer and surplus are formulas over ILST_Daily; the buffer (governing figure: the lower of the discounted value and the 30-day monetisable amount, D-141) and reverse-stress multipliers are engine output.",
+            "Survival horizon, waterfall, net stressed need, buffer and surplus are formulas over ILST_Daily; the governing buffer is a formula, the lower of the discounted value and the 30-day monetizable amount (engine values, D-141, D-136); reverse-stress multipliers are engine output.",
             "ALL SHOCK PARAMETERS, HAIRCUTS, DAILY CAPS AND ACTION CAPACITIES ARE ILLUSTRATIVE AND UNCALIBRATED. PRE and POST management actions are reported side by side, never blended.")
     cols = json.loads(ctx.refs["ilst_cols"])
     S = "ILST_Daily"
@@ -519,8 +524,19 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
     # ---- buffer
     w.section(r, "3. Reg YY liquidity buffer: net stressed need (PRE actions, as the rule requires; the need measure in column C, peak by default, D-140), buffer, surplus, binding scenario", 10)
     r += 1
+    # Q-057 (Decision D-141): the governing buffer is recomputed here from the two engine values
+    # (discounted value, 30-day monetizable amount) under the setting in force (Decision D-136).
+    gov_setting = str(inp.ilst_buffer_settings.get("governing_value", "discounted_value"))
+    w.put(r, 1, "Governing value setting (config/ilst/settings.yaml buffer.governing_value)", "label_b")
+    w.put(r, 4, gov_setting, "engine")
+    w.put(r, 6, "lower_of_discounted_and_monetisable_30d: the buffer is MIN(discounted, 30-day monetizable); discounted_value: the discounted value", "note")
+    gov_ref = f"$D${r}"
+    r += 2
     w.header(r, 1, ["Scenario", "Regime", "Need measure", "Net stressed need day 30", "Peak need days 0-30", "External need", "Internal need (IHC; engine)", "Need",
-                    "Buffer, governing (lower of discounted value and 30-day monetisable; engine)", "Surplus", "Status", "Binding"])
+                    "Buffer, governing (formula: lower of discounted value and 30-day monetizable, less any concentration exclusion)", "Surplus", "Status", "Binding",
+                    "Discounted value of buffer assets (engine)", "Monetizable within 30 days (engine)", "Excluded for buffer concentration (engine)",
+                    "Governing basis (formula)", "Engine basis"])
+    ws.row_dimensions[r].height = 56
     buf = I.get("ilst_buffer")
     b0r = r + 1
     if buf is not None:
@@ -539,8 +555,20 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
                 w.put(rr, 6, e["external_need"], "engine", F_USD)
             w.put(rr, 7, e["internal_need"], "engine", F_USD)
             w.put(rr, 8, f"=F{rr}+G{rr}", "formula", F_USD)
-            w.put(rr, 9, e["buffer"], "engine", F_USD)
+            # Step: governing buffer = MIN(discounted, monetizable in 30 days) under the "lower of" setting, else the
+            # discounted value; less the amount excluded for buffer concentration (D-159), as ilst/buffer.py.
+            low = "lower_of_discounted_and_monetisable_30d"
+            w.put(rr, 9, f'=IF({gov_ref}="{low}",MIN(M{rr},N{rr}),M{rr})-O{rr}', "formula", F_USD)
             w.put(rr, 10, f"=I{rr}-H{rr}", "formula", F_USD)
+            # Results written before D-141 lack the two columns: the logged buffer stands in for both, so the formula still ties.
+            w.put(rr, 13, _f(e.get("buffer_discounted_value", e["buffer"])), "engine", F_USD)
+            w.put(rr, 14, _f(e.get("buffer_monetisable_30d", e["buffer"])), "engine", F_USD)
+            w.put(rr, 15, _f(e.get("concentration_excluded")) or 0.0, "engine", F_USD)
+            w.put(rr, 16, f'=IF(AND({gov_ref}="{low}",N{rr}<M{rr}),"monetisable_30d","discounted_value")', "formula")
+            w.put(rr, 17, _f(e.get("buffer_basis")), "engine")
+            ctx.rec("ILST buffer", f"{s}: buffer, governing", "252.35(b)(3)", A("ILST", "I", rr), float(e["buffer"]))
+            if _f(e.get("buffer_basis")) is not None:
+                ctx.rec("ILST buffer", f"{s}: governing basis", "252.35(b)(3)", A("ILST", "P", rr), str(e["buffer_basis"]), "text")
             w.put(rr, 11, f'=IF(J{rr}>=0,"SURPLUS","SHORTFALL")', "formula")
             ctx.rec("ILST buffer", f"{s}: net stressed need", "252.35(b)", A("ILST", "H", rr), float(e["need"]))
             ctx.rec("ILST buffer", f"{s}: surplus", "252.35(b)", A("ILST", "J", rr), float(e["surplus"]))
@@ -593,10 +621,10 @@ def sheet_ilst(ctx: Ctx, blocks: dict[tuple[str, str], tuple[int, int]]) -> None
         cfg = cfg.copy()
         cfg["path"] = cfg["path"].astype(str).str.replace(r"^.*/config/", "config/", regex=True)
         r = df_table(w, r, 1, cfg)
-    w.widths([52, 30, 18, 18, 18, 18, 18, 18, 18, 18, 14, 12])
+    w.widths([52, 30, 18, 18, 18, 18, 18, 18, 22, 18, 14, 12, 18, 18, 18, 18, 18])
     ws.freeze_panes = "C5"
     print_setup(ws)
-    ws.print_area = f"A1:L{ws.max_row}"
+    ws.print_area = f"A1:Q{ws.max_row}"
     protect(ws)
 
 
@@ -833,6 +861,30 @@ def ic01_evidence(inp) -> tuple[str, str]:
             "The control is not evidenced until the change is logged and signed off."), "warn"
 
 
+def status_detail(T: dict[str, pd.DataFrame], as_of: str) -> pd.DataFrame:
+    """One row per indicator for the as-of date: capped and raw status, use-limit flag, breach type, governed status, CFP trigger, override note.
+
+    Why: counsel register Q-061 and Q-062 (Decisions D-142, D-143) and Q-067
+    (D-158): a reader must see the breach type beside the state, whether a BREACH
+    is a CFP trigger, any override note, and the status before the deposit-baseline
+    use limit capped it (Decision D-137).
+    Inputs: the report tables and the date. Output: a DataFrame (a table of rows
+    and columns, from the pandas library); empty when the EWS history is missing.
+    Example: EWI-11 on 2026-12-01 shows status AMBER, raw status RED, use limit applied True.
+    """
+    sh = T.get("ews_status_history")
+    if sh is None or sh.empty:
+        return pd.DataFrame()
+    cols = [c for c in ["indicator_id", "name", "status", "status_raw", "use_limit_applied", "breach_type", "consecutive_actual_breach_days",
+                        "cfp_trigger_excluded"] if c in sh.columns]
+    d = sh[sh["date"] == as_of][cols].copy()
+    gv = T.get("governed_status_history")
+    if gv is not None and not gv.empty:
+        g = gv[gv["date"] == as_of][[c for c in ["indicator_id", "governed_status", "cfp_trigger", "override_note"] if c in gv.columns]]
+        d = d.merge(g, on="indicator_id", how="left")
+    return d.reset_index(drop=True)
+
+
 def sheet_review(ctx: Ctx) -> None:
     """Write the Review tab: queue for the as-of date and the sign-off log (synthetic examples labelled)."""
     inp = ctx.inp
@@ -916,6 +968,38 @@ def sheet_review(ctx: Ctx) -> None:
         w.put(r, 4, "=0", "formula", F_INT)
     ctx.names["OPEN_REVIEW_ITEMS"] = A("Review", "D", r)
     r += 2
+    # ---- status detail (Q-061, Q-062, Q-067; Decision D-137)
+    w.section(r, "B2. Status detail for the as-of date: breach type beside the overall state; CFP trigger and override note beside the governed status; "
+                 "status before the deposit-baseline use limit", 14)
+    r += 1
+    ov = T["ews_overall_history"]
+    o = ov[ov["date"] == inp.as_of].iloc[0].to_dict() if not ov.empty and (ov["date"] == inp.as_of).any() else {}
+    w.header(r, 1, ["Overall EWS state", "Breach type", "Escalation tier", "Notify (engine text)", "Authority"])
+    r += 1
+    for j, k in enumerate(("overall_state", "breach_type", "escalation_tier", "notify", "authority")):
+        w.put(r, 1 + j, _f(o.get(k)), "engine", wrap=k in ("notify", "authority"))
+    status_colours(ws, f"A{r}")
+    ws.row_dimensions[r].height = 30
+    r += 1
+    w.put(r, 1, "Breach type blank: the overall state is not BREACH. Types (D-143): ACTUAL_BREACH carries the notification obligation; PROJECTED_BREACH and "
+                "PROJECTED_BREACH_STRESS give no 249.40(a) notification. The notify text is the engine's, never a fixed label.", "note")
+    r += 2
+    sd = status_detail(T, inp.as_of)
+    if sd.empty:
+        w.put(r, 1, "No indicator status history for this date.", "note")
+        r += 2
+    else:
+        hdr = {"indicator_id": "Indicator", "name": "Name", "status": "Computed status (after the use limit)", "status_raw": "Status before the use limit",
+               "use_limit_applied": "Use limit applied", "breach_type": "Breach type", "consecutive_actual_breach_days": "Consecutive actual breach days",
+               "cfp_trigger_excluded": "Excluded from CFP trigger (use limit)", "governed_status": "Governed status", "cfp_trigger": "CFP trigger",
+               "override_note": "Override note"}
+        s0 = r + 1
+        r = df_table(w, r, 1, sd, headers=hdr, wrap_cols=("name", "override_note"))
+        status_colours(ws, f"C{s0}:D{r}")
+        if "governed_status" in sd.columns:
+            gc = get_column_letter(list(sd.columns).index("governed_status") + 1)
+            status_colours(ws, f"{gc}{s0}:{gc}{r}")
+        r += 2
     # ---- explanations
     w.section(r, "C. Explanations for the as-of date (label state, drafter, C3 check results; drafts never change numbers or statuses)", 14)
     r += 1
@@ -1025,7 +1109,8 @@ def sheet_issues(ctx: Ctx) -> None:
     w = Writer(ws)
     w.title("Issues - risk issue register, validation findings and interim controls",
             "Source: docs/issues_log.csv, the Model Validation Summary Report and docs/interim_controls.csv.",
-            f"Internal finding {FINDING_ID} is OPEN and blocks production sign-off until the validation code base is structurally separated.")
+            f"Internal finding {FINDING_ID} is OPEN and blocks production sign-off until the validation code base is structurally separated; "
+            f"{registers.ENTITY_FINDING_ID} (consolidated-only dataset) is a standing OPEN finding.")
     r = 5
     w.put(r, 1, SIGN_OFF_BANNER, "warn", wrap=True)
     ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=8)
@@ -1037,6 +1122,14 @@ def sheet_issues(ctx: Ctx) -> None:
     ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=8)
     ws.row_dimensions[r].height = 36
     ctx.refs["issues_finding"] = A("Issues", "A", r)
+    r += 2
+    # FND-02 beside FND-01 (counsel register Q-001, owner option 1, Decision D-156; banner: D-138).
+    w.section(r, f"OPEN INTERNAL FINDING {registers.ENTITY_FINDING_ID}: {registers.ENTITY_FINDING_TITLE}", 8)
+    r += 1
+    w.put(r, 1, registers.ENTITY_FINDING_TEXT + " Status: OPEN (standing) - until the reporting-entity dimension is built (Q-001 option 3).", "warn", wrap=True)
+    ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=8)
+    ws.row_dimensions[r].height = 64
+    ctx.refs["issues_entity_finding"] = A("Issues", "A", r)
     r += 2
     w.section(r, "1. Risk issue register", 12)
     r += 1
@@ -1300,6 +1393,7 @@ def sheet_dashboard(ctx: Ctx) -> None:
     w.header(r, 1, ["Measure", "Value", "Reference / target", "Status", "Source"])
     head = [
         ("Overall EWS state", o["overall_state"] if o is not None else None, f"tier {int(o['escalation_tier'])}" if o is not None else None, None, "engine (ews_overall)", "engine"),
+        ("Overall state: breach type", _f(o.get("breach_type")) if o is not None else None, None, None, "engine (ews_overall); blank = not BREACH (D-143)", "engine"),
         ("Escalation: notify", o["notify"] if o is not None else None, None, None, "engine", "engine"),
         ("LCR", "=LCR", "=LCR_TARGET", '=IF(ISNUMBER(B{r}),IF(B{r}<1,"BREACH",IF(B{r}<C{r},"BELOW TARGET","OK")),"n/a")', "LCR tab (formula)", "link"),
         ("NSFR", "=NSFR", "=NSFR_TARGET", '=IF(ISNUMBER(B{r}),IF(B{r}<1,"BREACH",IF(B{r}<C{r},"BELOW TARGET","OK")),"n/a")', "NSFR tab (formula)", "link"),
@@ -1391,8 +1485,12 @@ def sheet_dashboard(ctx: Ctx) -> None:
     # ---- indicators
     w.section(r, "Early-warning indicators (thresholds ILLUSTRATIVE - UNCALIBRATED)", 9)
     r += 1
-    w.header(r, 1, ["Indicator", "Name", "Value", "Computed status", "Governed status", "Rule fired", "Top driver", "Review state", "Category"])
+    w.header(r, 1, ["Indicator", "Name", "Value", "Computed status", "Governed status", "Rule fired", "Top driver", "Review state", "Category",
+                    "Status before the use limit", "Use limit applied", "Breach type", "CFP trigger", "Override note"])
     dash = T["ews_dashboard"]
+    # Q-061, Q-062, Q-067 (Decision D-137): breach type, CFP trigger, override note and the status before the use limit.
+    sd = status_detail(T, inp.as_of)
+    sdi = sd.set_index("indicator_id").to_dict("index") if not sd.empty else {}
     i0 = r + 1
     for i, d in enumerate(dash.to_dict("records")):
         rr = i0 + i
@@ -1405,12 +1503,18 @@ def sheet_dashboard(ctx: Ctx) -> None:
         w.put(rr, 7, _f(d["top_driver"]), "engine")
         w.put(rr, 8, _f(d["review_state"]), "engine")
         w.put(rr, 9, d["category"])
+        x = sdi.get(d["indicator_id"], {})
+        w.put(rr, 10, _f(x.get("status_raw")), "engine")
+        w.put(rr, 11, _f(x.get("use_limit_applied")), "engine")
+        w.put(rr, 12, _f(x.get("breach_type")), "engine")
+        w.put(rr, 13, _f(x.get("cfp_trigger")), "engine")
+        w.put(rr, 14, _f(x.get("override_note")), "engine", wrap=True)
     i1 = i0 + len(dash) - 1
-    status_colours(ws, f"D{i0}:E{i1}")
-    w.widths([44, 34, 16, 15, 15, 46, 26, 15, 22])
+    status_colours(ws, f"D{i0}:E{i1} J{i0}:J{i1}")
+    w.widths([44, 34, 16, 15, 15, 46, 26, 15, 22, 15, 12, 18, 12, 30])
     ws.freeze_panes = "A5"
     print_setup(ws)
-    ws.print_area = f"A1:I{i1}"
+    ws.print_area = f"A1:N{i1}"
     protect(ws)
 
 

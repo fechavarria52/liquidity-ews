@@ -333,6 +333,20 @@ def status_colours(ws: Worksheet, rng: str) -> None:
     pass_fail(ws, rng)
 
 
+def word_fills(ws: Worksheet, rng: str, words: dict[str, tuple[str, str]]) -> None:
+    """Conditional fills for any status words in a range, each word with its own (fill, font) colors.
+
+    Why: the limit statuses (for example "PLACEHOLDER: not approved" or
+    "NOT TESTED: no issuer data") are not EWS words, so :func:`status_colours`
+    does not color them; a status that is not a pass must never look like one
+    (Decision D-134).
+    Example: ``{"BREACH": ("7F0000", "FFFFFF")}`` paints BREACH white on dark red.
+    """
+    for word, (bg, fg) in words.items():
+        ws.conditional_formatting.add(rng, CellIsRule(operator="equal", formula=[f'"{word}"'], fill=cf_fill(bg),
+                                                      font=Font(name=FONT, color=fg, bold=True)))
+
+
 def pass_fail(ws: Worksheet, rng: str) -> None:
     """Add conditional colours to a range: green for PASS, red for FAIL."""
     ws.conditional_formatting.add(rng, CellIsRule(operator="equal", formula=['"PASS"'], fill=PASS_FILL, font=Font(name=FONT, color="006100", bold=True)))
@@ -355,4 +369,4 @@ def print_setup(ws: Worksheet, landscape: bool = True, title_rows: str | None = 
         ws.print_title_rows = title_rows
 
 
-__all__ = ["Writer", "df_table", "protect", "status_colours", "pass_fail", "cf_fill", "print_setup", "LEGEND", "KINDS", "FormulaRule", "get_column_letter"]
+__all__ = ["Writer", "df_table", "protect", "status_colours", "word_fills", "pass_fail", "cf_fill", "print_setup", "LEGEND", "KINDS", "FormulaRule", "get_column_letter"]
