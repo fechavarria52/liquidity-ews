@@ -240,8 +240,13 @@ ISSUES: list[dict[str, str]] = [
      "target_date": "placeholder; at once if a CB-1-Q asset is acquired", "compensating_controls": "Standing info finding BUFFER_CB1Q_NON_EXEMPT on every ILST run",
      "linked_inventory": "MI-08"},
 ]
+# Decision D-181 (Felix, 2026-12-17, "accurate for now"): he is the interim owner of these issues until
+# roles are assigned. Status, target dates and every other field are unchanged. ISS-11 keeps its own owner
+# (Controller, D-174), and ISS-12 was not in the list he approved, so it keeps the placeholder.
+INTERIM_ISSUE_OWNER = "Felix Echavarria"
+INTERIM_OWNED_ISSUES = ("FND-01", "FND-02", "ISS-02", "ISS-03", "ISS-04", "ISS-05", "ISS-06", "ISS-07", "ISS-08", "ISS-09", "ISS-10")
 for _r in ISSUES:
-    _r.setdefault("owner", OWNER)
+    _r.setdefault("owner", INTERIM_ISSUE_OWNER if _r["issue_id"] in INTERIM_OWNED_ISSUES else OWNER)
 
 INTERIM_CONTROLS = pd.DataFrame([{
     "control_id": INTERIM_CONTROL_ID, "label": INTERIM_CONTROL_LABEL, "description": INTERIM_CONTROL_TEXT, "linked_issue": "ISS-04", "linked_inventory": "MI-06",
