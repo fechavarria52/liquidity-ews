@@ -188,7 +188,7 @@ ISSUES: list[dict[str, str]] = [
                     "D-185); it is waiting for real data.", "source": "F-ILST-CAL",
      "status": "OPEN", "remediation_plan": "Calibrate to firm data and approved stress scenarios; CRO approval (252.35(a)(7)(ii)); re-validate.", "target_date": "placeholder: 2027-06-30",
      "compensating_controls": "Illustrative label on every ILST output; not used for buffer decisions", "linked_inventory": "MI-07; MI-08"},
-    {"issue_id": "ISS-03", "type": "Validation finding", "severity": "MEDIUM", "title": "Buffer sensitivity to deposit run-off",
+    {"issue_id": "ISS-03", "type": "Validation finding", "severity": "HIGH", "title": "Buffer sensitivity to deposit run-off",
      "description": "A +10% deposit run-off sensitivity turns the binding Reg YY buffer surplus into a shortfall and takes the LCR and the NSFR below 100% (validation of 2026-12-10: surplus 3,995 to -9 USD mn, LCR 96.4%, NSFR 99.4%; F-SENS-BUFFER-FLIP, F-SENS-LCR-100, F-SENS-NSFR-100). "
                     "Why this is still open: there are two ways to fix it. We can gain confidence in the deposit run-off rates by testing them "
                     "against the bank's real deposit history, or we can hold more liquid assets than the minimum so there is room to spare. "

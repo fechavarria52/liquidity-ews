@@ -44,3 +44,15 @@ def test_holdout_passes_when_later_data_are_no_worse():
     up_down = [100.0, 95.0] * 60
     ho = CD.holdout(_bal(up_down), estimation_days=60)
     assert set(ho.loc[ho["horizon_days"] == 1, "result"]) == {"PASS"}
+
+
+def test_modules_cover_deposits_wholesale_and_facilities():
+    """Proves that the demonstration fits exactly the three run-off curves Felix chose (Decision D-186)."""
+    assert CD.MODULES == ("deposit_decay", "wholesale_rollover", "facility_drawdown")
+    assert set(CD.MODULE_NAMES) == set(CD.MODULES)
+
+
+def test_curve_reading_holds_the_last_point():
+    """Proves that today's curve shown beside the fit reads the last point at or before each horizon."""
+    c = {7: 0.20, 30: 0.40}
+    assert [CD._curve_at(c, h) for h in (1, 7, 30, 90)] == [0.0, 0.20, 0.40, 0.40]

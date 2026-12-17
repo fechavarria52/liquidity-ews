@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import json
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -144,6 +145,9 @@ class WorkbookInputs:
     use_limit_decision: dict[str, Any] | None = None
     #: The buffer section of config/ilst/settings.yaml (need measure, governing value; D-140, D-141).
     ilst_buffer_settings: dict[str, Any] = field(default_factory=dict)
+    #: The demonstration calibration side report for the as-of date (balances, fitted curves, held-out test,
+    #: before / after, summary), read from data/reports/calibration_demo/<as_of>/ when it exists (Decision D-186).
+    calib_demo: dict[str, Any] = field(default_factory=dict)
 
 
 # ----------------------------------------------------------------------------- rules
@@ -469,6 +473,18 @@ def collect(as_of: str, config_path: Path | None = None, data_dir: Path | None =
     inp.use_limit = ews_status.use_limit_settings(ews_thresholds.load().settings)
     inp.use_limit_decision = log.last("MODEL_USE_DECISION")
     inp.ilst_buffer_settings = dict(ilst_schema.load_config().settings.data.get("buffer") or {})
+    # Step: the demonstration calibration (D-185) is shown inside the EUC (D-186). It is a stored engine
+    # result like the ILST tables: written by `ilst-calibrate-demo`, read here, never computed by the workbook.
+    cdir = data / "reports" / "calibration_demo" / as_of
+    if (cdir / "summary.json").exists():
+        inp.calib_demo = {"summary": json.loads((cdir / "summary.json").read_text())}
+        for name in ("fitted_curves", "holdout_test", "before_after", "current_curves"):
+            df = _csv(cdir / f"{name}.csv")
+            if df is not None:
+                inp.calib_demo[name] = df
+        # One balance history per module (deposits, wholesale funding, committed facilities; D-186).
+        inp.calib_demo["balances"] = {m: df for m in inp.calib_demo["summary"].get("modules", [])
+                                      if (df := _csv(cdir / f"balances_{m}.csv")) is not None}
     if with_sources:
         # Traceability below the record (Decision D-116): the source rows and the Python tie-out.
         from .. import sources as src_mod

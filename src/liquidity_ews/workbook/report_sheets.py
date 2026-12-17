@@ -16,6 +16,7 @@ is reconciled to the engine.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import math
 from typing import Any
@@ -30,7 +31,7 @@ from .. import reference_data
 from ..controls import registers
 from .tab_names import DISPLAY_NAMES, SHEET_ORDER  # numbered tab names and tab order (D-128)
 from .calc_sheets import BCL_EXCLUSION_NOTE, A, Ctx, rng
-from .styles import (FONT, cf_fill, F_INT, F_PCT, F_SCI, F_USD, LEGEND, Writer, df_table, get_column_letter, pass_fail, print_setup, protect,
+from .styles import (FONT, cf_fill, F_DATE, F_INT, F_PCT, F_SCI, F_USD, LEGEND, Writer, df_table, get_column_letter, pass_fail, print_setup, protect,
                      status_colors)
 
 DISCLAIMERS = [
@@ -1656,6 +1657,210 @@ def _word_rule(word: str, bg: str, fg: str):
     return CellIsRule(operator="equal", formula=[f'"{word}"'], fill=cf_fill(bg), font=Font(name=FONT, bold=True, color=fg))
 
 
+def sheet_ilst_calibration_demo(ctx: Ctx) -> None:
+    """Write ILST_Calib: the demonstration calibration of three run-off curves, worked out by formula from the balance history.
+
+    Why: Felix wants the calibration shown end to end inside the EUC, not in a
+    separate report, for deposits, wholesale funding and committed facilities
+    (Decision D-186, building on D-185). A reviewer can follow each step: daily
+    balances (engine values), the share of each balance gone 1, 7, 30 and 90
+    days later, the worst share in the first part of the history (the fitted
+    curve), the test on the later part, and the effect on the stress test.
+    Synthetic data only, labeled as a demonstration.
+    Inputs: ``ctx.inp.calib_demo`` (the stored side report). Output: the tab,
+    plus Reconciliation rows tying each formula result to the engine.
+    Example: if the "financial" deposit balance falls from 22,000 to 16,298
+    over 30 days, that start date's 30-day run-off is 1 - 16,298 / 22,000 = 25.9%.
+    """
+    cd = ctx.inp.calib_demo
+    bals = cd.get("balances") or {}
+    if not cd or not bals:
+        return
+    from ..ilst.calibration_demo import FIT_HORIZONS, MODULE_NAMES
+
+    summ = cd["summary"]
+    label = summ.get("label", "demonstration calibration on synthetic data")
+    mods = [m for m in summ.get("modules", []) if m in bals]
+    groups = {m: [c for c in bals[m].columns if c not in ("date", "label")] for m in mods}
+    hz = list(FIT_HORIZONS)
+    nh = len(hz)
+    est = int(summ["estimation_days"])
+    n = len(bals[mods[0]])
+    ba = cd.get("before_after")
+    S = "ILST_Calib"
+    ws = ctx.wb.create_sheet(S)
+    w = Writer(ws)
+    L = get_column_letter
+    names = {m: MODULE_NAMES.get(m, m) for m in mods}
+    w.title(f"ILST Calibration Demo - run-off curves fitted on the history, as of {ctx.inp.as_of} ({label.upper()})",
+            "How to read it: section 4 holds each group's daily balance (engine, purple; for committed lines the undrawn amount) and, by formula, the share gone "
+            "1, 7, 30 and 90 days later. Section 2 takes the worst share in the first part of the history as the fitted curve and tests it on the later part. "
+            "Section 3 shows what the curves fitted on all days would do to the stress test (engine values: Excel cannot rerun the stress test).",
+            "This is a demonstration on synthetic data (Decisions D-185, D-186). It shows the method working end to end; it does not show that the curves fit a real bank. "
+            "The stress-test settings are NOT changed: the ILST tabs still use today's curves. ISS-02 stays open until real data is loaded. For wholesale funding, a fall "
+            "in the balance stands in for funding not rolled over; a real calibration would follow each maturing trade.")
+
+    # Plan every row first, so sections 1 to 3 can point at the daily tables in section 4.
+    r_set = 5
+    r_fit = {}
+    r = r_set + 5 + len(mods) + 1
+    for m in mods:
+        r_fit[m] = r
+        r += 3 + len(groups[m]) + 2
+    r_ba = r
+    r += 3 + (len(ba) if ba is not None else 0) + 2
+    r_day = {}
+    for m in mods:
+        r_day[m] = r
+        r += 2 + n + 2
+    span = {m: (r_day[m] + 2, r_day[m] + 1 + n) for m in mods}
+
+    def c_end(m: str, k: int) -> int:
+        """Column of the end-row helper for module m and horizon number k."""
+        return 3 + len(groups[m]) + k * (len(groups[m]) + 1)
+
+    def c_run(m: str, k: int, g: int) -> int:
+        """Column of the run-off share for module m, horizon number k and group number g."""
+        return c_end(m, k) + 1 + g
+
+    def col(m: str, c: int) -> str:
+        """Absolute range of one column of module m's daily table."""
+        return rng(S, L(c), *span[m])
+
+    # Section 1: the settings of the demonstration and the tie-out of the balances.
+    w.section(r_set, "1. Settings of the demonstration", 4)
+    w.put(r_set + 1, 1, "First part of the history used to fit (days)", "label")
+    w.put(r_set + 1, 2, est, "engine", F_INT)
+    w.put(r_set + 1, 3, "The same split as the held-out test of the deposit forecast (D-173).", "note")
+    w.put(r_set + 2, 1, "Days in the history", "label")
+    w.put(r_set + 2, 2, f"=COUNT({col(mods[0], 2)})", "formula", F_INT)
+    w.put(r_set + 3, 1, "Scenario whose groups are fitted", "label")
+    w.put(r_set + 3, 2, "IDIOSYNCRATIC", "engine")
+    EST, N = A(S, "B", r_set + 1), A(S, "B", r_set + 2)
+    ctx.rec("ILST calibration demo", "Days in the history", "D-186", N, int(summ["dates"]), "count")
+    w.put(r_set + 4, 1, "Sum of all daily balances (tie-out to the engine, USD mn)", "label", bold=True)
+    for i, m in enumerate(mods):
+        rr = r_set + 5 + i
+        g0, g1 = 3, 2 + len(groups[m])
+        w.put(rr, 1, names[m], "label")
+        w.put(rr, 2, f"=SUM({S}!${L(g0)}${span[m][0]}:${L(g1)}${span[m][1]})", "formula", F_USD)
+        ctx.rec("ILST calibration demo", f"Sum of daily balances: {names[m]}", "D-186", A(S, "B", rr),
+                float(bals[m][groups[m]].to_numpy(float).sum()), "usd")
+
+    cur = cd.get("current_curves")
+    fitted = cd.get("fitted_curves")
+    ho = cd.get("holdout_test")
+    # Section 2: per module, today's curve, the fitted curve, the worst later run-off and the PASS / FAIL test.
+    for mi, m in enumerate(mods):
+        r0 = r_fit[m]
+        G = groups[m]
+        w.section(r0, f"2{'abc'[mi]}. {names[m]}: fitted curve (worst run-off in the first part), the test on the later part, "
+                      f"and the curve fitted on all days (used in section 3)", 1 + 5 * nh)
+        w.header(r0 + 1, 1, ["Group"] + [f"Today {h}d" for h in hz] + [f"Fitted first part {h}d" for h in hz] +
+                 [f"Worst later {h}d" for h in hz] + [f"Test {h}d" for h in hz] + [f"Fitted all days {h}d" for h in hz])
+        ws.row_dimensions[r0 + 1].height = 30
+        cm = cur[(cur["scenario"] == "IDIOSYNCRATIC") & (cur["module"] == m)].set_index("segment") if cur is not None else None
+        fm = fitted[fitted["module"] == m].set_index("segment") if fitted is not None else None
+        hm = ho[ho["module"] == m].set_index(["segment", "horizon_days"]) if ho is not None else None
+        rows_ = col(m, 1)
+        for g, name in enumerate(G):
+            r = r0 + 2 + g
+            w.put(r, 1, name)
+            for k, h in enumerate(hz):
+                today = cm.loc[name, f"d{h}"] if cm is not None and name in cm.index else None
+                w.put(r, 2 + k, float(today) if today is not None and pd.notna(today) else None, "engine", F_PCT)
+                run, end = col(m, c_run(m, k, g)), col(m, c_end(m, k))
+                # Step: the worst share gone whose end date is still inside the first part (the fit never sees later data).
+                raw = f"SUMPRODUCT(MAX(({end}<={EST})*{run}))"
+                # Step: a longer horizon can never lose less, so take the running maximum across horizons.
+                w.put(r, 2 + nh + k, f"={raw}" if k == 0 else f"=MAX({raw},{L(1 + nh + k)}{r})", "formula", F_PCT)
+                # Step: the worst share gone for start dates in the later part, which the fit never saw.
+                w.put(r, 2 + 2 * nh + k, f"=SUMPRODUCT(MAX(({rows_}>{EST})*{run}))", "formula", F_PCT)
+                # Step: PASS if no later drop beat the fitted curve (the engine allows 1E-12 for rounding).
+                fc, wc = f"{L(2 + nh + k)}{r}", f"{L(2 + 2 * nh + k)}{r}"
+                w.put(r, 2 + 3 * nh + k, f'=IF(COUNTIFS({rows_},">"&{EST},{end},"<="&{N})=0,"NOT TESTED",'
+                                         f'IF({wc}<={fc}+1E-12,"PASS","FAIL"))', "formula")
+                # Step: the same fit on every day of the history: the curve section 3 feeds to the stress test.
+                full = f"SUMPRODUCT(MAX(({end}<={N})*{run}))"
+                w.put(r, 2 + 4 * nh + k, f"={full}" if k == 0 else f"=MAX({full},{L(1 + 4 * nh + k)}{r})", "formula", F_PCT)
+                if hm is not None and (name, h) in hm.index:
+                    ctx.rec("ILST calibration demo", f"Fitted first part {names[m]}, {name}, {h}d", "D-186", A(S, L(2 + nh + k), r),
+                            float(hm.loc[(name, h), "fitted_share"]), "ratio")
+                if fm is not None and name in fm.index:
+                    ctx.rec("ILST calibration demo", f"Fitted all days {names[m]}, {name}, {h}d", "D-186", A(S, L(2 + 4 * nh + k), r),
+                            float(fm.loc[name, str(h)]), "ratio")
+                if hm is not None and (name, h) in hm.index and pd.notna(hm.loc[(name, h), "worst_later_share"]):
+                    ctx.rec("ILST calibration demo", f"Worst later {names[m]}, {name}, {h}d", "D-186", A(S, L(2 + 2 * nh + k), r),
+                            float(hm.loc[(name, h), "worst_later_share"]), "ratio")
+        t0, t1 = f"{L(2 + 3 * nh)}{r0 + 2}", f"{L(1 + 4 * nh)}{r0 + 1 + len(G)}"
+        pass_fail(ws, f"{t0}:{t1}")
+        r = r0 + 2 + len(G)
+        w.put(r, 1, "Tests failed / tests run", "label", bold=True)
+        w.put(r, 2, f'=COUNTIF({t0}:{t1},"FAIL")', "formula", F_INT)
+        w.put(r, 3, f'=COUNTIF({t0}:{t1},"FAIL")+COUNTIF({t0}:{t1},"PASS")', "formula", F_INT)
+        pm = (summ.get("per_module") or {}).get(m)
+        if pm:
+            ctx.rec("ILST calibration demo", f"Held-out tests failed: {names[m]}", "D-186", A(S, "B", r), int(pm["failures"]), "count")
+            ctx.rec("ILST calibration demo", f"Held-out tests run: {names[m]}", "D-186", A(S, "C", r), int(pm["checks"]), "count")
+    w.put(r + 1, 1, "Most tests fail: the stress episode sits in the later part, so curves fitted on the calm first part under-predict it. Reported as it is.", "note")
+
+    # Section 3: what the fitted curves would do to the stress test (engine values; PRE management actions).
+    w.section(r_ba, "3. Stress test with today's curves and with the fitted curves (before management actions; engine values, USD mn)", 7)
+    w.header(r_ba + 1, 1, ["Curves used", "Scenario", "Survival days", "30-day need", "Buffer", "Surplus", "Change in surplus vs today"])
+    ws.row_dimensions[r_ba + 1].height = 30
+    if ba is not None:
+        today_row = {}
+        for i, rec in enumerate(ba.to_dict("records")):
+            r = r_ba + 2 + i
+            used = "today's curves" if rec["applied"] == "today" else ("all three fitted" if rec["applied"] == "all three"
+                                                                        else f"fitted: {names.get(rec['applied'], rec['applied'])}")
+            w.put(r, 1, used)
+            w.put(r, 2, rec["scenario"])
+            sv = str(rec["survival_pre"])
+            sv = int(sv) if sv.isdigit() else sv
+            w.put(r, 3, sv, "engine", F_INT)
+            for j, key in enumerate(("net_stressed_need_30d", "buffer", "surplus")):
+                w.put(r, 4 + j, float(rec[key]), "engine", F_USD)
+                ctx.rec("ILST calibration demo", f"{used}, {rec['scenario']}: {key}", "D-186", A(S, L(4 + j), r), float(rec[key]), "usd")
+            ctx.rec("ILST calibration demo", f"{used}, {rec['scenario']}: survival days", "D-186", A(S, "C", r), sv,
+                    "text" if isinstance(sv, str) else "count")
+            if rec["applied"] == "today":
+                today_row[rec["scenario"]] = r
+            base = today_row.get(rec["scenario"])
+            w.put(r, 7, f"=F{r}-F{base}" if base else "=0", "formula", F_USD)
+
+    # Section 4: the daily tables. Balances are engine values; every run-off share is a formula.
+    for mi, m in enumerate(mods):
+        G = groups[m]
+        last = c_run(m, nh - 1, len(G) - 1)
+        w.section(r_day[m], f"4{'abc'[mi]}. {names[m]}: daily balance of each group (engine, USD mn) and the share gone h days later (formula), {n} days", last)
+        hdr = ["Row", "Date"] + [f"{g} balance" for g in G]
+        for h in hz:
+            hdr += [f"End row {h}d"] + [f"{g} gone {h}d" for g in G]
+        w.header(r_day[m] + 1, 1, hdr)
+        ws.row_dimensions[r_day[m] + 1].height = 54
+        d0 = span[m][0]
+        for i, rec in enumerate(bals[m].to_dict("records")):
+            r = d0 + i
+            w.put(r, 1, f"=ROW()-{d0 - 1}", "formula", F_INT)
+            w.put(r, 2, dt.date.fromisoformat(str(rec["date"])), "engine", F_DATE)
+            for g, name in enumerate(G):
+                w.put(r, 3 + g, float(rec[name]), "engine", F_USD)
+            for k, h in enumerate(hz):
+                # Step: the first date at least h calendar days later (its row number); past the last date means "no end".
+                w.put(r, c_end(m, k), f'=COUNTIF({col(m, 2)},"<"&(B{r}+{h}))+1', "formula", F_INT)
+                e = f"{L(c_end(m, k))}{r}"
+                for g in range(len(G)):
+                    b = f"{L(3 + g)}{r}"
+                    # Step: the share gone = 1 - balance at the end / balance at the start; a rise counts as zero.
+                    w.put(r, c_run(m, k, g), f"=IF(OR({e}>{N},{b}=0),0,MAX(0,1-INDEX({col(m, 3 + g)},{e})/{b}))", "formula", F_PCT)
+    widest = max(c_run(m, nh - 1, len(groups[m]) - 1) for m in mods)
+    w.widths([34, 12] + [12] * (widest - 2))
+    ws.freeze_panes = "C5"
+    print_setup(ws)
+    protect(ws)
+
+
 def build_reports(ctx: Ctx) -> None:
     """Write all report tabs in order."""
     sheet_ratio_history(ctx)
@@ -1663,6 +1868,7 @@ def build_reports(ctx: Ctx) -> None:
     if "ilst_daily" in ctx.inp.ilst:
         blocks = sheet_ilst_daily(ctx)
         sheet_ilst(ctx, blocks)
+    sheet_ilst_calibration_demo(ctx)
     sheet_indicators(ctx)
     sheet_indicator_history(ctx)
     sheet_review(ctx)

@@ -189,7 +189,7 @@ def cmd_ilst_calibrate_demo(args: argparse.Namespace) -> int:
     print(f"written to {out}; config/ilst unchanged")
     audit = c._audit(args, data)
     audit.record_engine_run("ilst-calibrate-demo", as_of, None, {}, sha256_text((out / "summary.json").read_bytes()), actor=args.actor,
-                            details={"label": CD.LABEL, "decision_id": "D-185", "holdout_failures": res["holdout_failures"],
+                            details={"label": CD.LABEL, "decision_id": "D-185; D-186", "modules": list(CD.MODULES), "holdout_failures": res["holdout_failures"],
                                      "run_date_utc": dt.datetime.now(dt.timezone.utc).date().isoformat()})
     return 0
 
