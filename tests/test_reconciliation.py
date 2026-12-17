@@ -287,17 +287,16 @@ def test_front_office_flag_splits_reconcile_independently(firm):
     assert any(r["measure"] == "multifamily line by risk weight" and r["status"] == "FAIL" for r in ck2.rows)
 
 
-def test_history_reads_the_front_office_and_falls_back_without_the_columns(generated, firm):
-    """Proves that history.compute_date reaches the front office of a generated date by the D-160 route and, as the columns are not there yet, weights retail O.D.15 at 50% with the reason stated (D-171)."""
+def test_history_reads_the_front_office_flags_of_a_generated_date(generated, firm):
+    """Proves that history.compute_date reaches the front office of a generated date by the D-160 route and uses its two flag columns, now written by the generator (D-166, D-171); the fallback without the columns is proved in test_nsfr.py."""
     from liquidity_ews import history, nsfr_flags
 
     data, man = generated
     d = man["snapshots"][-1]["date"]
     fo = nsfr_flags.load(data, d)
-    assert fo.available and not fo.has(nsfr_flags.PAYEE_COLUMN) and not fo.has(nsfr_flags.FAMILY_COLUMN)
+    assert fo.available and fo.has(nsfr_flags.PAYEE_COLUMN) and fo.has(nsfr_flags.FAMILY_COLUMN)
     r = history.compute_date(data, firm, d)
-    f = {x.code: x for x in r.nsfr.findings}
-    assert "no identified_retail_payee column" in f["OD15_PAYEE_NOT_IDENTIFIED"].message
-    assert f["ONE_TO_FOUR_FAMILY_NOT_TESTED"].message.startswith("NOT TESTED")
+    msgs = " ".join(x.message for x in r.nsfr.findings)
+    assert "no identified_retail_payee column" not in msgs
     rc = R.reconcile_date(data, firm, d, r)
     assert rc.passed
