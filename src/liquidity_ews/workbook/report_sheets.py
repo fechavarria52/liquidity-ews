@@ -647,8 +647,9 @@ def sheet_indicators(ctx: Ctx) -> None:
     available, otherwise NOT_PROVIDED (manual input) or N/A.
     Layout: section 1 the indicators, 2 the threshold rules with a "fires?"
     formula each, 3 the metric values (LCR and NSFR linked to their formula
-    tabs, the rest pasted engine values), 4 the full driver attribution and
-    5 a check that each attribution adds up to its total change.
+    tabs, the rest pasted engine values), 4 the full driver attribution,
+    5 a check that each attribution adds up to its total change and 6 a driver
+    summary of the flagged indicators, read by formula from section 4 (D-179).
     """
     from ..ews.thresholds import load as load_thresholds
 
@@ -691,6 +692,13 @@ def sheet_indicators(ctx: Ctx) -> None:
     groups = at[["indicator_id", "lag", "dimension"]].drop_duplicates().reset_index(drop=True) if not at.empty else at
     c_h = a1 + 3
     c0, c1 = c_h + 1, c_h + max(len(groups), 1)
+    # Section 6 (D-179): one row per flagged indicator (status not GREEN, N/A or NOT_PROVIDED) and lag.
+    flagged = [x for x in dash["indicator_id"] if str(dash.set_index("indicator_id").loc[x, "computed_status"]) not in ("GREEN", "N/A", "NOT_PROVIDED", "nan")]
+    pairs = (at[at["indicator_id"].isin(flagged)][["indicator_id", "lag"]].drop_duplicates()
+             .assign(o=lambda x: x["indicator_id"].map({k: i for i, k in enumerate(flagged)})).sort_values(["o", "lag"]).reset_index(drop=True)
+             if not at.empty else at)
+    s_h = c1 + 5
+    s0, s1 = s_h + 1, s_h + max(len(pairs), 1)
     m_ind, m_met, m_val, m_use = rng(S, "A", m0, m1), rng(S, "B", m0, m1), rng(S, "E", m0, m1), rng(S, "G", m0, m1)
     t_ind, t_met, t_sev = rng(S, "A", th0, th1), rng(S, "E", th0, th1), rng(S, "O", th0, th1)
     i_ind, i_avail = rng(S, "A", r0, r1), rng(S, "W", r0, r1)
@@ -790,6 +798,10 @@ def sheet_indicators(ctx: Ctx) -> None:
     cols = ["indicator_id", "lag", "compare_date", "dimension", "group", "rank", "contribution", "share_of_change", "total_change", "base_value", "prior_base_value"]
     if not at.empty:
         df_table(w, a_h, 1, at[cols], formats={"contribution": "0.000000", "share_of_change": F_PCT, "total_change": "0.000000", "base_value": "0.0000", "prior_base_value": "0.0000"})
+        # Column L: a lookup key (indicator|lag|dimension|rank) that the driver summary of section 6 matches on (D-179).
+        w.header(a_h, 12, ["Key (formula)"])
+        for rr in range(a0, a1 + 1):
+            w.put(rr, 12, f'=$A{rr}&"|"&$B{rr}&"|"&$D{rr}&"|"&$F{rr}', "formula")
     # ---- 5. attribution check: contributions add up to the total change
     w.section(c_h - 1, "5. Attribution check: the contributions of each indicator, lag and dimension add up to its total change", 7)
     w.header(c_h, 1, ["Indicator", "Lag", "Dimension", "Sum of contributions", "Total change (engine)", "Difference", "Check", "Kind"])
@@ -811,6 +823,64 @@ def sheet_indicators(ctx: Ctx) -> None:
     if len(groups):
         ctx.rec("Indicators", "Attribution groups whose contributions do not add up to the total change", "D-129",
                 f'COUNTIF({rng(S, "G", c0, c1)}, "FAIL")', 0, "count")
+    # ---- 6. driver summary of the flagged indicators (D-179): every cell a lookup into sections 1 and 4
+    w.section(s_h - 3, "6. Driver summary of the flagged indicators: the two largest contributions by table, product and counterparty (formulas over section 4)", 21)
+    w.put(s_h - 2, 1, "Attribution compares the as-of date with 1 and 5 business days back only, so a longer trend (for example EWI-04's 20-day NSFR change) is not fully "
+                      "explained here. For an additive indicator the attribution explains the change in its attributed value (columns F to H), which can differ from "
+                      "the indicator's own value (EWI-20: the ILST buffer surplus in USD mn, not the survival days). Narrative text belongs in the reviewed "
+                      "explanation drafts (Review tab, D-106).", "note", wrap=True)
+    ws.merge_cells(start_row=s_h - 2, start_column=1, end_row=s_h - 2, end_column=14)
+    ws.row_dimensions[s_h - 2].height = 45
+    dims = ("table", "product", "counterparty")
+    hdr6 = ["Indicator", "Lag (business days)", "Computed status", "Indicator value today", "Compare date", "Attributed value today", "Attributed value on compare date",
+            "Total change"]
+    for dname in dims:
+        hdr6 += [f"{dname.capitalize()}: rank 1", "Contribution", f"{dname.capitalize()}: rank 2", "Contribution"]
+    hdr6 += ["Check: total = today - compare date"]
+    w.header(s_h, 1, hdr6)
+    ws.row_dimensions[s_h].height = 42
+    keys = rng(S, "L", a0, a1)
+    i_stat, i_val = rng(S, "I", r0, r1), rng(S, "G", r0, r1)
+
+    def att(col: str, rr: int, dim: str, rank: int, missing: str = '""') -> str:
+        """Formula text: one section 4 value for this row's indicator and lag, a dimension and a rank; ``missing`` when absent."""
+        return f'IFERROR(INDEX({rng(S, col, a0, a1)}, MATCH($A{rr}&"|"&$B{rr}&"|{dim}|{rank}", {keys}, 0)), {missing})'
+
+    for i, p in enumerate(pairs.to_dict("records") if len(pairs) else []):
+        rr = s0 + i
+        sub = at[(at["indicator_id"] == p["indicator_id"]) & (at["lag"] == p["lag"])]
+        kind = str(sub["kind"].iloc[0]) if "kind" in sub.columns else "ratio"
+        nf = "#,##0.000000"  # ratios and USD mn alike; some additive indicators are small shares (EWI-15)
+        w.put(rr, 1, p["indicator_id"])
+        w.put(rr, 2, int(p["lag"]), "label", F_INT)
+        w.put(rr, 3, f"=INDEX({i_stat}, MATCH($A{rr}, {i_ind}, 0))", "formula")
+        w.put(rr, 4, f"=INDEX({i_val}, MATCH($A{rr}, {i_ind}, 0))", "formula", "0.0000")
+        w.put(rr, 5, f"={att('C', rr, 'table', 1)}", "formula")
+        w.put(rr, 6, f"={att('J', rr, 'table', 1)}", "formula", nf)
+        w.put(rr, 7, f"={att('K', rr, 'table', 1)}", "formula", nf)
+        w.put(rr, 8, f"={att('I', rr, 'table', 1)}", "formula", nf)
+        c = 9
+        for dname in dims:
+            for rank in (1, 2):
+                w.put(rr, c, f"={att('E', rr, dname, rank)}", "formula", wrap=True)
+                w.put(rr, c + 1, f"={att('G', rr, dname, rank)}", "formula", nf)
+                # Step: the largest table contribution is reconciled to the engine row it reads (D-179).
+                if dname == "table" and rank == 1:
+                    top = sub[(sub["dimension"] == "table") & (sub["rank"] == 1)]
+                    if len(top):
+                        ctx.rec("Indicators", f"{p['indicator_id']} lag {int(p['lag'])}: largest table contribution (driver summary)", "D-179",
+                                A(S, get_column_letter(c + 1), rr), float(top["contribution"].iloc[0]), "ratio" if kind == "ratio" else "usd")
+                c += 2
+        # The total change is the attributed value today less the value on the compare date (engine identity).
+        tol = "TOL_RATIO" if kind == "ratio" else "TOL_USD"
+        w.put(rr, 21, f'=IF($H{rr}="", "", IF(ABS($F{rr}-$G{rr}-$H{rr})<={tol}, "PASS", "FAIL"))', "check")
+    if len(pairs):
+        status_colors(ws, f"C{s0}:C{s1}")
+        pass_fail(ws, f"U{s0}:U{s1}")
+        ctx.rec("Indicators", "Driver summary rows whose total change is not today less the compare date", "D-179",
+                f'COUNTIF({rng(S, "U", s0, s1)}, "FAIL")', 0, "count")
+    else:
+        w.put(s0, 1, "No flagged indicator has an attribution on this date.", "note")
     ctx.rec("Indicators", "Indicator statuses that differ from the engine", "D-99", f'COUNTIF({rng(S, "T", r0, r1)}, "FAIL")', 0, "count")
     ctx.rec("Indicators", "Metric values that differ from the engine", "D-129", f'COUNTIF({rng(S, "F", m0, m1)}, "FAIL")', 0, "count")
     w.widths([10, 30, 18, 44, 50, 18, 12, 12, 13, 13, 36, 22, 26, 26, 26, 26, 11, 11, 11, 14, 10, 12, 24])
