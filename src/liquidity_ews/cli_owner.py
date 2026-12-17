@@ -160,6 +160,40 @@ def cmd_baseline_use_limit(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ilst_calibrate_demo(args: argparse.Namespace) -> int:
+    """``ilst-calibrate-demo``: fit the ILST deposit run-off curves to the stored history, test them held-out, show before / after.
+
+    Why: owner's choice of 2026-12-17 (Decision D-185): show the calibration
+    method working end to end, labeled a demonstration on synthetic data. It
+    never changes config/ilst; it writes a side report and an ENGINE_RUN record.
+    """
+    import datetime as dt
+
+    from .controls.audit import sha256_text
+    from .ilst import calibration_demo as CD
+    from .report_tables import ROOT
+
+    c = _c()
+    data = c._data_dir(args)
+    man = storage.load_manifest(data)
+    dates = sorted(x["date"] if isinstance(x, dict) else str(x) for x in man["snapshots"])
+    as_of = args.date or dates[-1]
+    firm = load_firm_config(ROOT / "config" / "firm.yaml")
+    out = Path(args.out_dir) if args.out_dir else data / "reports" / "calibration_demo" / as_of
+    res = CD.run(data, as_of, firm, [d for d in dates if d <= as_of], out, args.estimation_days or CD.HOLDOUT_ESTIMATION_DAYS)
+    (out / "summary.json").write_text(json.dumps(res, indent=1))
+    ba = pd.read_csv(out / "before_after.csv")
+    print(f"{CD.LABEL.upper()} ({res['dates']} dates; fit on the first {res['estimation_days']}, test on the rest)")
+    print(f"held-out test: {res['holdout_failures']} of {res['holdout_checks']} checks FAIL. {res['conclusion']}")
+    print(ba.drop(columns=["label"]).round(1).to_string(index=False))
+    print(f"written to {out}; config/ilst unchanged")
+    audit = c._audit(args, data)
+    audit.record_engine_run("ilst-calibrate-demo", as_of, None, {}, sha256_text((out / "summary.json").read_bytes()), actor=args.actor,
+                            details={"label": CD.LABEL, "decision_id": "D-185", "holdout_failures": res["holdout_failures"],
+                                     "run_date_utc": dt.datetime.now(dt.timezone.utc).date().isoformat()})
+    return 0
+
+
 def add_parsers(sub, common) -> None:
     """Register the owner-decision commands and their options on the main parser (called from cli.build_parser)."""
     lm = sub.add_parser("limits", help="252.34(g) liquidity risk limits (config/limits.yaml): utilization, headroom, breaches; blank = PLACEHOLDER")
@@ -180,6 +214,13 @@ def add_parsers(sub, common) -> None:
     br.add_argument("--estimation-days", type=int, default=None, help="with --holdout: business days in the estimation window (default 150, RC.HOLDOUT_ESTIMATION_DAYS)")
     br.add_argument("--out-dir", type=Path, default=None, help="default <data>/results/baseline_recalibration/<label>[_holdout]")
     br.set_defaults(func=cmd_baseline_recalibrate)
+
+    cd = sub.add_parser("ilst-calibrate-demo", help="DEMONSTRATION calibration of the ILST deposit run-off curves on the stored (synthetic) history: held-out test and before / after; never changes config (D-185)")
+    common(cd)
+    cd.add_argument("--date", default=None, help="as-of date of the before / after run (default: the last stored date)")
+    cd.add_argument("--estimation-days", type=int, default=None, help="business days in the fitting window (default 150, as D-173)")
+    cd.add_argument("--out-dir", type=Path, default=None, help="default <data>/reports/calibration_demo/<date>")
+    cd.set_defaults(func=cmd_ilst_calibrate_demo)
 
     bu = sub.add_parser("baseline-use-limit", help="deposit-baseline use limit: show the setting, or record the human decision to keep or lift it")
     common(bu)
