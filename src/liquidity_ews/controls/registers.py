@@ -183,12 +183,12 @@ ISSUES: list[dict[str, str]] = [
      "compensating_controls": "Policy position recorded (D-156); the finding is shown in the issues log, the validation report and the report tables",
      "linked_inventory": "MI-01; MI-02"},
     {"issue_id": "ISS-02", "type": "Validation finding", "severity": "HIGH", "title": "ILST parameters uncalibrated",
-     "description": "ILST shock parameters, haircuts, daily caps and action capacities are illustrative and uncalibrated (F-ILST-CAL).", "source": "F-ILST-CAL",
+     "description": "ILST shock parameters, haircuts, daily caps and action capacities are illustrative and uncalibrated (F-ILST-CAL). Why not yet: calibration needs the bank's own history of behavior under stress (deposit outflows by segment, realized haircuts and sale capacity). This dataset is synthetic, and fitting the parameters to it would only reproduce the generator's own assumptions. The engine is ready: every parameter is a setting in config/ilst/*.yaml, so calibrated values replace the placeholders without code changes, followed by CRO approval under 252.35(a)(7)(ii) (D-80, D-182).", "source": "F-ILST-CAL",
      "status": "OPEN", "remediation_plan": "Calibrate to firm data and approved stress scenarios; CRO approval (252.35(a)(7)(ii)); re-validate.", "target_date": "placeholder: 2027-06-30",
      "compensating_controls": "Illustrative label on every ILST output; not used for buffer decisions", "linked_inventory": "MI-07; MI-08"},
     {"issue_id": "ISS-03", "type": "Validation finding", "severity": "MEDIUM", "title": "Buffer sensitivity to deposit run-off",
-     "description": "A +10% deposit run-off sensitivity removes 90% of the binding Reg YY buffer surplus and takes the LCR below 100% (F-SENS-BUFFER, F-SENS-LCR-100, F-SENS-NSFR-100).",
-     "source": "F-SENS-BUFFER; F-SENS-LCR-100; F-SENS-NSFR-100", "status": "OPEN",
+     "description": "A +10% deposit run-off sensitivity turns the binding Reg YY buffer surplus into a shortfall and takes the LCR and the NSFR below 100% (validation of 2026-12-10: surplus 3,995 to -9 USD mn, LCR 96.4%, NSFR 99.4%; F-SENS-BUFFER-FLIP, F-SENS-LCR-100, F-SENS-NSFR-100).",
+     "source": "F-SENS-BUFFER-FLIP; F-SENS-LCR-100; F-SENS-NSFR-100", "status": "OPEN",
      "remediation_plan": "Calibrate run-off assumptions on actual deposit outflow data; set buffer management target with headroom; add the sensitivity to the monthly pack.",
      "target_date": "placeholder: 2027-06-30", "compensating_controls": "EWI-07 / EWI-20 daily monitoring of buffer coverage and survival", "linked_inventory": "MI-05; MI-07; MI-08"},
     {"issue_id": "ISS-04", "type": "Validation finding", "severity": "MEDIUM", "title": "Deposit baseline bands too narrow (pre-stress coverage below target)",
@@ -242,9 +242,9 @@ ISSUES: list[dict[str, str]] = [
 ]
 # Decision D-181 (Felix, 2026-12-17, "accurate for now"): he is the interim owner of these issues until
 # roles are assigned. Status, target dates and every other field are unchanged. ISS-11 keeps its own owner
-# (Controller, D-174), and ISS-12 was not in the list he approved, so it keeps the placeholder.
+# (Controller, D-174). ISS-12 was added on 2026-12-17 at his request (D-182).
 INTERIM_ISSUE_OWNER = "Felix Echavarria"
-INTERIM_OWNED_ISSUES = ("FND-01", "FND-02", "ISS-02", "ISS-03", "ISS-04", "ISS-05", "ISS-06", "ISS-07", "ISS-08", "ISS-09", "ISS-10")
+INTERIM_OWNED_ISSUES = ("FND-01", "FND-02", "ISS-02", "ISS-03", "ISS-04", "ISS-05", "ISS-06", "ISS-07", "ISS-08", "ISS-09", "ISS-10", "ISS-12")
 for _r in ISSUES:
     _r.setdefault("owner", INTERIM_ISSUE_OWNER if _r["issue_id"] in INTERIM_OWNED_ISSUES else OWNER)
 
