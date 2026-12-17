@@ -269,8 +269,8 @@ LIMIT_WORDS[REFUSED_VALUE] = LIMIT_WORDS[REFUSED_DATE] = LIMIT_WORDS[CONC.NOT_TE
 #: Note on section B and the ILST tab: the sheet's exclusion column is per group, the engine's is per holding (D-139).
 BCL_EXCLUSION_NOTE = ("Typed BCL values and the treatment change the statuses and the exclusion column on the Config tab only; they do not move the "
                       "ILST buffer, whose exclusion column is the engine total (ilst_buffer.concentration_excluded), pasted. The engine takes, for each "
-                      "holding, the largest excess allocated to it across the four dimensions (a holding in an over-limit issuer group and an over-limit "
-                      "region is taken off once), so the Config exclusion column must not be summed: its sum can exceed what the engine took off.")
+                      "holding, the largest excess allocated to it across all the limits that cover it (issuer group, sector, home or outside-home "
+                      "region, home or outside-home currency; a holding in an over-limit issuer group and an over-limit region is taken off once), so the Config exclusion column must not be summed: its sum can exceed what the engine took off.")
 
 
 def _q(text: str) -> str:
@@ -458,10 +458,11 @@ def _config_limits(ctx: "Ctx", w: Writer, r: int) -> int:
 
 
 def _config_buffer_concentration(ctx: "Ctx", w: Writer, r: int) -> int:
-    """Section B: the buffer concentration limits BCL-01 to BCL-04, their settings and the per-scenario statuses.
+    """Section B: the buffer concentration limits BCL-01 to BCL-06, their settings and the per-scenario statuses.
 
     Why: 12 CFR 252.35(b)(3)(v) as recorded in counsel register Q-058 (Decisions
-    D-159, D-160). "NOT TESTED: no issuer data" is a finding, never a pass.
+    D-159, D-160). BCL-03 and BCL-04 test only the home region and currency; BCL-05
+    and BCL-06 test every other region and currency, each on its own (D-170). "NOT TESTED: no issuer data" is a finding, never a pass.
     Worked example (concentration.assess): issuer group worth 300 in a buffer of
     1,000 with a 25% limit: share 30%, excess 300 - 0.25 x 1,000 = 50, BREACH.
     """
@@ -476,7 +477,11 @@ def _config_buffer_concentration(ctx: "Ctx", w: Writer, r: int) -> int:
             ("treatment", "Treatment of an amount above a limit", sec.get("treatment") or "exclude_excess",
              "exclude_excess (the excess is taken off the buffer) or flag_only (reported, buffer unchanged); a missing key means exclude_excess"),
             ("attr", "Security attribute file (override)", _user(sec.get("security_attributes_file")), "path; blank = the date's front-office securities master (D-160)"),
-            ("link", "Holding link file (override)", _user(sec.get("holding_link_file")), "path; blank = the date's front-office securities master (D-160)")):
+            ("link", "Holding link file (override)", _user(sec.get("holding_link_file")), "path; blank = the date's front-office securities master (D-160)"),
+            ("home_region", "Home region", _user(sec.get("home_region")),
+             "region tested by a limit with scope home; every other region is tested by a limit with scope outside_home (D-170)"),
+            ("home_currency", "Home currency", _user(sec.get("home_currency")),
+             "currency tested by a limit with scope home; every other currency is tested by a limit with scope outside_home (D-170)")):
         w.put(r, 2, label)
         w.put(r, 3, val, "input")
         w.put(r, 4, note, "note", wrap=True)
@@ -484,6 +489,8 @@ def _config_buffer_concentration(ctx: "Ctx", w: Writer, r: int) -> int:
         # what-if only: the engine reads the files they name; this sheet only shows the path in use.
         if key == "treatment":
             w.put(r, 5, f'=IF(C{r}="exclude_excess","excess taken off (column O below)","excess reported, nothing taken off")', "formula", wrap=True)
+        elif key.startswith("home_"):
+            w.put(r, 5, f'=IF(C{r}="","not set: a scoped limit has no home market to test","limits with scope home test only "&C{r})', "formula", wrap=True)
         else:
             w.put(r, 5, f'=IF(C{r}="","securities master of the date (D-160)",C{r}&" (what-if only)")', "formula", wrap=True)
         pos[key] = r
@@ -493,7 +500,8 @@ def _config_buffer_concentration(ctx: "Ctx", w: Writer, r: int) -> int:
     dv.add(f"C{pos['treatment']}")
     r += 1
     w.header(r, 2, ["Limit id", "Label", "Dimension", "Unit", "Limit value (user; share of the discounted buffer)", "Owner (user)", "Approval date (user)",
-                    "Escalation route (user)", "Approval state (formula)", "Escalation shown (formula)", "Citation"])
+                    "Escalation route (user)", "Approval state (formula)", "Escalation shown (formula)", "Citation",
+                    "Scope (home, outside_home, or blank = every group; D-170)"])
     ws.row_dimensions[r].height = 42
     l0 = r + 1
     lims = sec.get("limits") or []
@@ -510,6 +518,8 @@ def _config_buffer_concentration(ctx: "Ctx", w: Writer, r: int) -> int:
         w.put(rr, 10, _approval(f"G{rr}", f"H{rr}"), "formula", wrap=True)
         w.put(rr, 11, f'=IF(I{rr}="",{_q(LIM.ESCALATION_NOT_SET)},I{rr})', "formula", wrap=True)
         w.put(rr, 12, e.get("citation"), "note", wrap=True)
+        # The scope sits last so the value column (F) that the status table reads stays where it was.
+        w.put(rr, 13, _user(e.get("scope")), "input")
         ws.row_dimensions[rr].height = 30
     l1 = l0 + max(len(lims), 1) - 1
     word_fills(ws, f"J{l0}:J{l1}", LIMIT_WORDS)
@@ -1065,37 +1075,42 @@ def sheet_nsfr_data(ctx: Ctx, rows: dict[str, int]) -> None:
     df = inp.nsfr_rows.sort_values(["component", "rule_id", "table", "record_id"]).reset_index(drop=True)
     w.title(f"NSFR_Data - NSFR ASF / RSF match rows of {inp.as_of}: one row per record x NSFR rule line",
             "Purple = engine-assigned (rule line, rate key, component, encumbrance class, cite). Black = formulas: amount from the record's FR2052a cell (D-121), FX, factor from Rules, weighted. "
-            "Columns V-W: the engine's amount and the check.",
+            "Column V: the engine's split share (1 unless a flag split the record, D-171, D-172). Columns W-X: the engine's amount before the split and the check.",
             "Segregation-only encumbrance treated as unencumbered (§249.106(c)(3), D-63); S.B.5 / S.B.6 adjustments routed via their reference fields (§249.102) "
             "carry the referenced line's factor; unroutable adjustments take the conservative fallback of D-148; interest rows follow the rule text (D-64, key *RT). "
             "Derivatives inputs are on Deriv_Data.")
     hdr = ["#", "Table", "Record id", "Product", "Sub-product", "Counterparty", "Collateral class", "Maturity bucket", "Effective maturity bucket", "Currency",
            "Rule line (engine)", "Rate key (engine)", "Component (engine)", "Encumbrance class (engine)", "CFR cite (engine)", "Amount field (engine)",
-           "Amount, native mn (engine)", "FX to USD", "Amount USD mn", "Factor (Rules)", "Weighted USD mn"]
+           "Amount, native mn (engine)", "FX to USD", "Amount USD mn", "Factor (Rules)", "Weighted USD mn", "Split share (engine)"]
     w.header(5, 1, hdr)
     for i, d in enumerate(df.to_dict("records")):
         r = 6 + i
+        # Split share (Decisions D-171, D-172; column V per D-175): a record whose source rows carry different front-office flags is
+        # split by amount, and each part is one NSFR_Data row with its share; the USD amount is the record's
+        # amount times that share. The engine amount kept for the check is the record's amount before the split.
+        share = float(d.get("split_share", 1.0) if d.get("split_share") == d.get("split_share") else 1.0)
         w.put(r, 1, i + 1, "label", F_INT)
         _desc_cells(ctx, w, r, 2, d, ["table", "record_id", "product", "sub_product", "counterparty", "collateral_class", "maturity_bucket",
-                                      "effective_maturity_bucket", "currency"], rows, 24)
+                                      "effective_maturity_bucket", "currency"], rows, 25)  # the record's position column (Y), after the split share (V)
         w.put(r, 11, d["rule_id"], "engine")
         w.put(r, 12, d["rate_key"], "engine")
         w.put(r, 13, d["component"], "engine")
         _eng(w, r, 14, d["encumbrance_class"])
         w.put(r, 15, d["cfr_cite"], "engine")
         w.put(r, 16, d["amount_field"], "engine")
-        _linked_amount(ctx, w, r, 17, d, rows, 22, 24)
+        _linked_amount(ctx, w, r, 17, d, rows, 23, 25, engine_value=float(d["amount"]) / share if share else float(d["amount"]))
         w.put(r, 18, f"={_fx_formula(ctx, f'J{r}')}", "formula", "0.0000")
-        w.put(r, 19, f"=Q{r}*R{r}", "formula", F_USD)
+        w.put(r, 19, f"=Q{r}*R{r}*V{r}", "formula", F_USD)
         w.put(r, 20, f"={_rate_formula(ctx, f'L{r}')}", "formula", F_RATE)
         w.put(r, 21, f"=S{r}*T{r}", "formula", F_USD)
+        w.put(r, 22, share, "engine", "0.000000")
         _link(ws, r, 1, d["record_id"], rows)
     r1 = 5 + len(df)
     for k, col in (("line", "K"), ("comp", "M"), ("usd", "S"), ("f", "T"), ("w", "U")):
         ctx.ranges[f"nsfr_{k}"] = rng("NSFR_Data", col, 6, r1)
-    _link_checks(ctx, ws, "NSFR_Data", 22, r1, "Q")
-    ws.auto_filter.ref = f"A5:AA{r1}"
-    w.widths([6, 7, 13, 9, 22, 22, 11, 14, 12, 8, 18, 14, 11, 30, 30, 26, 14, 8, 14, 9, 14, 14, 9])
+    _link_checks(ctx, ws, "NSFR_Data", 23, r1, "Q")
+    ws.auto_filter.ref = f"A5:AB{r1}"
+    w.widths([6, 7, 13, 9, 22, 22, 11, 14, 12, 8, 18, 14, 11, 30, 30, 26, 14, 8, 14, 9, 14, 10, 14, 9, 9])
     ws.freeze_panes = "D6"
     print_setup(ws)
     protect(ws)

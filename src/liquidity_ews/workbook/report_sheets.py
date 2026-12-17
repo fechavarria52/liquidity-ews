@@ -862,8 +862,9 @@ FINDING_ID = registers.FINDING_ID
 FINDING_TITLE = registers.FINDING_TITLE
 FINDING_TEXT = registers.FINDING_TEXT
 
-SIGN_OFF_BANNER = ("NOT SIGNED OFF. Nothing on the governance tabs has a real sign-off: every owner, validator and target date is a placeholder, "
-                   "and the validation findings have no owner or due date. The firm must name them and record real decisions (D-129). "
+SIGN_OFF_BANNER = ("NOT SIGNED OFF. Nothing on the governance tabs has a real sign-off. The validator role is Model Risk Management (second line) "
+                   "and the independent reviewer is Internal Audit (third line), but no person is named; other owners and target dates are "
+                   "placeholders, and the validation findings have no owner or due date. The firm must name them and record real decisions (D-129, D-174). "
                    "Any approval shown is a SYNTHETIC EXAMPLE.")
 
 
@@ -1069,7 +1070,7 @@ def sheet_model_inventory(ctx: Ctx) -> None:
     ws = ctx.wb.create_sheet("Model_Inventory")
     w = Writer(ws)
     w.title("Model_Inventory - SR 26-2 / SR 10-6 mapping, AI scope and interim compensating control",
-            "Source: docs/model_inventory.csv (controls.registers). Owners, validators and dates are placeholders. Classification is the project's reading of SR 26-2 (not a legal conclusion).",
+            "Source: docs/model_inventory.csv (controls.registers). Validation by Model Risk Management (second line, D-174); no person is named, and owners and dates are placeholders. Classification is the project's reading of SR 26-2 (not a legal conclusion).",
             "SR 10-6 paragraphs as recorded in spec 04 A.2.1; anything not recorded there is marked UNVERIFIED.")
     r = 5
     w.put(r, 1, SIGN_OFF_BANNER, "warn", wrap=True)

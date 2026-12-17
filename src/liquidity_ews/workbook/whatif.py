@@ -25,7 +25,7 @@ from typing import Any
 
 import openpyxl
 
-from .. import lcr, nsfr, rules, storage
+from .. import lcr, nsfr, nsfr_flags, rules, storage
 from ..config import load_firm_config
 from ..history import firm_for_date
 from ..report_tables import ROOT
@@ -65,7 +65,7 @@ def engine_ratios(as_of: str, category: str | None = None, rate_shocks: dict[str
             if not (ev.matches["rule_id"] == rid).any():
                 raise ValueError(f"rule {rid} matches nothing on {as_of}")
         L = lcr.compute_lcr(snap, f, ev, as_of=as_of)
-        N = nsfr.compute_nsfr(snap, f, ev, as_of=as_of)
+        N = nsfr.compute_nsfr(snap, f, ev, as_of=as_of, front_office=nsfr_flags.load(Path(data_dir) if data_dir else ROOT / "data", as_of))
     return {"lcr": L.ratio, "nsfr": N.ratio, "oap": L.oap, "rsf_adjustment": N.rsf_adjustment}
 
 

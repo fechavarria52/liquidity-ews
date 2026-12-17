@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,7 +36,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from .. import lcr, nsfr, rules, storage, stwf
+from .. import lcr, nsfr, nsfr_flags, reference_data, rules, storage, stwf
 from ..config import FirmConfig, load_firm_config
 from ..history import firm_for_date
 from ..report_tables import ROOT, build_report_tables
@@ -176,6 +177,19 @@ def build_rule_rows() -> list[RuleRow]:
         out.append(RuleRow(key=f"{rid}*RT", framework="NSFR", source="ENGINE", rule_id=f"{rid}*RT", component="ASF" if rid == "NSFR-043" else "RSF",
                            rate=f, cite=cite, paragraph="", description=f"{rid} re-weighted per the rule text (D-64)",
                            note="NsfrOptions.interest_follows_rule_text (default)"))
+    # Engine lines of the front-office flags (Decisions D-171, D-172; shown on the Rules tab per D-175): the factor comes from
+    # reference/regulatory_parameters.csv (O.D.15) or from the App VIII row the line moves to (multifamily).
+    out.append(RuleRow(key="SUPP-NSFR-001*UNID", framework="NSFR", source="ENGINE", rule_id="SUPP-NSFR-001*UNID", component="ASF",
+                       rate=float(reference_data.parameter("nsfr_od15_unidentified_payee_asf")), cite="§249.104(d)(1)", paragraph="",
+                       description="Retail O.D.15 'other accounts' balance with no identified retail payee (register Q-039 (i))",
+                       note="nsfr_od15_unidentified_payee_asf (reference/regulatory_parameters.csv); D-150, D-171"))
+    nsfr_rules = {r.rule_id: r for r in rules.load_rules("NSFR")}
+    for rid in ("NSFR-072", "NSFR-077"):
+        for tgt in ("NSFR-073", "NSFR-078"):
+            t = nsfr_rules[tgt]
+            out.append(RuleRow(key=f"{rid}*MF-{tgt[-3:]}", framework="NSFR", source="ENGINE", rule_id=f"{rid}*MF-{tgt[-3:]}", component=t.component,
+                               rate=t.factor, cite=t.cite, paragraph="", description=f"{rid} multifamily part at the factor of {tgt} (register Q-047 (i))",
+                               note="one_to_four_family = N; risk-weight cutoff nsfr_multifamily_risk_weight_cutoff; D-172"))
     keys = [r.key for r in out]
     if len(keys) != len(set(keys)):
         raise ValueError("rule keys are not unique")
@@ -183,9 +197,21 @@ def build_rule_rows() -> list[RuleRow]:
 
 
 def _nsfr_key(rule_id: str) -> str:
-    """Rules-tab key of an NSFR rule id: the part before any "+", keeping a "*RT" (rehypothecation) suffix."""
-    base = rule_id.split("+")[0].replace("*RT", "")
-    return base + "*RT" if rule_id.endswith("*RT") else base
+    """Rules-tab key of an NSFR rule id: the part before any "+", keeping an engine suffix.
+
+    Suffixes: "*RT" (interest per the rule text, D-64), "*UNID" (retail O.D.15
+    with no identified payee, D-171) and "*MF-073" / "*MF-078" (multifamily
+    retail loans, D-172).
+    Example: "SUPP-NSFR-001*UNID" stays "SUPP-NSFR-001*UNID"; "NSFR-010+S.B.6" gives "NSFR-010";
+    "NSFR-043+S.B.6*RT" gives "NSFR-043*RT".
+    Reading tip: ``re.findall`` returns every match of a pattern, in order.
+    """
+    suffixes = re.findall(_NSFR_SUFFIX, rule_id)
+    return re.sub(_NSFR_SUFFIX, "", rule_id.split("+")[0]) + "".join(suffixes)
+
+
+#: Engine suffixes of NSFR line ids that are Rules-tab keys of their own (D-64, D-171, D-172).
+_NSFR_SUFFIX = r"\*(?:RT|UNID|MF-\d{3})"
 
 
 def _lcr_key(line_id: str) -> str:
@@ -340,7 +366,8 @@ def collect(as_of: str, config_path: Path | None = None, data_dir: Path | None =
     if evaluation_hook is not None:
         evaluation_hook(ev)
     L = lcr.compute_lcr(snap, f, ev, as_of=as_of)
-    N = nsfr.compute_nsfr(snap, f, ev, as_of=as_of)
+    # The NSFR reads the front-office flags as the engine history does (Decisions D-171, D-172).
+    N = nsfr.compute_nsfr(snap, f, ev, as_of=as_of, front_office=nsfr_flags.load(data, as_of))
     S = stwf.compute_stwf(snap, f, ev, as_of=as_of)
     if N.options != nsfr.NsfrOptions() or not lcr.LcrOptions().route_unsecured_excess:
         raise ValueError("the workbook formulas implement the default engine options only")
