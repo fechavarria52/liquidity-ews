@@ -17,7 +17,9 @@ compensating controls - one source for docs/model_inventory.{md,csv}, docs/issue
 validation report and the workbook tables, so the statements are worded identically everywhere.
 
 Regulatory statements are limited to what spec 04 (A.2.1 SR 10-6, A.4.1 SR 26-2) records; anything else is
-marked UNVERIFIED. Owners, validators and dates are PLACEHOLDERS for the firm to fill in."""
+marked UNVERIFIED. Owners and dates are PLACEHOLDERS for the firm to fill in. The validator and the
+independent 252.34(d) reviewer are named as roles only (owner decision 3a of 2026-12-16, Decision D-174):
+Model Risk Management (second line) validates and Internal Audit (third line) reviews; no person is named."""
 
 from __future__ import annotations
 
@@ -75,7 +77,12 @@ USE_LIMIT_CONTROL_TEXT = ("Deposit-baseline use limit (config/thresholds.yaml se
                           "the Kupiec backtest rejects; raw and capped statuses are both shown and logged (USE_LIMIT_APPLIED).")
 
 OWNER = "[owner - to be assigned]"
-VALIDATOR = "[independent validator - to be assigned]"
+# Owner decision 3a of 2026-12-16 (docs/counsel/open_list_decisions_2026-12-16.md, Decision D-174):
+# roles only, no people. Model Risk Management validates (second line); Internal Audit is the
+# independent reviewer named by 252.34(d) (third line). Naming the roles does not close FND-01:
+# the separation work in its remediation plan is still to be done.
+VALIDATOR = "Model Risk Management (second line)"
+REVIEWER_252_34D = "Internal Audit (third line)"
 
 SR26_MODEL = "Meets the SR 26-2 model definition (Sec. II: complex quantitative method applying statistical / economic / financial theories)"
 SR26_EXCL = ("Deterministic rule-based calculation - excluded from the SR 26-2 model definition (Sec. II exclusion: deterministic rule-based "
@@ -157,8 +164,10 @@ ISSUE_COLUMNS = ["issue_id", "type", "severity", "title", "description", "source
 ISSUES: list[dict[str, str]] = [
     {"issue_id": FINDING_ID, "type": FINDING_TYPE, "severity": "HIGH", "title": FINDING_TITLE, "description": FINDING_TEXT,
      "source": "Validation finding F-INDEP / limitation V-LIM-01; owner requirement (step 4)", "status": "OPEN",
-     "remediation_plan": ("0) Organizational step for the firm (counsel register Q-067, D-158): name an independent validator and a 252.34(d) reviewer "
-                          "outside both the development line and the funding-execution functions, and document the review scope under 252.34(d)(2); "
+     "remediation_plan": ("0) Organizational step for the firm (counsel register Q-067, D-158): roles named by the owner on 2026-12-16 (D-174): "
+                          f"validator = {VALIDATOR}, independent 252.34(d) reviewer = {REVIEWER_252_34D}, both outside the development line "
+                          "and the funding-execution functions; no people are named yet; still to do: name the people and document the review "
+                          "scope under 252.34(d)(2); "
                           "1) Move the validation module to a separate repository owned by Model Risk / 2nd line with its own access rights; "
                           "2) independent re-implementation of the benchmark and backtest code by a validator who did not write the engines; "
                           "3) independent code and design review of the first-line engines; 4) close only on 2nd-line evidence."),
@@ -211,6 +220,25 @@ ISSUES: list[dict[str, str]] = [
      "description": "The Anthropic API drafter was tested only with a stub client (no SDK / API key here); live output quality and C3 pass rates are unknown.",
      "source": "step 4", "status": "OPEN", "remediation_plan": "Pilot on the approved endpoint with C3 monitoring before enabling; template drafter remains the default.",
      "target_date": "placeholder", "compensating_controls": AI_SCOPE_CAVEAT, "linked_inventory": "MI-13"},
+    # Owner decision 4c of 2026-12-16 (Decision D-174): the Controller owns the open accounting
+    # confirmation of D-152 refinement (2); the engine is unchanged.
+    {"issue_id": "ISS-11", "type": "Open confirmation", "severity": "LOW", "title": "Excess cash variation margin provided: accounting confirmation",
+     "description": ("Counsel's premise that excess cash variation margin posted is carried as a receivable from the counterparty (then 15% or 50% RSF) "
+                     "is tagged UNVERIFIED in the register (Q-052 refinement (2), D-152). Until it is confirmed, cash (A-0-Q) stays at the level 1 "
+                     "factor of 0%. The engine's excess_vm_provided is 0 on 2026-12-10, so the open point has no effect on that date."),
+     "source": "Counsel register Q-052 refinement (2); D-152; owner decision 4c (D-174)", "status": "OPEN", "owner": "Controller",
+     "remediation_plan": "The Controller confirms the accounting of excess cash variation margin posted; if it is a receivable, apply counsel's factors under a new decision.",
+     "target_date": "placeholder", "compensating_controls": "excess_vm_provided is reported every day in the NSFR derivatives table; 0 on 2026-12-10",
+     "linked_inventory": "MI-02"},
+    # Owner decision 3b of 2026-12-16 (Decision D-174): CB-1-Q stays non-exempt; the counsel
+    # confirmation named in register Q-058 stays open.
+    {"issue_id": "ISS-12", "type": "Open confirmation", "severity": "LOW", "title": "CB-1-Q treated as non-exempt in the buffer concentration tests",
+     "description": ("CB-1-Q securities stay non-exempt in the 252.35(b)(3)(v) concentration tests pending counsel's confirmation (register Q-058 open item, "
+                     "D-159). No CB-1-Q asset is held on 2026-12-10 (none in any FR 2052a snapshot of the history), so the choice has no effect today."),
+     "source": "Counsel register Q-058 open item; D-159; owner decision 3b (D-174)", "status": "OPEN",
+     "remediation_plan": "Ask liquidity counsel and the auditor to confirm the treatment; reopen the question at once if any CB-1-Q asset is acquired.",
+     "target_date": "placeholder; at once if a CB-1-Q asset is acquired", "compensating_controls": "Standing info finding BUFFER_CB1Q_NON_EXEMPT on every ILST run",
+     "linked_inventory": "MI-08"},
 ]
 for _r in ISSUES:
     _r.setdefault("owner", OWNER)

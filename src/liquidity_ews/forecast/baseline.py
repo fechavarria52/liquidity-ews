@@ -137,7 +137,7 @@ def point_forecasts(y: np.ndarray, weekdays: np.ndarray, target_weekday: np.ndar
 
 
 def run_baseline(panel: pd.DataFrame, horizons: Sequence[int] = (1, 5, 20, 30), settings: A.Settings | None = None,
-                 fallback_runoff: dict[str, float] | None = None) -> dict[str, pd.DataFrame]:
+                 fallback_runoff: dict[str, float] | None = None, calibration_end: str | None = None) -> dict[str, pd.DataFrame]:
     """Forecast every segment from every origin date for ``horizons`` (business days).
 
     Returns ``baseline_forecasts`` (one row per origin x segment x horizon,
@@ -148,6 +148,13 @@ def run_baseline(panel: pd.DataFrame, horizons: Sequence[int] = (1, 5, 20, 30), 
 
     No look-ahead: the band for origin t uses only residuals whose target date
     is on or before t.
+
+    ``calibration_end`` (a date of the panel, default None) freezes the bands
+    for the held-out backtest of Decision D-173: residuals whose target date is
+    after it are never added to the pools, so every band after that date uses
+    only residuals realized in the estimation window. Point forecasts still use
+    the balances up to each origin (no look-ahead either way). None keeps the
+    production behavior (rolling pools).
     """
     # Step 1: parameters from the ``baseline:`` section of config/forecast.yaml.
     s = (settings or A.load_settings()).section("baseline")
@@ -165,6 +172,8 @@ def run_baseline(panel: pd.DataFrame, horizons: Sequence[int] = (1, 5, 20, 30), 
     weekdays = np.array([d.weekday() for d in dates])
     # target dates for every origin / horizon (business-day calendar beyond the data)
     targets = {(t, h): (dates[t + h] if t + h < n else bizdays.add_business_days(dates[t], h)) for t in range(n) for h in hs}
+    # Position of the last estimation date when the bands are frozen (D-173); no freezing otherwise.
+    cal_idx = None if calibration_end is None else max(i for i, d in enumerate(dates) if d <= pd.Timestamp(calibration_end).date())
     rows = []
     # Step 2: per segment, point forecasts from every origin (or the assumptions-table fallback).
     for seg in panel.columns:
@@ -206,7 +215,9 @@ def run_baseline(panel: pd.DataFrame, horizons: Sequence[int] = (1, 5, 20, 30), 
                              "upper": float(np.exp(yhat + hi)) if np.isfinite(hi) else np.nan,
                              "lower_extreme": float(np.exp(yhat + lox)) if np.isfinite(lox) else np.nan,
                              "method": method, "n_residuals": len(pool), "band": bool(np.isfinite(lo)), "actual": actual})
-            # residuals that become known at t (origin s = t - h)
+            # residuals that become known at t (origin s = t - h); none after the estimation window when frozen (D-173)
+            if cal_idx is not None and t > cal_idx:
+                continue
             for h in hs:
                 s0 = t - h
                 if s0 >= 0:

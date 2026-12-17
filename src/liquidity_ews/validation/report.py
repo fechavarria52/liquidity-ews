@@ -210,7 +210,7 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
         add("MEDIUM", "F-BUFFER-CONC", f"Buffer concentration by issuer, sector, region and currency: {CONC.NOT_TESTED}",
             f"FR 2052a has no issuer field and no attribute data were available (attribute source: {src}), so the "
             "252.35(b)(3)(v) test on non-exempt buffer assets cannot run; CB-1-Q is treated as non-exempt pending counsel's confirmation.",
-            "Q-058; D-159; D-160")
+            "Q-058; D-159; D-160; D-170")
     else:
         rows = conc["rows"]
         linked = rows[rows["status"] != CONC.NOT_TESTED]
@@ -223,8 +223,8 @@ def _findings(chk: pd.DataFrame, sens: pd.DataFrame, base: dict[str, Any], lims:
                 f"Attribute source: {conc['source']}. Largest share of the discounted buffer per dimension (any scenario): {top}. "
                 f"Not linked to a security (largest over scenarios): {conc['unlinked_value']:,.1f} USD mn. "
                 f"Excluded from the buffer: {conc['excluded_value']:,.1f} USD mn. The issuer, issuer group, sector, region and currency data are "
-                "synthetic (D-130), so the shares describe the generator, not a real portfolio; limits BCL-01 to BCL-04 need owner approval in "
-                "config/limits.yaml. CB-1-Q is treated as non-exempt pending counsel's confirmation.",
+                "synthetic (D-130), so the shares describe the generator, not a real portfolio; limits BCL-01 to BCL-06 in "
+                "config/limits.yaml are the owner's illustrative values of 2026-12-16 (D-165, D-170), set by no rule or standard. CB-1-Q is treated as non-exempt pending counsel's confirmation.",
                 "Q-058; D-159; D-160")
     add("LOW", "F-SYNTH", "All evidence is on synthetic data", "Outcomes and stability results describe the generator, not a real balance sheet.", "D-20..D-29")
     if not lims.empty:

@@ -64,7 +64,7 @@ from typing import Any, Mapping
 import numpy as np
 import pandas as pd
 
-from .. import buckets, lcr as L, nsfr as N, rules, storage, stwf as W
+from .. import buckets, lcr as L, nsfr as N, nsfr_flags, rules, storage, stwf as W
 from ..common import RETAIL, consolidated_entities, usd_rate
 from ..config import WSTWF_CAT4_THRESHOLD_BN, WSTWF_DAILY_THRESHOLD_BN, FirmConfig
 from ..forecast import assumptions as FA
@@ -188,7 +188,8 @@ def build_inputs(data_dir: Path, firm: FirmConfig, date: str, ilst_cfg: Any = No
     f = history.firm_for_date(firm, date)
     ev = rules.evaluate(snap, rules.RuleContext.from_config(f), supplementary=True)
     lr = L.compute_lcr(snap, f, ev, as_of=date)
-    nr = N.compute_nsfr(snap, f, ev, as_of=date)
+    # The NSFR reads the date's front office for its two bank-internal flags (Decisions D-171, D-172), as in history.compute_date.
+    nr = N.compute_nsfr(snap, f, ev, as_of=date, front_office=nsfr_flags.load(Path(data_dir), date))
     sr = W.compute_stwf(snap, f, ev, as_of=date)
     il = None
     if with_ilst:

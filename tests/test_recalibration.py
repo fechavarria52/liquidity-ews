@@ -117,3 +117,83 @@ def test_lift_decision_needs_a_supporting_report_and_is_audited(generated, tmp_p
     assert a.verify_chain().ok
     # The setting is still enabled (a person changes it), so status reports it as enabled and returns 0.
     assert cli.main(base + ["status"]) == 0
+
+
+# ------------------------------------------------------------------ held-out mode (Decision D-173)
+def _panel(days: int = 140, seed: int = 7) -> pd.DataFrame:
+    """A small random-walk deposit panel: three segments, ``days`` business days from 2026-01-02, balances near 100 to 300."""
+    import numpy as np
+
+    from liquidity_ews import bizdays
+    import datetime as dt
+
+    rng = np.random.default_rng(seed)
+    d0, dates = dt.date(2026, 1, 2), []
+    while len(dates) < days:
+        dates.append(d0.isoformat())
+        d0 = bizdays.add_business_days(d0, 1)
+    cols = {s: base * np.exp(np.cumsum(rng.normal(0, 0.01, days))) for s, base in (("A", 100.0), ("B", 200.0), ("C", 300.0))}
+    return pd.DataFrame(cols, index=pd.Index(dates, name="date"))
+
+
+def test_kupiec_acceptance_and_power_on_100_observations():
+    """Proves that with 100 observations at 5% the Kupiec test accepts 2 to 9 misses, rejects a true 2.5% rate only 28% of the time and a true 10% rate 55% of the time."""
+    assert RC.kupiec_acceptance(100, 0.05, 0.05) == (2, 9)
+    assert RC.kupiec_power(100, 0.05, 0.05, 0.025) == pytest.approx(0.2836, abs=1e-3)
+    assert RC.kupiec_power(100, 0.05, 0.05, 0.10) == pytest.approx(0.5490, abs=1e-3)
+
+
+def test_held_out_data_cannot_reach_the_band_calibration():
+    """Proves that changing every balance after the estimation window (day 100 of 140) leaves the estimated multiplier and the band offsets unchanged, while the held-out results move."""
+    import numpy as np
+
+    st = A.load_settings()
+    p1 = _panel()
+    p2 = p1.copy()
+    p2.iloc[100:] = p2.iloc[100:] * np.linspace(0.7, 1.3, 40)[:, None]
+    r1 = RC.holdout(p1, "SYNTHETIC", st, estimation_days=100, diagnostic_multipliers=())
+    r2 = RC.holdout(p2, "SYNTHETIC", st, estimation_days=100, diagnostic_multipliers=())
+    assert r1["band_inflation_estimated"] == r2["band_inflation_estimated"]
+    assert r1["estimation_last"] == r2["estimation_last"] == str(p1.index[99]) and r1["test_first"] == str(p1.index[100])
+    pd.testing.assert_frame_equal(r1["band_parameters"], r2["band_parameters"])
+    assert not r1["held_out_metrics"]["exceed_below_lower"].equals(r2["held_out_metrics"]["exceed_below_lower"])
+
+
+def test_held_out_counts_and_expected_misses():
+    """Proves that the held-out sample uses only origins after the estimation window: 40 held-out days give 39 one-day origins per segment, 117 forecasts and 5.85 expected misses."""
+    r = RC.holdout(_panel(), "SYNTHETIC", A.load_settings(), estimation_days=100, diagnostic_multipliers=(1.0,))
+    h1 = r["held_out_metrics"].set_index("horizon").loc[1]
+    assert h1["n_origin_dates"] == 39 and h1["n_banded"] == 117 and h1["expected_misses"] == pytest.approx(117 * 0.05)
+    assert r["test_days"] == 40 and not r["may_lift"] and set(r["diagnostic_multipliers"]["band_inflation"]) == {1.0}
+    with pytest.raises(ValueError, match="estimation window"):
+        RC.holdout(_panel(), "SYNTHETIC", A.load_settings(), estimation_days=50)
+
+
+def test_frozen_bands_use_only_residuals_up_to_the_calibration_end():
+    """Proves that with calibration_end the residual count of every band stops growing after that date, and without it the bands keep rolling."""
+    from liquidity_ews.forecast import baseline
+
+    p = _panel()
+    cut = str(p.index[99])
+    f = baseline.run_baseline(p, horizons=[1], settings=A.load_settings(), calibration_end=cut)["baseline_forecasts"]
+    g = baseline.run_baseline(p, horizons=[1], settings=A.load_settings())["baseline_forecasts"]
+    late = f[(f["origin_date"] > cut) & (f["segment"] == "A") & (f["horizon"] == 1)]
+    assert late["n_residuals"].nunique() == 1
+    assert g[(g["origin_date"] > cut) & (g["segment"] == "A") & (g["horizon"] == 1)]["n_residuals"].nunique() > 1
+
+
+def test_holdout_command_writes_a_synthetic_report_and_changes_no_setting(tmp_path):
+    """Proves that baseline-recalibrate --holdout on a SYNTHETIC history writes the labeled report, says MAY NOT BE LIFTED, and leaves forecast.yaml and thresholds.yaml unchanged."""
+    h = _panel().reset_index().melt(id_vars="date", var_name="segment", value_name="balance").assign(label="SYNTHETIC")
+    h.to_csv(tmp_path / "h.csv", index=False)
+    before = [(ROOT / "config" / f).read_bytes() for f in ("forecast.yaml", "thresholds.yaml")]
+    out = tmp_path / "ho"
+    rc = cli.main(["baseline-recalibrate", "--config", str(CONFIG), "--data", str(tmp_path), "--audit-dir", str(tmp_path / "audit"),
+                   "--history", str(tmp_path / "h.csv"), "--holdout", "--estimation-days", "100", "--out-dir", str(out)])
+    assert rc == 0
+    md = (out / "holdout_report.md").read_text()
+    assert "SYNTHETIC DATA" in md and "MAY NOT BE LIFTED" in md and "Held-out window" in md
+    js = json.loads((out / "recalibration_summary.json").read_text())
+    assert js["mode"] == "holdout" and js["may_lift"] is False and js["estimation_days"] == 100
+    assert AuditLog(tmp_path / "audit").last("ENGINE_RUN")["details"]["mode"] == "holdout"
+    assert [(ROOT / "config" / f).read_bytes() for f in ("forecast.yaml", "thresholds.yaml")] == before
