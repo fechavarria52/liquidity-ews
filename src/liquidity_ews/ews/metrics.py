@@ -94,7 +94,9 @@ BASES: dict[str, dict[str, str]] = {
     "EWI-12": {"kind": "additive", "base": "Brokered, sweep and third-party deposits O.D.8-14 (USD mn)", "metric": "balance"},
     "EWI-13": {"kind": "ratio", "base": "Trigger-bearing deposits / HQLA amount", "metric": "trigger_ratio"},
     "EWI-14": {"kind": "additive", "base": "Daily wSTWF (FR Y-15 Schedule G weights, USD mn)", "metric": "wstwf"},
-    "EWI-15": {"kind": "additive", "base": "HHI = sum of squared counterparty-type shares (each type's contribution is its squared share)", "metric": "hhi"},
+    # "unit": how the explanation drafts show this base's changes (D-180); an HHI is an index, not USD mn.
+    "EWI-15": {"kind": "additive", "base": "HHI = sum of squared counterparty-type shares (each type's contribution is its squared share)", "metric": "hhi",
+               "unit": "index"},
     "EWI-16": {"kind": "ratio", "base": "Share of O.W + O.S maturing within 30 days", "metric": "m30_share"},
     "EWI-17": {"kind": "ratio", "base": "WAM = sum(balance x midpoint days) / sum(balance), O.W", "metric": "wam_days"},
     "EWI-18": {"kind": "ratio", "base": "Share of O.S (<= 30 days) secured by non-HQLA collateral", "metric": "nonhqla_share"},

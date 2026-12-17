@@ -95,7 +95,7 @@ class Drafter(Protocol):
 
 
 # Groups that are not drivers of their own: the engine's catch-all rows.
-_NOT_DRIVERS = ("(residual)", "(other groups)", "NA")
+_NOT_DRIVERS = ("(residual)", "(other groups)", "NA", "nan", "NaN", "None")
 
 
 def _unsigned(text: str | None) -> str | None:
@@ -127,15 +127,18 @@ def _lag_text(p: dict[str, Any], lag: int, top: int) -> str:
     """Sentence on one lag: the total change in direction words, the largest drivers and the net of the other groups.
 
     Why: Felix asked for the 5-day view beside the 1-day view and for "took off" /
-    "added" instead of bare signs (Decision D-180). Uses product groups, or tables
-    when there are none. Every number is a payload text field, so C3 still passes.
+    "added" instead of bare signs (Decision D-180). Uses the dimension with the most
+    named drivers (product first on a tie). Every number is a payload text field, so C3 still passes.
     Example: "Over 1 business day (since 2026-12-09) the change was a fall of 0.45pp: O.D.6
     (Non-Operational Account Balances) took 0.30pp off, I.A.1 (Unencumbered Assets) added
     0.12pp; all other groups net took 0.01pp off."
     """
-    rows = [a for a in p["attribution"] if a["lag"] == lag and a["dimension"] == "product"]
-    if not [a for a in rows if a["group"] not in _NOT_DRIVERS]:
-        rows = [a for a in p["attribution"] if a["lag"] == lag and a["dimension"] == "table"]
+    # The dimension with the most named drivers, product first on a tie, then table, then counterparty type
+    # (for EWI-15 only the counterparty types carry names, so that dimension is used).
+    def real(dim: str) -> list[dict[str, Any]]:
+        return [a for a in p["attribution"] if a["lag"] == lag and a["dimension"] == dim and a["group"] not in _NOT_DRIVERS]
+    dim = max(("product", "table", "counterparty"), key=lambda d: (len(real(d)), -("product", "table", "counterparty").index(d)))
+    rows = [a for a in p["attribution"] if a["lag"] == lag and a["dimension"] == dim]
     named = sorted((a for a in rows if a["group"] not in _NOT_DRIVERS and not _is_zero(a.get("contribution_text"))), key=lambda a: a["rank"])[:top]
     if not rows:
         return ""

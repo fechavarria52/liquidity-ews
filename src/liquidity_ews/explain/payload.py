@@ -86,7 +86,7 @@ def fmt(value: float | None, display: str) -> str | None:
 
     Examples: ``fmt(1.1237, "pct")`` gives "112.37%"; ``fmt(-0.031, "pp")`` gives
     "-3.10pp"; ``fmt(-2500, "usd_mn")`` gives "-$2,500mn"; ``fmt(42, "days")`` gives
-    "42 days".
+    "42 days"; ``fmt(0.0039, "index")`` gives "0.0039".
     """
     if value is None:
         return None
@@ -98,6 +98,8 @@ def fmt(value: float | None, display: str) -> str | None:
         return f"-${-value:,.0f}mn" if value < 0 else f"${value:,.0f}mn"
     if display == "days":
         return f"{value:.0f} days"
+    if display == "index":
+        return f"{value:.4f}"
     return f"{value:.4g}"
 
 
@@ -112,6 +114,13 @@ def _base(ind: str) -> str | None:
 
     b = BASES.get(ind)
     return b.get("base") if b else None
+
+
+def _unit(ind: str) -> str:
+    """Display unit of an additive attribution: the base's "unit" in ews/metrics.py BASES, else USD mn (D-180). Example: EWI-15 gives "index"."""
+    from ..ews.metrics import BASES
+
+    return (BASES.get(ind) or {}).get("unit") or "usd_mn"
 
 
 def group_names() -> dict[str, str]:
@@ -174,7 +183,7 @@ def build(status_row: Mapping[str, Any], attribution: pd.DataFrame | None, indic
                 continue
             c = _f(x.contribution)
             tc = _f(getattr(x, "total_change", None))
-            unit = "pp" if x.kind == "ratio" else "usd_mn"
+            unit = "pp" if x.kind == "ratio" else _unit(r["indicator_id"])
             att.append({"lag": int(x.lag), "compare_date": str(x.compare_date), "dimension": str(x.dimension), "group": str(x.group),
                         "group_name": names.get(str(x.group)), "rank": int(x.rank), "contribution": c, "share_of_change": _f(x.share_of_change),
                         "contribution_text": fmt(c, unit), "total_change": tc, "total_change_text": fmt(tc, unit)})
