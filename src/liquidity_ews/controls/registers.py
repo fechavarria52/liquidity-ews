@@ -251,6 +251,48 @@ INTERIM_OWNED_ISSUES = ("FND-01", "FND-02", "ISS-02", "ISS-03", "ISS-04", "ISS-0
 for _r in ISSUES:
     _r.setdefault("owner", INTERIM_ISSUE_OWNER if _r["issue_id"] in INTERIM_OWNED_ISSUES else OWNER)
 
+# Decision D-184 (Felix, 2026-12-17: "please add an explanation like this to all issues"): every issue says, in plain
+# US English, why it is still open (ISS-07: why it is accepted). ISS-02 and ISS-03 carry theirs in the description
+# above (D-182, D-183); the rest are added here so the wording sits in one place.
+WHY_OPEN = {
+    "FND-01": "Why this is still open: the checks that act as the independent reviewer were written by the same person, in the same code, as the "
+              "calculations they check. They are real checks, but not independent ones. The roles are named (Model Risk Management validates, "
+              "Internal Audit reviews, D-174), but no person outside the build has taken over that code and reviewed it yet. The bank has to make "
+              "that appointment; no code change can close this.",
+    "FND-02": "Why this is still open: the numbers are for the whole group as one, and they assume that liquid assets a subsidiary holds above "
+              "its own needs can count for the group. In practice they often cannot be moved. The fix is to calculate each main legal entity "
+              "separately, which is planned as a later step (Q-001 option 3; policy in D-156). Until then the assumption stays on record.",
+    "ISS-04": "Why this is still open: the deposit forecast ranges were widened as a stopgap (interim control IC-01). To remove it we have to "
+              "show the forecast works on the bank's real deposit history, and this data is synthetic. A test on a held-back part of the "
+              "synthetic history also failed (D-173), so the stopgap stays.",
+    "ISS-05": "Why this is still open: the audit log shows if anyone changes a record, but someone with full access could still replace the "
+              "whole file unnoticed. Fixing that needs write-once storage, or a copy of the log's fingerprint kept outside the system each "
+              "day. Those are choices for a production setup.",
+    "ISS-06": "Why this is still open: reviewer and approver names are typed in, so the system trusts whoever says who they are. It does "
+              "check that the reviewer and the approver are different people. Closing it needs the bank's own sign-in system, so each name "
+              "is tied to a real login.",
+    "ISS-07": "Why this is accepted: the deposit forecast is built for normal times, so it is expected to miss during a stress. That is what "
+              "the stress test is for. The misses show the early-warning rules working, not a fault.",
+    "ISS-08": "Why this is still open: every result is based on made-up data, so it shows how the tool works, not how a real bank behaves, "
+              "and we cannot compare our ratios with ones a bank actually reported. Closing it means rerunning the validation and the "
+              "thresholds on real data.",
+    "ISS-09": "Why this is still open: the levels that turn an indicator amber or red are placeholders, some adjusted to suit the synthetic "
+              "data. Real ones must match the bank's risk appetite, be approved by ALCO or the risk committee, and be reviewed each year.",
+    "ISS-10": "Why this is still open: the option to have AI write the explanations has never been switched on. There is no API key here, "
+              "and Felix decided to keep it off until the system is live (D-180). Before use it should run alongside the template for a "
+              "trial period, with every draft checked.",
+    "ISS-11": "Why this is still open: we have not yet confirmed how the bank books extra cash margin it posts on derivatives. If it is "
+              "booked as money the counterparty owes back, it needs more stable funding than cash does. The Controller has to confirm the "
+              "booking. Today the bank has posted no extra margin, so nothing changes until it does.",
+    "ISS-12": "Why this is still open: the buffer concentration test treats CB-1-Q securities as not exempt, which is the cautious choice. "
+              "Whether they should be exempt is a legal reading that counsel has not confirmed. The bank holds none today. Once counsel "
+              "confirms, the setting is kept or changed and the reason recorded.",
+}
+for _r in ISSUES:
+    if _r["issue_id"] in WHY_OPEN:
+        _r["description"] = f'{_r["description"]} {WHY_OPEN[_r["issue_id"]]}'
+
+
 INTERIM_CONTROLS = pd.DataFrame([{
     "control_id": INTERIM_CONTROL_ID, "label": INTERIM_CONTROL_LABEL, "description": INTERIM_CONTROL_TEXT, "linked_issue": "ISS-04", "linked_inventory": "MI-06",
     "parameter": "baseline.band_inflation = 1.25 (extreme_q 0.01)", "evidence": "results/backtest/band_comparison.csv; audit ASSUMPTION_CHANGE (control_id IC-01) and reviewer sign-off: both to be recorded (D-129)",
