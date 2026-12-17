@@ -50,6 +50,7 @@ REFERENCE_FILES: dict[str, str] = {
     "stwf_mapping": "stwf_mapping.csv",
     "indicators": "indicators.csv",
     "indicator_plain_words": "indicator_plain_words.csv",
+    "explanation_caveats": "explanation_caveats.csv",
     "supplementary_rules": "supplementary_rules.csv",
     "regulatory_parameters": "regulatory_parameters.csv",
 }

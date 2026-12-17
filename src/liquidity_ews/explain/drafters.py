@@ -43,7 +43,9 @@ from .checks import AI_LABEL, TEMPLATE_LABEL
 # template produced it. The default model can be changed by the
 # LIQUIDITY_EWS_EXPLAIN_MODEL environment variable or the --model option (D-106).
 PROMPT_TEMPLATE_VERSION = "EXP-PROMPT-v1"
-TEMPLATE_VERSION = "EXP-TEMPLATE-v1"
+# v2 (Decision D-180): plain names beside codes, the 5-day view beside the 1-day view, direction words
+# instead of bare signs, and the indicator caveat. Every number still comes from the payload text fields.
+TEMPLATE_VERSION = "EXP-TEMPLATE-v2"
 DEFAULT_MODEL = "claude-opus-5-5"
 
 # The fixed instructions sent to the AI model with every request. They repeat the
@@ -92,24 +94,64 @@ class Drafter(Protocol):
     def draft(self, payload_json: str) -> Draft: ...
 
 
-def _drivers_text(p: dict[str, Any]) -> str:
-    """Sentence naming the top 3 one-day drivers by product (or by table if none), plus the residual.
+# Groups that are not drivers of their own: the engine's catch-all rows.
+_NOT_DRIVERS = ("(residual)", "(other groups)", "NA")
 
-    Example: "Largest contributions to the change in LCR = ... since 2026-12-09:
-    O.D.6 (-1.20pp), O.W.9 (-0.40pp); the unexplained residual is 0.01pp."
+
+def _unsigned(text: str | None) -> str | None:
+    """Display text without its minus sign, for use after a direction word. Example: "-$877mn" gives "$877mn"; "-1.20pp" gives "1.20pp"."""
+    return None if text is None else text.replace("-$", "$").lstrip("-")
+
+
+def _is_zero(text: str | None) -> bool:
+    """Whether a display text rounds to zero (for example "$0mn" or "0.00pp"), so it says nothing worth a sentence."""
+    if not text:
+        return True
+    digits = [ch for ch in text if ch.isdigit()]
+    return not digits or set(digits) == {"0"}
+
+
+def _label(a: dict[str, Any]) -> str:
+    """A driver's name for the text: the code with its plain name (D-180). Example: "O.D.6 (Non-Operational Account Balances)"."""
+    g, n = a["group"], a.get("group_name")
+    return f"{g} ({n})" if n and n != g else g
+
+
+def _move(a: dict[str, Any]) -> str:
+    """One driver's effect in direction words. Example: contribution -0.0413 shown as "-4.13pp" gives "took 4.13pp off"."""
+    t = a["contribution_text"]
+    return f"took {_unsigned(t)} off" if t.startswith("-") else f"added {t}"
+
+
+def _lag_text(p: dict[str, Any], lag: int, top: int) -> str:
+    """Sentence on one lag: the total change in direction words, the largest drivers and the net of the other groups.
+
+    Why: Felix asked for the 5-day view beside the 1-day view and for "took off" /
+    "added" instead of bare signs (Decision D-180). Uses product groups, or tables
+    when there are none. Every number is a payload text field, so C3 still passes.
+    Example: "Over 1 business day (since 2026-12-09) the change was a fall of 0.45pp: O.D.6
+    (Non-Operational Account Balances) took 0.30pp off, I.A.1 (Unencumbered Assets) added
+    0.12pp; all other groups net took 0.01pp off."
     """
-    rows = [a for a in p["attribution"] if a["lag"] == 1 and a["dimension"] == "product" and a["group"] not in ("(residual)", "(other groups)", "NA")]
-    if not rows:
-        rows = [a for a in p["attribution"] if a["lag"] == 1 and a["dimension"] == "table" and a["group"] not in ("(residual)", "(other groups)", "NA")]
-    rows = sorted(rows, key=lambda a: a["rank"])[:3]
+    rows = [a for a in p["attribution"] if a["lag"] == lag and a["dimension"] == "product"]
+    if not [a for a in rows if a["group"] not in _NOT_DRIVERS]:
+        rows = [a for a in p["attribution"] if a["lag"] == lag and a["dimension"] == "table"]
+    named = sorted((a for a in rows if a["group"] not in _NOT_DRIVERS and not _is_zero(a.get("contribution_text"))), key=lambda a: a["rank"])[:top]
     if not rows:
         return ""
-    parts = [f"{a['group']} ({a['contribution_text']})" for a in rows if a["contribution_text"]]
-    res = next((a for a in p["attribution"] if a["lag"] == 1 and a["group"] == "(residual)"), None)
-    base = p["indicator"].get("attribution_base") or "the indicator"
-    s = f"Largest contributions to the change in {base} since {rows[0]['compare_date']}: " + ", ".join(parts)
-    if res and res.get("contribution_text"):
-        s += f"; the unexplained residual is {res['contribution_text']}"
+    first = rows[0]
+    tot = first.get("total_change_text")
+    days = "1 business day" if lag == 1 else f"{lag} business days"
+    s = f"Over {days} (since {first['compare_date']})"
+    if _is_zero(tot):
+        s += " the attributed value barely moved"
+    else:
+        s += f" the attributed value {'fell' if tot.startswith('-') else 'rose'} by {_unsigned(tot)}"
+    if named:
+        s += ": " + ", ".join(f"{_label(a)} {_move(a)}" for a in named)
+        other = next((a for a in rows if a["group"] == "(other groups)" and not _is_zero(a.get("contribution_text"))), None)
+        if other:
+            s += f"; all other groups net {_move(other)}"
     return s + "."
 
 
@@ -120,7 +162,7 @@ class TemplateDrafter:
     label = TEMPLATE_LABEL
 
     def draft(self, payload_json: str) -> Draft:
-        """Build the explanation from fixed sentences: status, value against the prior day, rule fired, drivers, context."""
+        """Build the explanation from fixed sentences: status, value against the prior day, rule fired, the 1-day and 5-day drivers, caveat, context."""
         p = json.loads(payload_json)
         c, ind = p["current"], p["indicator"]
         s = [f"{ind['indicator_id']} ({ind['name']}) is {c['status']} on {p['as_of_date']}"]
@@ -134,9 +176,14 @@ class TemplateDrafter:
             s.append(t + ".")
         if c.get("rule_fired") and c["rule_fired"] != "no rule fired":
             s.append(f"Rule fired: {c['rule_fired']}.")
-        d = _drivers_text(p)
-        if d:
-            s.append(d)
+        if p["attribution"] and ind.get("attribution_base"):
+            s.append(f"Attributed value: {ind['attribution_base']}.")
+        for lag, top in ((1, 3), (5, 2)):
+            d = _lag_text(p, lag, top)
+            if d:
+                s.append(d)
+        if ind.get("caveat"):
+            s.append(ind["caveat"])
         ctx = p.get("context") or {}
         if ctx.get("ilst_min_survival_days") is not None:
             s.append(f"Context: the shortest internal stress-test survival horizon is {ctx['ilst_min_survival_days']:.0f} days.")

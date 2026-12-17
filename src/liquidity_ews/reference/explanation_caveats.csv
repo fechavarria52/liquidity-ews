@@ -1,0 +1,3 @@
+indicator_id,caveat,source
+EWI-04,"The driver attribution covers only the 1-day and 5-day moves, so the longer-window change this indicator tracks is not fully explained by it.","Felix, 2026-12-17 (Decision D-180); attribution lags are the EWS run's 1 and 5 business days"
+EWI-20,"The drivers explain the change in the buffer surplus of the scenario with the shortest survival, not the survival days, which do not add up across groups.","Felix, 2026-12-17 (Decision D-180); attribution base of EWI-20 in ews/metrics.py BASES"
