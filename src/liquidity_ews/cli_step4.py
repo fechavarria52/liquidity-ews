@@ -23,6 +23,7 @@ from pathlib import Path
 import pandas as pd
 
 from . import storage
+from .report_tables import ROOT
 from .config import load_firm_config
 
 
@@ -143,9 +144,16 @@ def cmd_review(args: argparse.Namespace) -> int:
     if args.review_cmd == "seed":
         from .review import seeds
 
-        band = next((r for r in reversed(audit.records()) if r["event_type"] == "ASSUMPTION_CHANGE" and (r.get("details") or {}).get("control_id") == "IC-01"), None)
-        recs = seeds.seed(audit, q, roles, band)
+        # Decision D-177: the scripted decisions are written once only. The IC-01 band change is no longer seeded
+        # here: the owner records it himself with ``review ic01-owner-change`` (first line only, D-177).
+        recs = seeds.seed(audit, q, roles)
         print(f"{len(recs)} SYNTHETIC review records written; chain {audit.verify_chain()}")
+        return 0
+    if args.review_cmd == "ic01-owner-change":
+        from .forecast.band_calibration import record_owner_change
+
+        rec = record_owner_change(audit, ROOT / "config" / "forecast.yaml", args.owner)
+        print(f"IC-01 owner change {'written: seq ' + str(rec['seq']) if rec else 'already in the log: nothing written'}; chain {audit.verify_chain()}")
         return 0
     if args.review_cmd == "list":
         date = args.date or q["date"].max()
@@ -250,7 +258,9 @@ def add_parsers(sub, common) -> None:
     rc.add_argument("--item", required=True)
     rc.add_argument("--stage", required=True)
     rc.add_argument("--comment", required=True)
-    rs.add_parser("seed", help="write the SYNTHETIC example decisions for the stress window")
+    rs.add_parser("seed", help="write the SYNTHETIC example decisions for the stress window (once only, D-177)")
+    ro = rs.add_parser("ic01-owner-change", help="log, once, the owner's approval of the IC-01 band widening (first line; 2nd-line sign-off stays open, D-177)")
+    ro.add_argument("--owner", required=True, help="the owner's name, as on the Config tab")
     r.set_defaults(func=cmd_review)
 
     d = sub.add_parser("daily-run", help="gated daily pipeline: input -> reconciliation -> ratios -> forecast -> ILST -> indicators -> limits -> attribution -> explanations -> review queue")

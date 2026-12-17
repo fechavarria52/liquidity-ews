@@ -160,3 +160,38 @@ def record_band_change(audit, forecast_yaml, previous_content: bytes, comparison
                  "diff": diff, "reason": INTERIM_CONTROL_LABEL, "control_id": "IC-01", "issue_id": "ISS-04", "inventory_id": "MI-06", "decision_id": "D-104",
                  "parameters": {"band_inflation": b.get("band_inflation"), "extreme_q": b.get("extreme_q"), "lower_q": b.get("lower_q"), "upper_q": b.get("upper_q")},
                  "coverage_before_after_pre_stress": cov, "pending": "empirical backtesting against actual deposit outflow data"})
+
+
+def record_owner_change(audit, forecast_yaml, owner: str, owner_role: str = "1LoD") -> dict | None:
+    """Write, once, the owner's own ASSUMPTION_CHANGE record for the IC-01 band widening (first line only).
+
+    Why: the owner chose (Decision D-177) to log the band widening in his own name as
+    the first-line owner, and to leave the second-line sign-off open until an
+    independent reviewer is named (finding FND-01). The record is not marked
+    synthetic, but it says the data are synthetic and the identity is self-declared
+    (issue ISS-06: there is no sign-in or entitlement system in this prototype).
+    Inputs: the audit log, the path of config/forecast.yaml (its hash is recorded),
+    the owner's name and role. Output: the record written, or None when an IC-01
+    change record is already in the log, so a second run writes nothing.
+    Example: ``record_owner_change(audit, "config/forecast.yaml", "Felix Echavarria")``.
+    """
+    from pathlib import Path
+
+    from ..controls.audit import sha256_text
+
+    if any(r["event_type"] == "ASSUMPTION_CHANGE" and (r.get("details") or {}).get("control_id") == "IC-01" for r in audit.records()):
+        return None
+    p = Path(forecast_yaml)
+    content = p.read_bytes()
+    b = A.load_settings(p).section("baseline")
+    version = b.get("band_parameterization_version", "BL-2026.12-v2-conservative")
+    # No "path" key: this record must not stand in for the file registration that register_file keeps.
+    return audit.append(
+        "ASSUMPTION_CHANGE", f"deposit_baseline band widening approved by the owner (first line): band_inflation 1.00 -> {b.get('band_inflation')} ({version}) - "
+                             f"{INTERIM_CONTROL_LABEL}"[:500],
+        assumptions_version=version, actor=owner, actor_role=owner_role,
+        justification=f"{INTERIM_CONTROL_LABEL}. Approved by the owner on synthetic data; second-line sign-off pending until an independent reviewer is named (FND-01).",
+        details={"kind": "forecast_settings", "sha256": sha256_text(content), "version": version, "reason": INTERIM_CONTROL_LABEL,
+                 "control_id": "IC-01", "issue_id": "ISS-04", "inventory_id": "MI-06", "decision_id": "D-177",
+                 "parameters": {"band_inflation": b.get("band_inflation")}, "approved_by_owner": True, "second_line_sign_off": "pending (FND-01)",
+                 "synthetic": False, "data_note": "the data are synthetic; the identity is self-declared (ISS-06)"})

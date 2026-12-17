@@ -877,10 +877,43 @@ def ic01_evidence(inp) -> tuple[str, str]:
     """
     recs = [r for r in inp.audit_records if r.get("event_type") == "ASSUMPTION_CHANGE" and (r.get("details") or {}).get("control_id") == "IC-01"]
     if recs:
-        return f"Found: audit record seq {recs[-1].get('seq')} (ASSUMPTION_CHANGE, control_id IC-01, actor {recs[-1].get('actor')}).", "engine"
+        ch = recs[-1]
+        # The 2nd-line sign-off is a REVIEW_APPROVAL on the change's item id (workflow.sign_off_assumption_change).
+        iid = "ASSUMPTION:" + str((ch.get("details") or {}).get("sha256", ""))[:16]
+        signed = any(r.get("event_type") == "REVIEW_APPROVAL" and (r.get("details") or {}).get("item_id") == iid for r in inp.audit_records)
+        if not signed:
+            # Decision D-177: the owner logged the change himself; the independent sign-off is still open (FND-01).
+            return (f"Change logged by owner {ch.get('actor')} (audit record seq {ch.get('seq')}, ASSUMPTION_CHANGE, control_id IC-01); "
+                    "2nd-line sign-off pending until an independent reviewer is named (FND-01)."), "warn"
+        return f"Found: audit record seq {ch.get('seq')} (ASSUMPTION_CHANGE, control_id IC-01, actor {ch.get('actor')}).", "engine"
     # Wording chosen by Felix on 2026-12-17 (Decision D-176); the check itself is unchanged.
     return ("Missing: no approved change or sign-off is logged for this control yet. To close it, log the band widening as an "
             "assumption change, then a named reviewer's sign-off (audit record ASSUMPTION_CHANGE)."), "warn"
+
+
+def _true(v) -> bool:
+    """Whether a cell from a results table means yes (True, "True", "TRUE", 1); blanks and NaN mean no."""
+    if v is None or (isinstance(v, float) and v != v):
+        return False
+    return str(v).strip().upper() in ("TRUE", "1", "1.0", "Y", "YES")
+
+
+def attention_rows(sd: pd.DataFrame) -> pd.DataFrame:
+    """The status-detail rows a reviewer needs to look at: not GREEN, or a use limit, override note or CFP trigger.
+
+    Why: the owner asked for the Review tab to show only these (Decision D-178); all
+    indicators stay on the Indicators tab. A NOT_PROVIDED indicator is kept, so a
+    missing market feed stays visible.
+    Example: 29 indicators with 10 flagged and EWI-X1 to X4 NOT_PROVIDED give 14 rows.
+    """
+    if sd.empty:
+        return sd
+    keep = []
+    for x in sd.to_dict("records"):
+        not_green = any(str(x.get(k) or "").upper() not in ("", "GREEN", "NAN") for k in ("status", "governed_status"))
+        note = str(x.get("override_note") or "").strip() not in ("", "nan", "None")
+        keep.append(not_green or note or _true(x.get("use_limit_applied")) or _true(x.get("cfp_trigger")))
+    return sd[keep].reset_index(drop=True)
 
 
 def status_detail(T: dict[str, pd.DataFrame], as_of: str) -> pd.DataFrame:
@@ -1006,11 +1039,16 @@ def sheet_review(ctx: Ctx) -> None:
     w.put(r, 1, "Breach type blank: the overall state is not BREACH. Types (D-143): ACTUAL_BREACH carries the notification obligation; PROJECTED_BREACH and "
                 "PROJECTED_BREACH_STRESS give no 249.40(a) notification. The notify text is the engine's, never a fixed label.", "note")
     r += 2
-    sd = status_detail(T, inp.as_of)
-    if sd.empty:
+    sd_all = status_detail(T, inp.as_of)
+    sd = attention_rows(sd_all)
+    if sd_all.empty:
         w.put(r, 1, "No indicator status history for this date.", "note")
         r += 2
     else:
+        # Decision D-178: only the rows that need a reviewer's attention; the full list is on the Indicators tab.
+        w.put(r, 1, f"GREEN indicators with no override, use limit or CFP trigger are left out ({len(sd)} of {len(sd_all)} shown); "
+                    f"all {len(sd_all)} are on the Indicators tab.", "note")
+        r += 1
         hdr = {"indicator_id": "Indicator", "name": "Name", "status": "Computed status (after the use limit)", "status_raw": "Status before the use limit",
                "use_limit_applied": "Use limit applied", "breach_type": "Breach type", "consecutive_actual_breach_days": "Consecutive actual breach days",
                "cfp_trigger_excluded": "Excluded from CFP trigger (use limit)", "governed_status": "Governed status", "cfp_trigger": "CFP trigger",
