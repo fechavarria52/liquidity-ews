@@ -36,44 +36,47 @@ from xml.sax.saxutils import escape
 
 #: Internal tab name to numbered display name, in Felix's reading order (D-128).
 #: Felix's list numbered 1 to 25 plus governance and control tabs; Positions was
-#: added after his list was written, so it sits with the other masters as 18.
+#: added after his list was written, so it sits with the other masters. On
+#: 2026-12-16 he moved Config to sit right after README (Decision D-164), and
+#: Derivatives Data after the NSFR tabs, with Audit among the control tabs (D-168).
 DISPLAY_NAMES: dict[str, str] = {
     "README": "01 README",
-    "Dashboard": "02 Dashboard",
-    "Forecast": "03 Forecast",
-    "ILST": "04 ILST",
-    "ILST_Daily": "05 ILST Daily",
-    "Indicators": "06 Indicators",
-    "Indicator_History": "07 Indicators History",
-    "Ratio_History": "08 Ratios History",
-    "FR2052a": "09 FR2052a",
-    "LCR": "10 LCR",
-    "LCR_Data": "11 LCR Data",
-    "NSFR": "12 NSFR",
-    "NSFR_Data": "13 NSFR Data",
-    "wSTWF": "14 wSTWF",
-    "STWF_Data": "15 STWF Data",
-    "Source_Rows": "16 Source Rows",
-    "Source_Mappings": "17 Source Mappings",
-    "Positions": "18 Positions",
-    "Customer_Master": "19 Customer Master",
-    "Securities_Master": "20 Securities Master",
-    "Collateral_Master": "21 Collateral Master",
-    "Deriv_Data": "22 Derivatives Data",
-    "Appendix_Lists": "23 Appendix List",
-    "Rules": "24 Rules",
-    "Product_Map": "25 Product Mapping",
-    "Config": "26 Config",
-    # Governance tabs: human review, model inventory, issues, validation, audit trail.
-    "Review": "27 Review",
-    "Model_Inventory": "28 Model Inventory",
-    "Issues": "29 Issues",
-    "Validation": "30 Validation",
-    "Audit": "31 Audit",
-    # Control tabs: record checks, reconciliation to the engine, build metadata.
-    "Record_Checks": "32 Record Checks",
-    "Reconciliation": "33 Reconciliation",
-    "Metadata": "34 Metadata",
+    "Config": "02 Config",
+    "Dashboard": "03 Dashboard",
+    "Forecast": "04 Forecast",
+    "ILST": "05 ILST",
+    "ILST_Daily": "06 ILST Daily",
+    "ILST_Calib": "07 ILST Calibration Demo",
+    "Indicators": "08 Indicators",
+    "Indicator_History": "09 Indicators History",
+    "Ratio_History": "10 Ratios History",
+    "FR2052a": "11 FR2052a",
+    "LCR": "12 LCR",
+    "LCR_Data": "13 LCR Data",
+    "NSFR": "14 NSFR",
+    "NSFR_Data": "15 NSFR Data",
+    "Deriv_Data": "16 Derivatives Data",
+    "wSTWF": "17 wSTWF",
+    "STWF_Data": "18 STWF Data",
+    "Source_Rows": "19 Source Rows",
+    "Source_Mappings": "20 Source Mappings",
+    "Positions": "21 Positions",
+    "Customer_Master": "22 Customer Master",
+    "Securities_Master": "23 Securities Master",
+    "Collateral_Master": "24 Collateral Master",
+    "Appendix_Lists": "25 Appendix List",
+    "Rules": "26 Rules",
+    "Product_Map": "27 Product Mapping",
+    # Governance tabs: human review, model inventory, issues, validation.
+    "Review": "28 Review",
+    "Model_Inventory": "29 Model Inventory",
+    "Issues": "30 Issues",
+    "Validation": "31 Validation",
+    # Control tabs: reconciliation to the engine, record checks, audit trail, build metadata.
+    "Reconciliation": "32 Reconciliation",
+    "Record_Checks": "33 Record Checks",
+    "Audit": "34 Audit",
+    "Metadata": "35 Metadata",
 }
 
 #: Tab order the builder uses (internal names), the same order as DISPLAY_NAMES.

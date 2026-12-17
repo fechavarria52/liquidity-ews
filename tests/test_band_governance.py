@@ -106,7 +106,8 @@ def test_issues_csv_has_open_internal_finding_and_interim_control():
     fnd = iss.loc["FND-01"]
     assert fnd["status"] == "OPEN" and fnd["type"].startswith("Internal finding") and fnd["severity"] == "HIGH"
     assert "requires structural separation before production sign-off" in fnd["description"]
-    assert fnd["remediation_plan"] and fnd["target_date"] and "to be assigned" in fnd["owner"]
+    # Decision D-181: Felix is the interim owner until roles are assigned (FND-01 stays OPEN).
+    assert fnd["remediation_plan"] and fnd["target_date"] and fnd["owner"] == "Felix Echavarria"
     # Decision D-155: MRA / MRIA are examiner terms, so no self-identified issue may carry them or "MRI".
     assert not iss.index.str.startswith(("MRI", "MRA")).any() and not iss["type"].str.contains("Material Risk Issue").any()
     assert BC.INTERIM_CONTROL_LABEL in iss.loc["ISS-04", "compensating_controls"] and "IC-01" in iss.loc["ISS-04", "compensating_controls"]

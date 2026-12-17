@@ -11,6 +11,7 @@ Why it matters to a reviewer:
 from __future__ import annotations
 
 import copy
+import dataclasses
 import datetime as dt
 import json
 from decimal import Decimal
@@ -261,3 +262,41 @@ def test_open_fund_shares_reconcile_independently(firm):
     ck = _recon_hand_built(res, s)
     assert ck.failed == 0, ck.rows
     assert res.rsf_lines_total == pytest.approx(85.0)
+
+
+def test_front_office_flag_splits_reconcile_independently(firm):
+    """Proves that the re-performance ties an O.D.15 split 300 x 90% + 100 x 50% and a multifamily part on 85%, with its own factor copies, and fails a part on the wrong risk-weight line (D-171, D-172)."""
+    from liquidity_ews import nsfr
+
+    tn = _nsfr_test_helpers()
+    s = tn.snap(S_B=[tn.CAPITAL], O_D=[tn.dep("O.D.15", "Retail", 400.0)], I_S=[tn.mortgage(100.0, 0.5)])
+    fo = tn.front_office([("O.D-T001", 300.0, None, "Y"), ("O.D-T001", 100.0, None, None), ("I.S-T001", 60.0, "COL-1", None),
+                          ("I.S-T001", 40.0, "COL-2", None)], [("COL-1", "Y"), ("COL-2", "N")])
+    res = nsfr.compute_nsfr(s, firm, front_office=fo)
+    ck = _recon_hand_built(res, s)
+    assert ck.failed == 0, ck.rows
+    assert res.asf == pytest.approx(1320.0) and res.rsf_lines_total == pytest.approx(60 * 0.65 + 40 * 0.85)
+    assert R.independent_factor("SUPP-NSFR-001*UNID") == Decimal("0.50") and R.independent_factor("NSFR-072*MF-073") == Decimal("0.65")
+    # A multifamily part put on the 65% line although the raw risk weight is 50% (above the 20% cut-off) is caught.
+    bad = res.records.copy()
+    sel = bad["rule_id"] == "NSFR-072*MF-078"
+    bad.loc[sel, "rule_id"] = "NSFR-072*MF-073"
+    ck2 = R._Checks("T", keep_passing=False)
+    R.reconcile_nsfr(ck2, dataclasses.replace(res, records=bad), {(t, str(r["record_id"])): {k: "" if v is None or v != v else str(v) for k, v in r.items()}
+                                                                  for t, df in s.items() for r in df.to_dict("records")})
+    assert any(r["measure"] == "multifamily line by risk weight" and r["status"] == "FAIL" for r in ck2.rows)
+
+
+def test_history_reads_the_front_office_flags_of_a_generated_date(generated, firm):
+    """Proves that history.compute_date reaches the front office of a generated date by the D-160 route and uses its two flag columns, now written by the generator (D-166, D-171); the fallback without the columns is proved in test_nsfr.py."""
+    from liquidity_ews import history, nsfr_flags
+
+    data, man = generated
+    d = man["snapshots"][-1]["date"]
+    fo = nsfr_flags.load(data, d)
+    assert fo.available and fo.has(nsfr_flags.PAYEE_COLUMN) and fo.has(nsfr_flags.FAMILY_COLUMN)
+    r = history.compute_date(data, firm, d)
+    msgs = " ".join(x.message for x in r.nsfr.findings)
+    assert "no identified_retail_payee column" not in msgs
+    rc = R.reconcile_date(data, firm, d, r)
+    assert rc.passed

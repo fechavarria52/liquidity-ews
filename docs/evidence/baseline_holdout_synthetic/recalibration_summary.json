@@ -1,0 +1,23 @@
+{
+ "mode": "holdout",
+ "label": "SYNTHETIC",
+ "estimation_days": 150,
+ "estimation_first": "2025-12-12",
+ "estimation_last": "2026-07-17",
+ "test_first": "2026-07-20",
+ "test_last": "2026-12-10",
+ "test_days": 100,
+ "stress_start": "2026-11-04",
+ "n_dates": 250,
+ "n_segments": 33,
+ "first_date": "2025-12-12",
+ "last_date": "2026-12-10",
+ "band_inflation_configured": 1.25,
+ "band_inflation_estimated": 1.65,
+ "band_inflation_before": 1.25,
+ "band_inflation_after": 1.65,
+ "passes_after": false,
+ "may_lift": false,
+ "conclusion": "MAY NOT BE LIFTED: the band estimated on the estimation window FAILS the backtest criterion on the held-out window at horizon(s) 1, 20, 30 business days (history is SYNTHETIC).",
+ "note": ""
+}

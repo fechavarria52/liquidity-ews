@@ -37,15 +37,18 @@ def test_daily_run_passes_all_gates(generated, firm, ews_history, tmp_path):
     assert ind.detail["history_available"] is True
     fc = next(g for g in r.gates if g.name == "forecast")
     assert fc.detail["lcr_projected_min"] is not None
-    # Limits gate (Decision D-157): with the shipped blank limits every limit is a PLACEHOLDER and nothing is logged as a breach.
+    # Limits gate (Decisions D-157, D-165): the shipped limits carry the owner's values, so every limit is evaluated
+    # (none is a PLACEHOLDER) and each breach of the day writes one LIMIT_BREACH record.
     lg = next(g for g in r.gates if g.name == "limits")
-    assert lg.detail["status_counts"] == {"PLACEHOLDER: not approved": 8} and lg.detail["n_limit_breach_records"] == 0
+    sc = lg.detail["status_counts"]
+    assert sum(sc.values()) == 8 and set(sc) <= {"WITHIN LIMIT", "BREACH"}
+    assert lg.detail["n_limit_breach_records"] == sc.get("BREACH", 0)
     assert (tmp_path / "out" / "limits.csv").exists()
     # ILST gate (Decisions D-159, D-160): the securities master gives every scenario its issuer data, so all
-    # result rows are tested shares; the limits are blank, so each reads PLACEHOLDER and none is a NOT TESTED row.
+    # result rows are tested shares against the owner's limits (D-165), so none is PLACEHOLDER or NOT TESTED.
     ig = next(g for g in r.gates if g.name == "ilst")
     bc = ig.detail["buffer_concentration"]
-    assert set(bc) == {"PLACEHOLDER: not approved"} and bc["PLACEHOLDER: not approved"] >= 12
+    assert set(bc) <= {"WITHIN LIMIT", "BREACH"} and sum(bc.values()) >= 12
     ev = [x["event_type"] for x in a.records()]
     assert "EXPLANATION_DRAFT" in ev and ev[-1] == "ENGINE_RUN" and a.records()[-1]["details"]["engine"] == "daily-run"
     assert a.verify_chain().ok

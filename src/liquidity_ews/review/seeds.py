@@ -48,10 +48,24 @@ def _item(q: pd.DataFrame, date: str, ind: str) -> dict[str, Any] | None:
     return x.iloc[0].to_dict() if len(x) else None
 
 
+def already_seeded(audit: AuditLog) -> bool:
+    """Whether the log already holds the scripted synthetic review decisions (so a rebuild must not write them again).
+
+    Why: the audit log only grows (CLAUDE.md rule 7), so each rerun of the seed used to add the
+    same example decisions again; they appeared three times on the Review tab (Decision D-177).
+    Example: after one ``review seed`` this is True; a fresh log gives False.
+    """
+    return any(r["event_type"] in ("REVIEW_DECISION", "REVIEW_APPROVAL") and (r.get("details") or {}).get("synthetic")
+               and str(r.get("comment") or "").startswith(TAG) and not str((r.get("details") or {}).get("item_id") or "").startswith("ASSUMPTION:")
+               for r in audit.records())
+
+
 def seed(audit: AuditLog, queue: pd.DataFrame, roles: W.Roles | None = None, band_change_record: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """Write the synthetic decisions whose items exist in ``queue``; returns the records written."""
+    """Write the synthetic decisions whose items exist in ``queue``; returns the records written (none if already seeded, D-177)."""
     roles = roles or W.load_roles()
     out: list[dict[str, Any]] = []
+    if already_seeded(audit):
+        return out
 
     def state(date, ind):
         """The item's current review state, rebuilt from the audit log (None if not in the queue)."""

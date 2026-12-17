@@ -34,16 +34,18 @@ from typing import Any, Mapping
 
 import pandas as pd
 
-PAYLOAD_VERSION = "EXP-PAYLOAD-v1"
+# v2 (Decision D-180): plain names of the attribution groups, the total change per lag and an indicator caveat.
+PAYLOAD_VERSION = "EXP-PAYLOAD-v2"
 
 # The allow-list: the only keys permitted in each section of the payload. Any other
 # key makes :func:`validate` refuse the payload.
 
 TOP_KEYS = ("payload_version", "as_of_date", "indicator", "current", "thresholds", "attribution", "context", "history")
-INDICATOR_KEYS = ("indicator_id", "name", "category", "formula", "regulatory_hook", "calibration_status", "threshold_set_version", "attribution_base")
+INDICATOR_KEYS = ("indicator_id", "name", "category", "formula", "regulatory_hook", "calibration_status", "threshold_set_version", "attribution_base", "caveat")
 CURRENT_KEYS = ("status", "prior_status", "status_changed", "rule_fired", "rules_fired", "primary_metric", "display", "value", "prior_value",
                 "change", "value_text", "prior_value_text", "change_text", "compare_date")
-ATTRIB_KEYS = ("lag", "compare_date", "dimension", "group", "rank", "contribution", "share_of_change", "contribution_text")
+ATTRIB_KEYS = ("lag", "compare_date", "dimension", "group", "group_name", "rank", "contribution", "share_of_change", "contribution_text",
+               "total_change", "total_change_text")
 CONTEXT_KEYS = ("lcr", "nsfr", "lcr_text", "nsfr_text", "lcr_projected_min", "hqla_surplus_usd_mn", "ilst_min_survival_days",
                 "ilst_survival_days_by_scenario", "ilst_buffer_surplus_usd_mn", "overall_state", "escalation_tier")
 HISTORY_KEYS = ("previous_explanation", "previous_explanation_date", "reviewer_comments")
@@ -84,7 +86,7 @@ def fmt(value: float | None, display: str) -> str | None:
 
     Examples: ``fmt(1.1237, "pct")`` gives "112.37%"; ``fmt(-0.031, "pp")`` gives
     "-3.10pp"; ``fmt(-2500, "usd_mn")`` gives "-$2,500mn"; ``fmt(42, "days")`` gives
-    "42 days".
+    "42 days"; ``fmt(0.0039, "index")`` gives "0.0039".
     """
     if value is None:
         return None
@@ -96,6 +98,8 @@ def fmt(value: float | None, display: str) -> str | None:
         return f"-${-value:,.0f}mn" if value < 0 else f"${value:,.0f}mn"
     if display == "days":
         return f"{value:.0f} days"
+    if display == "index":
+        return f"{value:.4f}"
     return f"{value:.4g}"
 
 
@@ -110,6 +114,43 @@ def _base(ind: str) -> str | None:
 
     b = BASES.get(ind)
     return b.get("base") if b else None
+
+
+def _unit(ind: str) -> str:
+    """Display unit of an additive attribution: the base's "unit" in ews/metrics.py BASES, else USD mn (D-180). Example: EWI-15 gives "index"."""
+    from ..ews.metrics import BASES
+
+    return (BASES.get(ind) or {}).get("unit") or "usd_mn"
+
+
+def group_names() -> dict[str, str]:
+    """Plain names of FR 2052a codes from the reference CSVs: products by pid, tables by their mapping label.
+
+    Why: a reviewer reads "O.D.6 (Non-Operational Account Balances)" faster than
+    "O.D.6" (Decision D-180). Products come from products.csv (product_name); a
+    table's name comes from the "Name (code)" labels in the LCR and NSFR mappings.
+    Example: group_names()["I.A.1"] is "Unencumbered Assets"; ["I.A"] is "Inflows-Assets".
+    """
+    from .. import reference_data
+
+    names = dict(zip(reference_data.load("products")["pid"].astype(str), reference_data.load("products")["product_name"].astype(str)))
+    rx = re.compile(r"^(.+?) \(([IOS]\.[A-Z]{1,3})\)$")
+    for m in ("lcr_mapping", "nsfr_mapping"):
+        df = reference_data.load(m)
+        for v in df["fr2052a_table"].dropna().astype(str):
+            for part in v.split("|"):
+                hit = rx.match(part.strip())
+                if hit:
+                    names.setdefault(hit.group(2), hit.group(1))
+    return names
+
+
+def caveats() -> dict[str, str]:
+    """Indicator caveats for the explanation drafts, from reference/explanation_caveats.csv (Decision D-180)."""
+    from .. import reference_data
+
+    df = reference_data.load("explanation_caveats")
+    return dict(zip(df["indicator_id"].astype(str), df["caveat"].astype(str)))
 
 
 def build(status_row: Mapping[str, Any], attribution: pd.DataFrame | None, indicator_def: Mapping[str, Any], thresholds_applied: Mapping[str, str] | str,
@@ -133,6 +174,7 @@ def build(status_row: Mapping[str, Any], attribution: pd.DataFrame | None, indic
     if isinstance(thresholds_applied, str):
         thresholds_applied = json.loads(thresholds_applied) if thresholds_applied else {}
     att = []
+    names = group_names()
     if attribution is not None and not attribution.empty:
         a = attribution[(attribution["indicator_id"] == r["indicator_id"]) & (attribution["date"] == r["date"]) & attribution["lag"].isin(LAGS)]
         a = a[a["dimension"].isin(ATTRIB_DIMS)]  # the free-text "detail" dimension is never sent
@@ -140,16 +182,18 @@ def build(status_row: Mapping[str, Any], attribution: pd.DataFrame | None, indic
             if str(x.group) not in ("(residual)", "(other groups)") and int(x.rank) > TOP_N:
                 continue
             c = _f(x.contribution)
+            tc = _f(getattr(x, "total_change", None))
+            unit = "pp" if x.kind == "ratio" else _unit(r["indicator_id"])
             att.append({"lag": int(x.lag), "compare_date": str(x.compare_date), "dimension": str(x.dimension), "group": str(x.group),
-                        "rank": int(x.rank), "contribution": c, "share_of_change": _f(x.share_of_change),
-                        "contribution_text": fmt(c, "pp" if x.kind == "ratio" else "usd_mn")})
+                        "group_name": names.get(str(x.group)), "rank": int(x.rank), "contribution": c, "share_of_change": _f(x.share_of_change),
+                        "contribution_text": fmt(c, unit), "total_change": tc, "total_change_text": fmt(tc, unit)})
     p = {
         "payload_version": PAYLOAD_VERSION,
         "as_of_date": str(r["date"]),
         "indicator": {"indicator_id": r["indicator_id"], "name": indicator_def.get("name", r.get("name")), "category": indicator_def.get("category", r.get("category")),
                       "formula": indicator_def.get("formula"), "regulatory_hook": indicator_def.get("regulatory_hook"),
                       "calibration_status": calibration_status, "threshold_set_version": threshold_set_version,
-                      "attribution_base": _base(r["indicator_id"])},
+                      "attribution_base": _base(r["indicator_id"]), "caveat": caveats().get(str(r["indicator_id"]))},
         "current": {"status": r["status"], "prior_status": r.get("prior_status") if isinstance(r.get("prior_status"), str) else None,
                     "status_changed": bool(r.get("status_changed")), "rule_fired": r.get("rule_fired"), "rules_fired": r.get("rules_fired") if isinstance(r.get("rules_fired"), str) else None,
                     "primary_metric": r.get("primary_metric"), "display": disp, "value": v, "prior_value": pv, "change": ch,
@@ -258,4 +302,6 @@ def strip_tokens(s: str) -> str:
 
 def drivers(p: Mapping[str, Any]) -> set[str]:
     """The attribution group names in the payload (for example "O.D.6", "EUR"), excluding "(residual)"."""
-    return {a["group"] for a in p.get("attribution", []) if a["group"] != "(residual)"}
+    out = {a["group"] for a in p.get("attribution", []) if a["group"] != "(residual)"}
+    # The plain names (D-180) are payload text too, so a word inside a name is not an unlisted driver.
+    return out | {a["group_name"] for a in p.get("attribution", []) if a.get("group_name")}

@@ -363,7 +363,7 @@ def print_setup(ws: Worksheet, landscape: bool = True, title_rows: str | None = 
     ws.print_options.gridLines = False
     ws.page_margins.left = ws.page_margins.right = 0.4
     ws.page_margins.top = ws.page_margins.bottom = 0.5
-    ws.oddFooter.center.text = "&A - page &P of &N - SYNTHETIC DATA - NOT FOR REGULATORY REPORTING"
+    ws.oddFooter.center.text = "&A - page &P of &N - Data: synthetic (fictional bank)"
     ws.oddFooter.center.size = 8
     if title_rows:
         ws.print_title_rows = title_rows

@@ -328,11 +328,17 @@ def front_office_frame(sources: pd.DataFrame, as_of: str) -> FrontOffice:
         sid = pool[cc][_pick(r["source_id"], len(pool[cc]))] if cc in pool else None
         direct = None if sid or cc is None else any_types[cc][_pick(r["source_id"], len(any_types[cc]))]
         et, ed = _type_and_date(k.get("effective_maturity_bucket"), d0)
+        # One-to-four-family flag of residential property (Felix, 2026-12-16; Decision D-166): the loan system
+        # records the property type, which FR 2052a does not carry. The synthetic retail book is home mortgages
+        # by design, so every residential item (RESI-1ST, RESI-JR) is a one-to-four-family home: "Y".
+        # Other collateral has no flag (blank).
+        one_to_four = ("Y" if direct in ("RESI-1ST", "RESI-JR") else "N") if cc == "P-1" else None
         lrows.append({"collateral_id": cid, "source_id": r["source_id"], "security_id": sid, "asset_type_direct": direct,
                       "pledge_code": code_of("encumbrance_type", k.get("encumbrance_type")), "encumbrance_end_type": et, "encumbrance_end_date": ed,
-                      "rehypothecated": k.get("rehypothecated"), "unencumbered": k.get("unencumbered")})
+                      "rehypothecated": k.get("rehypothecated"), "unencumbered": k.get("unencumbered"), "one_to_four_family": one_to_four})
     collateral = pd.DataFrame(lrows, columns=["collateral_id", "source_id", "security_id", "asset_type_direct", "pledge_code",
-                                              "encumbrance_end_type", "encumbrance_end_date", "rehypothecated", "unencumbered"])
+                                              "encumbrance_end_type", "encumbrance_end_date", "rehypothecated", "unencumbered",
+                                              "one_to_four_family"])
 
     # Step 6: the source rows: ids, codes, dates and plain facts.
     out = []
@@ -353,6 +359,10 @@ def front_office_frame(sources: pd.DataFrame, as_of: str) -> FrontOffice:
         row["forward_start_date"] = r.get("forward_start_date") if k.get("forward_start_bucket") is not None else None
         for f in PASS_FIELDS:
             row[f] = k.get(f)
+        # Identified retail payee (Felix, 2026-12-16; Decision D-166): the deposit system records whether a retail
+        # O.D.15 balance has an identified payee, which FR 2052a does not carry. The synthetic retail O.D.15 row is a
+        # pool of cashier's and official checks, which have no identified holder: "N". Other rows have no flag (blank).
+        row["identified_retail_payee"] = "N" if k["product"] == "O.D.15" and k.get("counterparty") == "Retail" else None
         for c, v in r.items():
             if not c.startswith("key:") and c not in row and c not in ("table", "maturity_type", "maturity_date", "forward_start_date"):
                 row[c] = v

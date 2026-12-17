@@ -105,7 +105,7 @@ def test_record_checks_tab_passes_and_flags_breaks(generated, tmp_path):
     import openpyxl
 
     wb = openpyxl.load_workbook(path, read_only=True)
-    for sheet, amount_col, check_col in (("LCR_Data", 18, "Z"), ("NSFR_Data", 17, "W"), ("Deriv_Data", 10, "P"), ("STWF_Data", 12, "Q")):
+    for sheet, amount_col, check_col in (("LCR_Data", 18, "Z"), ("NSFR_Data", 17, "X"), ("Deriv_Data", 10, "P"), ("STWF_Data", 12, "Q")):
         cells = [row[amount_col - 1] for row in wb[sheet].iter_rows(min_row=6, values_only=True) if row[2]]
         assert cells and all(isinstance(c, str) and "FR2052a!" in c for c in cells), sheet
         checks = [v for k, v in vals[sheet].items() if k.startswith(check_col) and k[len(check_col):].isdigit() and int(k[len(check_col):]) >= 6]
@@ -202,8 +202,8 @@ def test_tab_rename_rewrites_references_outside_text():
     from liquidity_ews.workbook.tab_names import DISPLAY_NAMES, _rename_refs, _rename_text
 
     f = 'IF(Source_Rows!A1="LCR!x", SUM(\'Ratio_History\'!B5, LCR!D3), XLCR!A1)'
-    assert _rename_refs(f, DISPLAY_NAMES) == "IF('16 Source Rows'!A1=\"LCR!x\", SUM('08 Ratios History'!B5, '10 LCR'!D3), XLCR!A1)"
-    assert _rename_text("See Source_Rows and the LCR tab", DISPLAY_NAMES) == "See 16 Source Rows and the LCR tab"
+    assert _rename_refs(f, DISPLAY_NAMES) == "IF('19 Source Rows'!A1=\"LCR!x\", SUM('10 Ratios History'!B5, '12 LCR'!D3), XLCR!A1)"
+    assert _rename_text("See Source_Rows and the LCR tab", DISPLAY_NAMES) == "See 19 Source Rows and the LCR tab"
     assert len(set(DISPLAY_NAMES.values())) == len(DISPLAY_NAMES) and all(len(v) <= 31 for v in DISPLAY_NAMES.values())
 
 
@@ -282,7 +282,8 @@ def test_config_limit_formulas_match_engine(generated, tmp_path):
     cfg = copy.deepcopy(inp.limits_cfg)
     lims = cfg["limits"]
     # Illustrative test values only (not limits): a ceiling breached, an approved ceiling met,
-    # a floor breached, a limit whose metric is missing, and the rest left blank.
+    # a floor breached, a limit whose metric is missing, and one limit set blank (the shipped file carries
+    # the owner's values since D-165, so the blank case is made here).
     lims[0].update(value=0.01, escalation="Treasurer, then ALCO")
     lims[1].update(value=0.99, owner="Treasurer", approval_date="2026-12-01")
     lims[2].update(value=0.50, direction="min")
@@ -290,6 +291,7 @@ def test_config_limit_formulas_match_engine(generated, tmp_path):
     # An owner of spaces only is blank to the engine (NOT APPROVED); a zero ceiling with a zero metric has utilization 0.
     lims[4].update(owner="   ", approval_date="2026-12-01")
     lims[6].update(value=0.0, direction="max", owner="Treasurer", approval_date="2026-12-01")
+    lims[5].update(value=None, owner="", approval_date="", escalation="")
     metrics = {lims[0]["metric"]: 0.30, lims[1]["metric"]: 0.20, lims[2]["metric"]: 0.30, lims[4]["metric"]: 1000.0, lims[6]["metric"]: 0.0}
     inp.limits_cfg = cfg
     asof = LIM.evaluate(metrics, LIM.LimitSet(Path("test.yaml"), cfg, ""), d)

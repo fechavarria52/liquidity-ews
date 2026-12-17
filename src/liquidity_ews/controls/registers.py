@@ -17,7 +17,9 @@ compensating controls - one source for docs/model_inventory.{md,csv}, docs/issue
 validation report and the workbook tables, so the statements are worded identically everywhere.
 
 Regulatory statements are limited to what spec 04 (A.2.1 SR 10-6, A.4.1 SR 26-2) records; anything else is
-marked UNVERIFIED. Owners, validators and dates are PLACEHOLDERS for the firm to fill in."""
+marked UNVERIFIED. Owners and dates are PLACEHOLDERS for the firm to fill in. The validator and the
+independent 252.34(d) reviewer are named as roles only (owner decision 3a of 2026-12-16, Decision D-174):
+Model Risk Management (second line) validates and Internal Audit (third line) reviews; no person is named."""
 
 from __future__ import annotations
 
@@ -75,7 +77,12 @@ USE_LIMIT_CONTROL_TEXT = ("Deposit-baseline use limit (config/thresholds.yaml se
                           "the Kupiec backtest rejects; raw and capped statuses are both shown and logged (USE_LIMIT_APPLIED).")
 
 OWNER = "[owner - to be assigned]"
-VALIDATOR = "[independent validator - to be assigned]"
+# Owner decision 3a of 2026-12-16 (docs/counsel/open_list_decisions_2026-12-16.md, Decision D-174):
+# roles only, no people. Model Risk Management validates (second line); Internal Audit is the
+# independent reviewer named by 252.34(d) (third line). Naming the roles does not close FND-01:
+# the separation work in its remediation plan is still to be done.
+VALIDATOR = "Model Risk Management (second line)"
+REVIEWER_252_34D = "Internal Audit (third line)"
 
 SR26_MODEL = "Meets the SR 26-2 model definition (Sec. II: complex quantitative method applying statistical / economic / financial theories)"
 SR26_EXCL = ("Deterministic rule-based calculation - excluded from the SR 26-2 model definition (Sec. II exclusion: deterministic rule-based "
@@ -157,8 +164,10 @@ ISSUE_COLUMNS = ["issue_id", "type", "severity", "title", "description", "source
 ISSUES: list[dict[str, str]] = [
     {"issue_id": FINDING_ID, "type": FINDING_TYPE, "severity": "HIGH", "title": FINDING_TITLE, "description": FINDING_TEXT,
      "source": "Validation finding F-INDEP / limitation V-LIM-01; owner requirement (step 4)", "status": "OPEN",
-     "remediation_plan": ("0) Organizational step for the firm (counsel register Q-067, D-158): name an independent validator and a 252.34(d) reviewer "
-                          "outside both the development line and the funding-execution functions, and document the review scope under 252.34(d)(2); "
+     "remediation_plan": ("0) Organizational step for the firm (counsel register Q-067, D-158): roles named by the owner on 2026-12-16 (D-174): "
+                          f"validator = {VALIDATOR}, independent 252.34(d) reviewer = {REVIEWER_252_34D}, both outside the development line "
+                          "and the funding-execution functions; no people are named yet; still to do: name the people and document the review "
+                          "scope under 252.34(d)(2); "
                           "1) Move the validation module to a separate repository owned by Model Risk / 2nd line with its own access rights; "
                           "2) independent re-implementation of the benchmark and backtest code by a validator who did not write the engines; "
                           "3) independent code and design review of the first-line engines; 4) close only on 2nd-line evidence."),
@@ -174,12 +183,17 @@ ISSUES: list[dict[str, str]] = [
      "compensating_controls": "Policy position recorded (D-156); the finding is shown in the issues log, the validation report and the report tables",
      "linked_inventory": "MI-01; MI-02"},
     {"issue_id": "ISS-02", "type": "Validation finding", "severity": "HIGH", "title": "ILST parameters uncalibrated",
-     "description": "ILST shock parameters, haircuts, daily caps and action capacities are illustrative and uncalibrated (F-ILST-CAL).", "source": "F-ILST-CAL",
+     "description": "ILST shock parameters, haircuts, daily caps and action capacities are illustrative and uncalibrated (F-ILST-CAL). Why this is still open: calibration needs the bank's own history of behavior under stress (deposit outflows by segment, realized haircuts and sale capacity). This dataset is synthetic, and fitting the parameters to it would only reproduce the generator's own assumptions. The engine is ready: every parameter is a setting in config/ilst/*.yaml, so calibrated values replace the placeholders without code changes, followed by CRO approval under 252.35(a)(7)(ii) (D-80, D-182). "
+                    "The method has been shown working end to end on the synthetic history (a demonstration calibration of the deposit run-off curves, "
+                    "D-185); it is waiting for real data.", "source": "F-ILST-CAL",
      "status": "OPEN", "remediation_plan": "Calibrate to firm data and approved stress scenarios; CRO approval (252.35(a)(7)(ii)); re-validate.", "target_date": "placeholder: 2027-06-30",
      "compensating_controls": "Illustrative label on every ILST output; not used for buffer decisions", "linked_inventory": "MI-07; MI-08"},
-    {"issue_id": "ISS-03", "type": "Validation finding", "severity": "MEDIUM", "title": "Buffer sensitivity to deposit run-off",
-     "description": "A +10% deposit run-off sensitivity removes 90% of the binding Reg YY buffer surplus and takes the LCR below 100% (F-SENS-BUFFER, F-SENS-LCR-100, F-SENS-NSFR-100).",
-     "source": "F-SENS-BUFFER; F-SENS-LCR-100; F-SENS-NSFR-100", "status": "OPEN",
+    {"issue_id": "ISS-03", "type": "Validation finding", "severity": "HIGH", "title": "Buffer sensitivity to deposit run-off",
+     "description": "A +10% deposit run-off sensitivity turns the binding Reg YY buffer surplus into a shortfall and takes the LCR and the NSFR below 100% (validation of 2026-12-10: surplus 3,995 to -9 USD mn, LCR 96.4%, NSFR 99.4%; F-SENS-BUFFER-FLIP, F-SENS-LCR-100, F-SENS-NSFR-100). "
+                    "Why this is still open: there are two ways to fix it. We can gain confidence in the deposit run-off rates by testing them "
+                    "against the bank's real deposit history, or we can hold more liquid assets than the minimum so there is room to spare. "
+                    "Holding more is a business decision for Treasury and ALCO (the asset-liability committee) (D-183).",
+     "source": "F-SENS-BUFFER-FLIP; F-SENS-LCR-100; F-SENS-NSFR-100", "status": "OPEN",
      "remediation_plan": "Calibrate run-off assumptions on actual deposit outflow data; set buffer management target with headroom; add the sensitivity to the monthly pack.",
      "target_date": "placeholder: 2027-06-30", "compensating_controls": "EWI-07 / EWI-20 daily monitoring of buffer coverage and survival", "linked_inventory": "MI-05; MI-07; MI-08"},
     {"issue_id": "ISS-04", "type": "Validation finding", "severity": "MEDIUM", "title": "Deposit baseline bands too narrow (pre-stress coverage below target)",
@@ -211,9 +225,75 @@ ISSUES: list[dict[str, str]] = [
      "description": "The Anthropic API drafter was tested only with a stub client (no SDK / API key here); live output quality and C3 pass rates are unknown.",
      "source": "step 4", "status": "OPEN", "remediation_plan": "Pilot on the approved endpoint with C3 monitoring before enabling; template drafter remains the default.",
      "target_date": "placeholder", "compensating_controls": AI_SCOPE_CAVEAT, "linked_inventory": "MI-13"},
+    # Owner decision 4c of 2026-12-16 (Decision D-174): the Controller owns the open accounting
+    # confirmation of D-152 refinement (2); the engine is unchanged.
+    {"issue_id": "ISS-11", "type": "Open confirmation", "severity": "LOW", "title": "Excess cash variation margin provided: accounting confirmation",
+     "description": ("Counsel's premise that excess cash variation margin posted is carried as a receivable from the counterparty (then 15% or 50% RSF) "
+                     "is tagged UNVERIFIED in the register (Q-052 refinement (2), D-152). Until it is confirmed, cash (A-0-Q) stays at the level 1 "
+                     "factor of 0%. The engine's excess_vm_provided is 0 on 2026-12-10, so the open point has no effect on that date."),
+     "source": "Counsel register Q-052 refinement (2); D-152; owner decision 4c (D-174)", "status": "OPEN", "owner": "Controller",
+     "remediation_plan": "The Controller confirms the accounting of excess cash variation margin posted; if it is a receivable, apply counsel's factors under a new decision.",
+     "target_date": "placeholder", "compensating_controls": "excess_vm_provided is reported every day in the NSFR derivatives table; 0 on 2026-12-10",
+     "linked_inventory": "MI-02"},
+    # Owner decision 3b of 2026-12-16 (Decision D-174): CB-1-Q stays non-exempt; the counsel
+    # confirmation named in register Q-058 stays open.
+    {"issue_id": "ISS-12", "type": "Open confirmation", "severity": "LOW", "title": "CB-1-Q treated as non-exempt in the buffer concentration tests",
+     "description": ("CB-1-Q securities stay non-exempt in the 252.35(b)(3)(v) concentration tests pending counsel's confirmation (register Q-058 open item, "
+                     "D-159). No CB-1-Q asset is held on 2026-12-10 (none in any FR 2052a snapshot of the history), so the choice has no effect today."),
+     "source": "Counsel register Q-058 open item; D-159; owner decision 3b (D-174)", "status": "OPEN",
+     "remediation_plan": "Ask liquidity counsel and the auditor to confirm the treatment; reopen the question at once if any CB-1-Q asset is acquired.",
+     "target_date": "placeholder; at once if a CB-1-Q asset is acquired", "compensating_controls": "Standing info finding BUFFER_CB1Q_NON_EXEMPT on every ILST run",
+     "linked_inventory": "MI-08"},
 ]
+# Decision D-181 (Felix, 2026-12-17, "accurate for now"): he is the interim owner of these issues until
+# roles are assigned. Status, target dates and every other field are unchanged. ISS-11 keeps its own owner
+# (Controller, D-174). ISS-12 was added on 2026-12-17 at his request (D-182).
+INTERIM_ISSUE_OWNER = "Felix Echavarria"
+INTERIM_OWNED_ISSUES = ("FND-01", "FND-02", "ISS-02", "ISS-03", "ISS-04", "ISS-05", "ISS-06", "ISS-07", "ISS-08", "ISS-09", "ISS-10", "ISS-12")
 for _r in ISSUES:
-    _r.setdefault("owner", OWNER)
+    _r.setdefault("owner", INTERIM_ISSUE_OWNER if _r["issue_id"] in INTERIM_OWNED_ISSUES else OWNER)
+
+# Decision D-184 (Felix, 2026-12-17: "please add an explanation like this to all issues"): every issue says, in plain
+# US English, why it is still open (ISS-07: why it is accepted). ISS-02 and ISS-03 carry theirs in the description
+# above (D-182, D-183); the rest are added here so the wording sits in one place.
+WHY_OPEN = {
+    "FND-01": "Why this is still open: the checks that act as the independent reviewer were written by the same person, in the same code, as the "
+              "calculations they check. They are real checks, but not independent ones. The roles are named (Model Risk Management validates, "
+              "Internal Audit reviews, D-174), but no person outside the build has taken over that code and reviewed it yet. The bank has to make "
+              "that appointment; no code change can close this.",
+    "FND-02": "Why this is still open: the numbers are for the whole group as one, and they assume that liquid assets a subsidiary holds above "
+              "its own needs can count for the group. In practice they often cannot be moved. The fix is to calculate each main legal entity "
+              "separately, which is planned as a later step (Q-001 option 3; policy in D-156). Until then the assumption stays on record.",
+    "ISS-04": "Why this is still open: the deposit forecast ranges were widened as a stopgap (interim control IC-01). To remove it we have to "
+              "show the forecast works on the bank's real deposit history, and this data is synthetic. A test on a held-back part of the "
+              "synthetic history also failed (D-173), so the stopgap stays.",
+    "ISS-05": "Why this is still open: the audit log shows if anyone changes a record, but someone with full access could still replace the "
+              "whole file unnoticed. Fixing that needs write-once storage, or a copy of the log's fingerprint kept outside the system each "
+              "day. Those are choices for a production setup.",
+    "ISS-06": "Why this is still open: reviewer and approver names are typed in, so the system trusts whoever says who they are. It does "
+              "check that the reviewer and the approver are different people. Closing it needs the bank's own sign-in system, so each name "
+              "is tied to a real login.",
+    "ISS-07": "Why this is accepted: the deposit forecast is built for normal times, so it is expected to miss during a stress. That is what "
+              "the stress test is for. The misses show the early-warning rules working, not a fault.",
+    "ISS-08": "Why this is still open: every result is based on made-up data, so it shows how the tool works, not how a real bank behaves, "
+              "and we cannot compare our ratios with ones a bank actually reported. Closing it means rerunning the validation and the "
+              "thresholds on real data.",
+    "ISS-09": "Why this is still open: the levels that turn an indicator amber or red are placeholders, some adjusted to suit the synthetic "
+              "data. Real ones must match the bank's risk appetite, be approved by ALCO or the risk committee, and be reviewed each year.",
+    "ISS-10": "Why this is still open: the option to have AI write the explanations has never been switched on. There is no API key here, "
+              "and Felix decided to keep it off until the system is live (D-180). Before use it should run alongside the template for a "
+              "trial period, with every draft checked.",
+    "ISS-11": "Why this is still open: we have not yet confirmed how the bank books extra cash margin it posts on derivatives. If it is "
+              "booked as money the counterparty owes back, it needs more stable funding than cash does. The Controller has to confirm the "
+              "booking. Today the bank has posted no extra margin, so nothing changes until it does.",
+    "ISS-12": "Why this is still open: the buffer concentration test treats CB-1-Q securities as not exempt, which is the cautious choice. "
+              "Whether they should be exempt is a legal reading that counsel has not confirmed. The bank holds none today. Once counsel "
+              "confirms, the setting is kept or changed and the reason recorded.",
+}
+for _r in ISSUES:
+    if _r["issue_id"] in WHY_OPEN:
+        _r["description"] = f'{_r["description"]} {WHY_OPEN[_r["issue_id"]]}'
+
 
 INTERIM_CONTROLS = pd.DataFrame([{
     "control_id": INTERIM_CONTROL_ID, "label": INTERIM_CONTROL_LABEL, "description": INTERIM_CONTROL_TEXT, "linked_issue": "ISS-04", "linked_inventory": "MI-06",

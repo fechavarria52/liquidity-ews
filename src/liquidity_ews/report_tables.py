@@ -230,7 +230,7 @@ def build_report_tables(as_of: str | dt.date, data_dir: str | Path | None = None
             ("cfp_stage_declared_by_system", "none - the system never declares a CFP stage"),
             ("band_inflation", b.get("band_inflation")), ("band_parameterization_version", b.get("band_parameterization_version")),
             ("baseline_use_limit", json.dumps(_use_limit_setting(), default=str)),
-            ("band_parameterization_status", "interim compensating control / conservative parameterization pending empirical backtesting against actual deposit outflow data"),
+            ("band_parameterization_status", "Interim control: deposit forecast ranges widened until we can test them on real deposit data"),
             ("audit_head", str(chain)), ("generated_at_utc", dt.datetime.now(dt.timezone.utc).isoformat())]
     info += [(f"disclaimer_{i + 1}", t) for i, t in enumerate(DISCLAIMERS)]
     put("run_info", pd.DataFrame(info, columns=["key", "value"]).astype({"value": str}), "results/ews/ews_run.json, config, audit log")

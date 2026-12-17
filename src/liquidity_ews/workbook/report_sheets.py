@@ -16,6 +16,7 @@ is reconciled to the engine.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import math
 from typing import Any
@@ -30,14 +31,15 @@ from .. import reference_data
 from ..controls import registers
 from .tab_names import DISPLAY_NAMES, SHEET_ORDER  # numbered tab names and tab order (D-128)
 from .calc_sheets import BCL_EXCLUSION_NOTE, A, Ctx, rng
-from .styles import (FONT, cf_fill, F_INT, F_PCT, F_SCI, F_USD, LEGEND, Writer, df_table, get_column_letter, pass_fail, print_setup, protect,
+from .styles import (FONT, cf_fill, F_DATE, F_INT, F_PCT, F_SCI, F_USD, LEGEND, Writer, df_table, get_column_letter, pass_fail, print_setup, protect,
                      status_colors)
 
 DISCLAIMERS = [
-    "SYNTHETIC DATA: every record describes a fictional Category III firm (Lakeshore Example Bancorp); no real balance sheet.",
+    # Felix, 2026-12-16 (Decision D-167): one neutral fact about the data, no cautionary wording; when real
+    # data is loaded this line names the data source instead.
+    "Data: synthetic (fictional bank). Every record describes a fictional Category III firm (Lakeshore Example Bancorp).",
     "ILLUSTRATIVE AND UNCALIBRATED: all EWS thresholds, ILST shock parameters, haircuts, daily caps, management-action capacities, "
     "behavioral run-off / rollover / draw rates and internal targets are placeholders that need calibration and approval by the firm.",
-    "NOT FOR REGULATORY REPORTING: the LCR / NSFR / wSTWF here are prototype calculations on synthetic data, not FR 2052a / FR Y-15 / public disclosure figures.",
     "The system never declares a CFP stage; explanations are drafts until a reviewer acts and never change any number or status.",
 ]
 
@@ -646,8 +648,9 @@ def sheet_indicators(ctx: Ctx) -> None:
     available, otherwise NOT_PROVIDED (manual input) or N/A.
     Layout: section 1 the indicators, 2 the threshold rules with a "fires?"
     formula each, 3 the metric values (LCR and NSFR linked to their formula
-    tabs, the rest pasted engine values), 4 the full driver attribution and
-    5 a check that each attribution adds up to its total change.
+    tabs, the rest pasted engine values), 4 the full driver attribution,
+    5 a check that each attribution adds up to its total change and 6 a driver
+    summary of the flagged indicators, read by formula from section 4 (D-179).
     """
     from ..ews.thresholds import load as load_thresholds
 
@@ -690,6 +693,13 @@ def sheet_indicators(ctx: Ctx) -> None:
     groups = at[["indicator_id", "lag", "dimension"]].drop_duplicates().reset_index(drop=True) if not at.empty else at
     c_h = a1 + 3
     c0, c1 = c_h + 1, c_h + max(len(groups), 1)
+    # Section 6 (D-179): one row per flagged indicator (status not GREEN, N/A or NOT_PROVIDED) and lag.
+    flagged = [x for x in dash["indicator_id"] if str(dash.set_index("indicator_id").loc[x, "computed_status"]) not in ("GREEN", "N/A", "NOT_PROVIDED", "nan")]
+    pairs = (at[at["indicator_id"].isin(flagged)][["indicator_id", "lag"]].drop_duplicates()
+             .assign(o=lambda x: x["indicator_id"].map({k: i for i, k in enumerate(flagged)})).sort_values(["o", "lag"]).reset_index(drop=True)
+             if not at.empty else at)
+    s_h = c1 + 5
+    s0, s1 = s_h + 1, s_h + max(len(pairs), 1)
     m_ind, m_met, m_val, m_use = rng(S, "A", m0, m1), rng(S, "B", m0, m1), rng(S, "E", m0, m1), rng(S, "G", m0, m1)
     t_ind, t_met, t_sev = rng(S, "A", th0, th1), rng(S, "E", th0, th1), rng(S, "O", th0, th1)
     i_ind, i_avail = rng(S, "A", r0, r1), rng(S, "W", r0, r1)
@@ -789,6 +799,10 @@ def sheet_indicators(ctx: Ctx) -> None:
     cols = ["indicator_id", "lag", "compare_date", "dimension", "group", "rank", "contribution", "share_of_change", "total_change", "base_value", "prior_base_value"]
     if not at.empty:
         df_table(w, a_h, 1, at[cols], formats={"contribution": "0.000000", "share_of_change": F_PCT, "total_change": "0.000000", "base_value": "0.0000", "prior_base_value": "0.0000"})
+        # Column L: a lookup key (indicator|lag|dimension|rank) that the driver summary of section 6 matches on (D-179).
+        w.header(a_h, 12, ["Key (formula)"])
+        for rr in range(a0, a1 + 1):
+            w.put(rr, 12, f'=$A{rr}&"|"&$B{rr}&"|"&$D{rr}&"|"&$F{rr}', "formula")
     # ---- 5. attribution check: contributions add up to the total change
     w.section(c_h - 1, "5. Attribution check: the contributions of each indicator, lag and dimension add up to its total change", 7)
     w.header(c_h, 1, ["Indicator", "Lag", "Dimension", "Sum of contributions", "Total change (engine)", "Difference", "Check", "Kind"])
@@ -810,6 +824,64 @@ def sheet_indicators(ctx: Ctx) -> None:
     if len(groups):
         ctx.rec("Indicators", "Attribution groups whose contributions do not add up to the total change", "D-129",
                 f'COUNTIF({rng(S, "G", c0, c1)}, "FAIL")', 0, "count")
+    # ---- 6. driver summary of the flagged indicators (D-179): every cell a lookup into sections 1 and 4
+    w.section(s_h - 3, "6. Driver summary of the flagged indicators: the two largest contributions by table, product and counterparty (formulas over section 4)", 21)
+    w.put(s_h - 2, 1, "Attribution compares the as-of date with 1 and 5 business days back only, so a longer trend (for example EWI-04's 20-day NSFR change) is not fully "
+                      "explained here. For an additive indicator the attribution explains the change in its attributed value (columns F to H), which can differ from "
+                      "the indicator's own value (EWI-20: the ILST buffer surplus in USD mn, not the survival days). Narrative text belongs in the reviewed "
+                      "explanation drafts (Review tab, D-106).", "note", wrap=True)
+    ws.merge_cells(start_row=s_h - 2, start_column=1, end_row=s_h - 2, end_column=14)
+    ws.row_dimensions[s_h - 2].height = 45
+    dims = ("table", "product", "counterparty")
+    hdr6 = ["Indicator", "Lag (business days)", "Computed status", "Indicator value today", "Compare date", "Attributed value today", "Attributed value on compare date",
+            "Total change"]
+    for dname in dims:
+        hdr6 += [f"{dname.capitalize()}: rank 1", "Contribution", f"{dname.capitalize()}: rank 2", "Contribution"]
+    hdr6 += ["Check: total = today - compare date"]
+    w.header(s_h, 1, hdr6)
+    ws.row_dimensions[s_h].height = 42
+    keys = rng(S, "L", a0, a1)
+    i_stat, i_val = rng(S, "I", r0, r1), rng(S, "G", r0, r1)
+
+    def att(col: str, rr: int, dim: str, rank: int, missing: str = '""') -> str:
+        """Formula text: one section 4 value for this row's indicator and lag, a dimension and a rank; ``missing`` when absent."""
+        return f'IFERROR(INDEX({rng(S, col, a0, a1)}, MATCH($A{rr}&"|"&$B{rr}&"|{dim}|{rank}", {keys}, 0)), {missing})'
+
+    for i, p in enumerate(pairs.to_dict("records") if len(pairs) else []):
+        rr = s0 + i
+        sub = at[(at["indicator_id"] == p["indicator_id"]) & (at["lag"] == p["lag"])]
+        kind = str(sub["kind"].iloc[0]) if "kind" in sub.columns else "ratio"
+        nf = "#,##0.000000"  # ratios and USD mn alike; some additive indicators are small shares (EWI-15)
+        w.put(rr, 1, p["indicator_id"])
+        w.put(rr, 2, int(p["lag"]), "label", F_INT)
+        w.put(rr, 3, f"=INDEX({i_stat}, MATCH($A{rr}, {i_ind}, 0))", "formula")
+        w.put(rr, 4, f"=INDEX({i_val}, MATCH($A{rr}, {i_ind}, 0))", "formula", "0.0000")
+        w.put(rr, 5, f"={att('C', rr, 'table', 1)}", "formula")
+        w.put(rr, 6, f"={att('J', rr, 'table', 1)}", "formula", nf)
+        w.put(rr, 7, f"={att('K', rr, 'table', 1)}", "formula", nf)
+        w.put(rr, 8, f"={att('I', rr, 'table', 1)}", "formula", nf)
+        c = 9
+        for dname in dims:
+            for rank in (1, 2):
+                w.put(rr, c, f"={att('E', rr, dname, rank)}", "formula", wrap=True)
+                w.put(rr, c + 1, f"={att('G', rr, dname, rank)}", "formula", nf)
+                # Step: the largest table contribution is reconciled to the engine row it reads (D-179).
+                if dname == "table" and rank == 1:
+                    top = sub[(sub["dimension"] == "table") & (sub["rank"] == 1)]
+                    if len(top):
+                        ctx.rec("Indicators", f"{p['indicator_id']} lag {int(p['lag'])}: largest table contribution (driver summary)", "D-179",
+                                A(S, get_column_letter(c + 1), rr), float(top["contribution"].iloc[0]), "ratio" if kind == "ratio" else "usd")
+                c += 2
+        # The total change is the attributed value today less the value on the compare date (engine identity).
+        tol = "TOL_RATIO" if kind == "ratio" else "TOL_USD"
+        w.put(rr, 21, f'=IF($H{rr}="", "", IF(ABS($F{rr}-$G{rr}-$H{rr})<={tol}, "PASS", "FAIL"))', "check")
+    if len(pairs):
+        status_colors(ws, f"C{s0}:C{s1}")
+        pass_fail(ws, f"U{s0}:U{s1}")
+        ctx.rec("Indicators", "Driver summary rows whose total change is not today less the compare date", "D-179",
+                f'COUNTIF({rng(S, "U", s0, s1)}, "FAIL")', 0, "count")
+    else:
+        w.put(s0, 1, "No flagged indicator has an attribution on this date.", "note")
     ctx.rec("Indicators", "Indicator statuses that differ from the engine", "D-99", f'COUNTIF({rng(S, "T", r0, r1)}, "FAIL")', 0, "count")
     ctx.rec("Indicators", "Metric values that differ from the engine", "D-129", f'COUNTIF({rng(S, "F", m0, m1)}, "FAIL")', 0, "count")
     w.widths([10, 30, 18, 44, 50, 18, 12, 12, 13, 13, 36, 22, 26, 26, 26, 26, 11, 11, 11, 14, 10, 12, 24])
@@ -861,8 +933,9 @@ FINDING_ID = registers.FINDING_ID
 FINDING_TITLE = registers.FINDING_TITLE
 FINDING_TEXT = registers.FINDING_TEXT
 
-SIGN_OFF_BANNER = ("NOT SIGNED OFF. Nothing on the governance tabs has a real sign-off: every owner, validator and target date is a placeholder, "
-                   "and the validation findings have no owner or due date. The firm must name them and record real decisions (D-129). "
+SIGN_OFF_BANNER = ("NOT SIGNED OFF. Nothing on the governance tabs has a real sign-off. The validator role is Model Risk Management (second line) "
+                   "and the independent reviewer is Internal Audit (third line), but no person is named; other owners and target dates are "
+                   "placeholders, and the validation findings have no owner or due date. The firm must name them and record real decisions (D-129, D-174). "
                    "Any approval shown is a SYNTHETIC EXAMPLE.")
 
 
@@ -875,9 +948,43 @@ def ic01_evidence(inp) -> tuple[str, str]:
     """
     recs = [r for r in inp.audit_records if r.get("event_type") == "ASSUMPTION_CHANGE" and (r.get("details") or {}).get("control_id") == "IC-01"]
     if recs:
-        return f"Found: audit record seq {recs[-1].get('seq')} (ASSUMPTION_CHANGE, control_id IC-01, actor {recs[-1].get('actor')}).", "engine"
-    return ("NOT FOUND: this audit log has no ASSUMPTION_CHANGE record for IC-01 (the band file is only ASSUMPTION_REGISTERED). "
-            "The control is not evidenced until the change is logged and signed off."), "warn"
+        ch = recs[-1]
+        # The 2nd-line sign-off is a REVIEW_APPROVAL on the change's item id (workflow.sign_off_assumption_change).
+        iid = "ASSUMPTION:" + str((ch.get("details") or {}).get("sha256", ""))[:16]
+        signed = any(r.get("event_type") == "REVIEW_APPROVAL" and (r.get("details") or {}).get("item_id") == iid for r in inp.audit_records)
+        if not signed:
+            # Decision D-177: the owner logged the change himself; the independent sign-off is still open (FND-01).
+            return (f"Change logged by owner {ch.get('actor')} (audit record seq {ch.get('seq')}, ASSUMPTION_CHANGE, control_id IC-01); "
+                    "2nd-line sign-off pending until an independent reviewer is named (FND-01)."), "warn"
+        return f"Found: audit record seq {ch.get('seq')} (ASSUMPTION_CHANGE, control_id IC-01, actor {ch.get('actor')}).", "engine"
+    # Wording chosen by Felix on 2026-12-17 (Decision D-176); the check itself is unchanged.
+    return ("Missing: no approved change or sign-off is logged for this control yet. To close it, log the band widening as an "
+            "assumption change, then a named reviewer's sign-off (audit record ASSUMPTION_CHANGE)."), "warn"
+
+
+def _true(v) -> bool:
+    """Whether a cell from a results table means yes (True, "True", "TRUE", 1); blanks and NaN mean no."""
+    if v is None or (isinstance(v, float) and v != v):
+        return False
+    return str(v).strip().upper() in ("TRUE", "1", "1.0", "Y", "YES")
+
+
+def attention_rows(sd: pd.DataFrame) -> pd.DataFrame:
+    """The status-detail rows a reviewer needs to look at: not GREEN, or a use limit, override note or CFP trigger.
+
+    Why: the owner asked for the Review tab to show only these (Decision D-178); all
+    indicators stay on the Indicators tab. A NOT_PROVIDED indicator is kept, so a
+    missing market feed stays visible.
+    Example: 29 indicators with 10 flagged and EWI-X1 to X4 NOT_PROVIDED give 14 rows.
+    """
+    if sd.empty:
+        return sd
+    keep = []
+    for x in sd.to_dict("records"):
+        not_green = any(str(x.get(k) or "").upper() not in ("", "GREEN", "NAN") for k in ("status", "governed_status"))
+        note = str(x.get("override_note") or "").strip() not in ("", "nan", "None")
+        keep.append(not_green or note or _true(x.get("use_limit_applied")) or _true(x.get("cfp_trigger")))
+    return sd[keep].reset_index(drop=True)
 
 
 def status_detail(T: dict[str, pd.DataFrame], as_of: str) -> pd.DataFrame:
@@ -928,7 +1035,7 @@ def sheet_review(ctx: Ctx) -> None:
     ws.row_dimensions[r].height = 30
     r += 1
     w.put(r, 1, "Classification", "label_b")
-    w.put(r, 2, "interim compensating control / conservative parameterization pending empirical backtesting against actual deposit outflow data", "warn")
+    w.put(r, 2, "Interim control: deposit forecast ranges widened until we can test them on real deposit data", "warn")
     ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=8)
     r += 1
     if not ic.empty:
@@ -1003,11 +1110,16 @@ def sheet_review(ctx: Ctx) -> None:
     w.put(r, 1, "Breach type blank: the overall state is not BREACH. Types (D-143): ACTUAL_BREACH carries the notification obligation; PROJECTED_BREACH and "
                 "PROJECTED_BREACH_STRESS give no 249.40(a) notification. The notify text is the engine's, never a fixed label.", "note")
     r += 2
-    sd = status_detail(T, inp.as_of)
-    if sd.empty:
+    sd_all = status_detail(T, inp.as_of)
+    sd = attention_rows(sd_all)
+    if sd_all.empty:
         w.put(r, 1, "No indicator status history for this date.", "note")
         r += 2
     else:
+        # Decision D-178: only the rows that need a reviewer's attention; the full list is on the Indicators tab.
+        w.put(r, 1, f"GREEN indicators with no override, use limit or CFP trigger are left out ({len(sd)} of {len(sd_all)} shown); "
+                    f"all {len(sd_all)} are on the Indicators tab.", "note")
+        r += 1
         hdr = {"indicator_id": "Indicator", "name": "Name", "status": "Computed status (after the use limit)", "status_raw": "Status before the use limit",
                "use_limit_applied": "Use limit applied", "breach_type": "Breach type", "consecutive_actual_breach_days": "Consecutive actual breach days",
                "cfp_trigger_excluded": "Excluded from CFP trigger (use limit)", "governed_status": "Governed status", "cfp_trigger": "CFP trigger",
@@ -1068,7 +1180,7 @@ def sheet_model_inventory(ctx: Ctx) -> None:
     ws = ctx.wb.create_sheet("Model_Inventory")
     w = Writer(ws)
     w.title("Model_Inventory - SR 26-2 / SR 10-6 mapping, AI scope and interim compensating control",
-            "Source: docs/model_inventory.csv (controls.registers). Owners, validators and dates are placeholders. Classification is the project's reading of SR 26-2 (not a legal conclusion).",
+            "Source: docs/model_inventory.csv (controls.registers). Validation by Model Risk Management (second line, D-174); no person is named, and owners and dates are placeholders. Classification is the project's reading of SR 26-2 (not a legal conclusion).",
             "SR 10-6 paragraphs as recorded in spec 04 A.2.1; anything not recorded there is marked UNVERIFIED.")
     r = 5
     w.put(r, 1, SIGN_OFF_BANNER, "warn", wrap=True)
@@ -1405,7 +1517,7 @@ def sheet_dashboard(ctx: Ctx) -> None:
     ov = T["ews_overall_history"]
     o = ov[ov["date"] == inp.as_of].iloc[0] if (ov["date"] == inp.as_of).any() else None
     w.title(f"Dashboard - liquidity early warning, as of {inp.as_of}", f"{inp.firm.name} - USD millions")
-    w.put(3, 1, "SYNTHETIC DATA - thresholds, shocks and behavioral rates ILLUSTRATIVE AND UNCALIBRATED - NOT FOR REGULATORY REPORTING", "warn")
+    w.put(3, 1, "Data: synthetic (fictional bank) - thresholds, shocks and behavioral rates ILLUSTRATIVE AND UNCALIBRATED", "warn")
     r = 5
     w.section(r, "Headline", 5)
     r += 1
@@ -1545,6 +1657,210 @@ def _word_rule(word: str, bg: str, fg: str):
     return CellIsRule(operator="equal", formula=[f'"{word}"'], fill=cf_fill(bg), font=Font(name=FONT, bold=True, color=fg))
 
 
+def sheet_ilst_calibration_demo(ctx: Ctx) -> None:
+    """Write ILST_Calib: the demonstration calibration of three run-off curves, worked out by formula from the balance history.
+
+    Why: Felix wants the calibration shown end to end inside the EUC, not in a
+    separate report, for deposits, wholesale funding and committed facilities
+    (Decision D-186, building on D-185). A reviewer can follow each step: daily
+    balances (engine values), the share of each balance gone 1, 7, 30 and 90
+    days later, the worst share in the first part of the history (the fitted
+    curve), the test on the later part, and the effect on the stress test.
+    Synthetic data only, labeled as a demonstration.
+    Inputs: ``ctx.inp.calib_demo`` (the stored side report). Output: the tab,
+    plus Reconciliation rows tying each formula result to the engine.
+    Example: if the "financial" deposit balance falls from 22,000 to 16,298
+    over 30 days, that start date's 30-day run-off is 1 - 16,298 / 22,000 = 25.9%.
+    """
+    cd = ctx.inp.calib_demo
+    bals = cd.get("balances") or {}
+    if not cd or not bals:
+        return
+    from ..ilst.calibration_demo import FIT_HORIZONS, MODULE_NAMES
+
+    summ = cd["summary"]
+    label = summ.get("label", "demonstration calibration on synthetic data")
+    mods = [m for m in summ.get("modules", []) if m in bals]
+    groups = {m: [c for c in bals[m].columns if c not in ("date", "label")] for m in mods}
+    hz = list(FIT_HORIZONS)
+    nh = len(hz)
+    est = int(summ["estimation_days"])
+    n = len(bals[mods[0]])
+    ba = cd.get("before_after")
+    S = "ILST_Calib"
+    ws = ctx.wb.create_sheet(S)
+    w = Writer(ws)
+    L = get_column_letter
+    names = {m: MODULE_NAMES.get(m, m) for m in mods}
+    w.title(f"ILST Calibration Demo - run-off curves fitted on the history, as of {ctx.inp.as_of} ({label.upper()})",
+            "How to read it: section 4 holds each group's daily balance (engine, purple; for committed lines the undrawn amount) and, by formula, the share gone "
+            "1, 7, 30 and 90 days later. Section 2 takes the worst share in the first part of the history as the fitted curve and tests it on the later part. "
+            "Section 3 shows what the curves fitted on all days would do to the stress test (engine values: Excel cannot rerun the stress test).",
+            "This is a demonstration on synthetic data (Decisions D-185, D-186). It shows the method working end to end; it does not show that the curves fit a real bank. "
+            "The stress-test settings are NOT changed: the ILST tabs still use today's curves. ISS-02 stays open until real data is loaded. For wholesale funding, a fall "
+            "in the balance stands in for funding not rolled over; a real calibration would follow each maturing trade.")
+
+    # Plan every row first, so sections 1 to 3 can point at the daily tables in section 4.
+    r_set = 5
+    r_fit = {}
+    r = r_set + 5 + len(mods) + 1
+    for m in mods:
+        r_fit[m] = r
+        r += 3 + len(groups[m]) + 2
+    r_ba = r
+    r += 3 + (len(ba) if ba is not None else 0) + 2
+    r_day = {}
+    for m in mods:
+        r_day[m] = r
+        r += 2 + n + 2
+    span = {m: (r_day[m] + 2, r_day[m] + 1 + n) for m in mods}
+
+    def c_end(m: str, k: int) -> int:
+        """Column of the end-row helper for module m and horizon number k."""
+        return 3 + len(groups[m]) + k * (len(groups[m]) + 1)
+
+    def c_run(m: str, k: int, g: int) -> int:
+        """Column of the run-off share for module m, horizon number k and group number g."""
+        return c_end(m, k) + 1 + g
+
+    def col(m: str, c: int) -> str:
+        """Absolute range of one column of module m's daily table."""
+        return rng(S, L(c), *span[m])
+
+    # Section 1: the settings of the demonstration and the tie-out of the balances.
+    w.section(r_set, "1. Settings of the demonstration", 4)
+    w.put(r_set + 1, 1, "First part of the history used to fit (days)", "label")
+    w.put(r_set + 1, 2, est, "engine", F_INT)
+    w.put(r_set + 1, 3, "The same split as the held-out test of the deposit forecast (D-173).", "note")
+    w.put(r_set + 2, 1, "Days in the history", "label")
+    w.put(r_set + 2, 2, f"=COUNT({col(mods[0], 2)})", "formula", F_INT)
+    w.put(r_set + 3, 1, "Scenario whose groups are fitted", "label")
+    w.put(r_set + 3, 2, "IDIOSYNCRATIC", "engine")
+    EST, N = A(S, "B", r_set + 1), A(S, "B", r_set + 2)
+    ctx.rec("ILST calibration demo", "Days in the history", "D-186", N, int(summ["dates"]), "count")
+    w.put(r_set + 4, 1, "Sum of all daily balances (tie-out to the engine, USD mn)", "label", bold=True)
+    for i, m in enumerate(mods):
+        rr = r_set + 5 + i
+        g0, g1 = 3, 2 + len(groups[m])
+        w.put(rr, 1, names[m], "label")
+        w.put(rr, 2, f"=SUM({S}!${L(g0)}${span[m][0]}:${L(g1)}${span[m][1]})", "formula", F_USD)
+        ctx.rec("ILST calibration demo", f"Sum of daily balances: {names[m]}", "D-186", A(S, "B", rr),
+                float(bals[m][groups[m]].to_numpy(float).sum()), "usd")
+
+    cur = cd.get("current_curves")
+    fitted = cd.get("fitted_curves")
+    ho = cd.get("holdout_test")
+    # Section 2: per module, today's curve, the fitted curve, the worst later run-off and the PASS / FAIL test.
+    for mi, m in enumerate(mods):
+        r0 = r_fit[m]
+        G = groups[m]
+        w.section(r0, f"2{'abc'[mi]}. {names[m]}: fitted curve (worst run-off in the first part), the test on the later part, "
+                      f"and the curve fitted on all days (used in section 3)", 1 + 5 * nh)
+        w.header(r0 + 1, 1, ["Group"] + [f"Today {h}d" for h in hz] + [f"Fitted first part {h}d" for h in hz] +
+                 [f"Worst later {h}d" for h in hz] + [f"Test {h}d" for h in hz] + [f"Fitted all days {h}d" for h in hz])
+        ws.row_dimensions[r0 + 1].height = 30
+        cm = cur[(cur["scenario"] == "IDIOSYNCRATIC") & (cur["module"] == m)].set_index("segment") if cur is not None else None
+        fm = fitted[fitted["module"] == m].set_index("segment") if fitted is not None else None
+        hm = ho[ho["module"] == m].set_index(["segment", "horizon_days"]) if ho is not None else None
+        rows_ = col(m, 1)
+        for g, name in enumerate(G):
+            r = r0 + 2 + g
+            w.put(r, 1, name)
+            for k, h in enumerate(hz):
+                today = cm.loc[name, f"d{h}"] if cm is not None and name in cm.index else None
+                w.put(r, 2 + k, float(today) if today is not None and pd.notna(today) else None, "engine", F_PCT)
+                run, end = col(m, c_run(m, k, g)), col(m, c_end(m, k))
+                # Step: the worst share gone whose end date is still inside the first part (the fit never sees later data).
+                raw = f"SUMPRODUCT(MAX(({end}<={EST})*{run}))"
+                # Step: a longer horizon can never lose less, so take the running maximum across horizons.
+                w.put(r, 2 + nh + k, f"={raw}" if k == 0 else f"=MAX({raw},{L(1 + nh + k)}{r})", "formula", F_PCT)
+                # Step: the worst share gone for start dates in the later part, which the fit never saw.
+                w.put(r, 2 + 2 * nh + k, f"=SUMPRODUCT(MAX(({rows_}>{EST})*{run}))", "formula", F_PCT)
+                # Step: PASS if no later drop beat the fitted curve (the engine allows 1E-12 for rounding).
+                fc, wc = f"{L(2 + nh + k)}{r}", f"{L(2 + 2 * nh + k)}{r}"
+                w.put(r, 2 + 3 * nh + k, f'=IF(COUNTIFS({rows_},">"&{EST},{end},"<="&{N})=0,"NOT TESTED",'
+                                         f'IF({wc}<={fc}+1E-12,"PASS","FAIL"))', "formula")
+                # Step: the same fit on every day of the history: the curve section 3 feeds to the stress test.
+                full = f"SUMPRODUCT(MAX(({end}<={N})*{run}))"
+                w.put(r, 2 + 4 * nh + k, f"={full}" if k == 0 else f"=MAX({full},{L(1 + 4 * nh + k)}{r})", "formula", F_PCT)
+                if hm is not None and (name, h) in hm.index:
+                    ctx.rec("ILST calibration demo", f"Fitted first part {names[m]}, {name}, {h}d", "D-186", A(S, L(2 + nh + k), r),
+                            float(hm.loc[(name, h), "fitted_share"]), "ratio")
+                if fm is not None and name in fm.index:
+                    ctx.rec("ILST calibration demo", f"Fitted all days {names[m]}, {name}, {h}d", "D-186", A(S, L(2 + 4 * nh + k), r),
+                            float(fm.loc[name, str(h)]), "ratio")
+                if hm is not None and (name, h) in hm.index and pd.notna(hm.loc[(name, h), "worst_later_share"]):
+                    ctx.rec("ILST calibration demo", f"Worst later {names[m]}, {name}, {h}d", "D-186", A(S, L(2 + 2 * nh + k), r),
+                            float(hm.loc[(name, h), "worst_later_share"]), "ratio")
+        t0, t1 = f"{L(2 + 3 * nh)}{r0 + 2}", f"{L(1 + 4 * nh)}{r0 + 1 + len(G)}"
+        pass_fail(ws, f"{t0}:{t1}")
+        r = r0 + 2 + len(G)
+        w.put(r, 1, "Tests failed / tests run", "label", bold=True)
+        w.put(r, 2, f'=COUNTIF({t0}:{t1},"FAIL")', "formula", F_INT)
+        w.put(r, 3, f'=COUNTIF({t0}:{t1},"FAIL")+COUNTIF({t0}:{t1},"PASS")', "formula", F_INT)
+        pm = (summ.get("per_module") or {}).get(m)
+        if pm:
+            ctx.rec("ILST calibration demo", f"Held-out tests failed: {names[m]}", "D-186", A(S, "B", r), int(pm["failures"]), "count")
+            ctx.rec("ILST calibration demo", f"Held-out tests run: {names[m]}", "D-186", A(S, "C", r), int(pm["checks"]), "count")
+    w.put(r + 1, 1, "Most tests fail: the stress episode sits in the later part, so curves fitted on the calm first part under-predict it. Reported as it is.", "note")
+
+    # Section 3: what the fitted curves would do to the stress test (engine values; PRE management actions).
+    w.section(r_ba, "3. Stress test with today's curves and with the fitted curves (before management actions; engine values, USD mn)", 7)
+    w.header(r_ba + 1, 1, ["Curves used", "Scenario", "Survival days", "30-day need", "Buffer", "Surplus", "Change in surplus vs today"])
+    ws.row_dimensions[r_ba + 1].height = 30
+    if ba is not None:
+        today_row = {}
+        for i, rec in enumerate(ba.to_dict("records")):
+            r = r_ba + 2 + i
+            used = "today's curves" if rec["applied"] == "today" else ("all three fitted" if rec["applied"] == "all three"
+                                                                        else f"fitted: {names.get(rec['applied'], rec['applied'])}")
+            w.put(r, 1, used)
+            w.put(r, 2, rec["scenario"])
+            sv = str(rec["survival_pre"])
+            sv = int(sv) if sv.isdigit() else sv
+            w.put(r, 3, sv, "engine", F_INT)
+            for j, key in enumerate(("net_stressed_need_30d", "buffer", "surplus")):
+                w.put(r, 4 + j, float(rec[key]), "engine", F_USD)
+                ctx.rec("ILST calibration demo", f"{used}, {rec['scenario']}: {key}", "D-186", A(S, L(4 + j), r), float(rec[key]), "usd")
+            ctx.rec("ILST calibration demo", f"{used}, {rec['scenario']}: survival days", "D-186", A(S, "C", r), sv,
+                    "text" if isinstance(sv, str) else "count")
+            if rec["applied"] == "today":
+                today_row[rec["scenario"]] = r
+            base = today_row.get(rec["scenario"])
+            w.put(r, 7, f"=F{r}-F{base}" if base else "=0", "formula", F_USD)
+
+    # Section 4: the daily tables. Balances are engine values; every run-off share is a formula.
+    for mi, m in enumerate(mods):
+        G = groups[m]
+        last = c_run(m, nh - 1, len(G) - 1)
+        w.section(r_day[m], f"4{'abc'[mi]}. {names[m]}: daily balance of each group (engine, USD mn) and the share gone h days later (formula), {n} days", last)
+        hdr = ["Row", "Date"] + [f"{g} balance" for g in G]
+        for h in hz:
+            hdr += [f"End row {h}d"] + [f"{g} gone {h}d" for g in G]
+        w.header(r_day[m] + 1, 1, hdr)
+        ws.row_dimensions[r_day[m] + 1].height = 54
+        d0 = span[m][0]
+        for i, rec in enumerate(bals[m].to_dict("records")):
+            r = d0 + i
+            w.put(r, 1, f"=ROW()-{d0 - 1}", "formula", F_INT)
+            w.put(r, 2, dt.date.fromisoformat(str(rec["date"])), "engine", F_DATE)
+            for g, name in enumerate(G):
+                w.put(r, 3 + g, float(rec[name]), "engine", F_USD)
+            for k, h in enumerate(hz):
+                # Step: the first date at least h calendar days later (its row number); past the last date means "no end".
+                w.put(r, c_end(m, k), f'=COUNTIF({col(m, 2)},"<"&(B{r}+{h}))+1', "formula", F_INT)
+                e = f"{L(c_end(m, k))}{r}"
+                for g in range(len(G)):
+                    b = f"{L(3 + g)}{r}"
+                    # Step: the share gone = 1 - balance at the end / balance at the start; a rise counts as zero.
+                    w.put(r, c_run(m, k, g), f"=IF(OR({e}>{N},{b}=0),0,MAX(0,1-INDEX({col(m, 3 + g)},{e})/{b}))", "formula", F_PCT)
+    widest = max(c_run(m, nh - 1, len(groups[m]) - 1) for m in mods)
+    w.widths([34, 12] + [12] * (widest - 2))
+    ws.freeze_panes = "C5"
+    print_setup(ws)
+    protect(ws)
+
+
 def build_reports(ctx: Ctx) -> None:
     """Write all report tabs in order."""
     sheet_ratio_history(ctx)
@@ -1552,6 +1868,7 @@ def build_reports(ctx: Ctx) -> None:
     if "ilst_daily" in ctx.inp.ilst:
         blocks = sheet_ilst_daily(ctx)
         sheet_ilst(ctx, blocks)
+    sheet_ilst_calibration_demo(ctx)
     sheet_indicators(ctx)
     sheet_indicator_history(ctx)
     sheet_review(ctx)

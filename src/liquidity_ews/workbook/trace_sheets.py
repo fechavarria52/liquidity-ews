@@ -246,6 +246,7 @@ def _fo_columns() -> list[tuple[str, str]]:
     cols += [(f"code:{f}", f"{sys_} code") for f, (_, sys_) in sc.CODED_FIELDS.items() if f in sc.ROW_CODED]
     cols += [("maturity_type", "Maturity type (TERM / OPEN / PERPETUAL)"), ("maturity_date", "Maturity date"), ("forward_start_date", "Forward start date")]
     cols += [(f, f"{f} (front office)") for f in sc.PASS_FIELDS]
+    cols += [("identified_retail_payee", "Identified retail payee (Y/N, deposit system; D-166)")]
     return cols
 
 
@@ -386,7 +387,8 @@ def sheet_masters(ctx: Ctx) -> None:
             fo.collateral, {"collateral_id": "Collateral id", "source_id": "Position (source id)", "security_id": "Security id",
                             "asset_type_direct": "Asset type (non-security item)", "pledge_code": "Pledge purpose code",
                             "encumbrance_end_type": "Encumbrance end type", "encumbrance_end_date": "Encumbrance end date",
-                            "rehypothecated": "Rehypothecated (Y/N)", "unencumbered": "Unencumbered (Y/N)"},
+                            "rehypothecated": "Rehypothecated (Y/N)", "unencumbered": "Unencumbered (Y/N)",
+                            "one_to_four_family": "One-to-four-family (Y/N, residential property; D-166)"},
             {"asset_type": ("Asset type (used)", lambda r: f'=IF($C{r}="",IF($D{r}="","",$D{r}),INDEX({sec_at},MATCH($C{r},{sec_id},0)))')})
 
 

@@ -40,6 +40,12 @@ Regulatory basis:
     4. RSF = RSF adjustment percentage (§249.105(b)) x (RSF lines +
        derivatives RSF). NSFR = ASF / RSF.
 
+    Two facts FR 2052a does not carry come from the bank's front-office layer
+    (:mod:`liquidity_ews.nsfr_flags`): whether a retail O.D.15 payee is an
+    identified retail customer (90% if so, else 50% as wholesale, Decision
+    D-171) and whether a retail P-1 loan is on one-to-four family property
+    (multifamily loans leave the retail mortgage lines, Decision D-172).
+
     Where the spec documents a divergence between App VIII and the rule text
     the engine follows the **rule text** by default and keeps App VIII behind
     a named switch (:class:`NsfrOptions`; ``docs/decisions.md`` D-60..D-67).
@@ -65,7 +71,7 @@ from typing import Mapping
 import numpy as np
 import pandas as pd
 
-from . import buckets, reference_data, rules, vocab
+from . import buckets, nsfr_flags, reference_data, rules, vocab
 from .common import FSE, Finding, add_usd, findings_frame, intragroup_mask
 from .config import FirmConfig
 
@@ -119,6 +125,11 @@ class NsfrOptions:
     #: perpetual (one year or more, §249.106(a)(6)(iv) 85%) rather than open maturity (App VIII T70, 50%).
     #: A recommended conservative reading, not settled law (register Q-047 (ii), D-151). False keeps T70.
     open_fund_equity_is_perpetual: bool = True
+    #: §249.104(c)(1) / (d)(1): a retail O.D.15 balance is a retail deposit (90%) only where the payee or
+    #: purchaser is an identified retail customer; otherwise it is treated as wholesale at 50% (register
+    #: Q-039 (i), owner decision 4a of 2026-12-16, D-171). The identification is the front-office flag
+    #: ``identified_retail_payee``. False restores 90% for every retail O.D.15 balance.
+    od15_unidentified_payee_is_wholesale: bool = True
 
 
 @dataclass
@@ -452,6 +463,45 @@ def _encumbrance_class(rec: pd.DataFrame) -> np.ndarray:
     )
 
 
+def _split_by_flag(m: pd.DataFrame, sel: pd.Series, sh: pd.DataFrame, treat) -> pd.DataFrame:
+    """Split the selected match rows by the flag shares of their records and give each part its treatment.
+
+    Why: a record adds up several source rows, and a front-office flag belongs
+    to the row; when the rows disagree, the record's amount is split by the
+    rows' amounts (Decisions D-171, D-172). Each part keeps the record id and
+    carries ``split_share`` (its share of the record), so the reconciliation
+    and the lineage still find the record.
+    Inputs: the match rows, the selection, the shares of
+    :func:`liquidity_ews.nsfr_flags.shares` and ``treat(flag, row)``, which
+    returns None (keep the line) or (rule id suffix, factor, cite).
+    Output: the match rows with the selected ones replaced by their parts, in
+    the original order.
+    Worked example: an O.D.15 record of 400 split Y 0.75 / UNKNOWN 0.25 gives
+    300 at 90% and 100 at 50%: weighted 270 + 50 = 320 instead of 360.
+    """
+    if not sel.any():
+        return m
+    by_rec = {rid: g for rid, g in sh.groupby("record_id")}
+    parts = []
+    for idx, r in m[sel].iterrows():
+        for s in by_rec[str(r["record_id"])].itertuples(index=False):
+            d = r.copy()
+            d["amount"] = float(r["amount"]) * float(s.share)
+            d["split_share"] = float(s.share)
+            t = treat(s.flag, r)
+            if t is not None:
+                sfx, f, cite = t
+                d["rule_id"] = str(r["rule_id"]) + sfx
+                d["factor"] = f
+                d["cfr_cite"] = cite
+            d["weighted_amount"] = float(d["factor"]) * d["amount"]
+            parts.append((idx, d))
+    new = pd.DataFrame([d for _, d in parts], index=[i for i, _ in parts])
+    # Reading tip: ``sort_index(kind="stable")`` puts rows back in their original order and keeps the
+    # parts of one record together, in the order they were made.
+    return pd.concat([m[~sel], new]).sort_index(kind="stable").reset_index(drop=True)
+
+
 def _derivatives(m: pd.DataFrame, snapshot: Mapping[str, pd.DataFrame], ctx: rules.RuleContext, options: NsfrOptions, findings: list[Finding]) -> dict[str, float]:
     """Compute the derivatives RSF of §249.107 from the App VIII derivative lines (T102..T113).
 
@@ -581,11 +631,15 @@ def compute_nsfr(
     evaluation: rules.EvaluationResult | None = None,
     options: NsfrOptions = NsfrOptions(),
     as_of: str | dt.date | None = None,
+    front_office: nsfr_flags.FrontOfficeInput | None = None,
 ) -> NsfrResult:
     """Compute the NSFR of one snapshot (``evaluation`` may be shared with the LCR if it used supplementary rules).
 
     Inputs: the snapshot (table name -> DataFrame), the firm configuration,
-    an optional existing rule evaluation, the switches and the as-of date.
+    an optional existing rule evaluation, the switches, the as-of date and
+    the front office the two bank-internal flags come from
+    (:func:`liquidity_ews.nsfr_flags.load`; None = not available, so the
+    conservative fallbacks of Decisions D-171 and D-172 apply with a finding).
     Output: an ``NsfrResult``.
     Worked example (USD mn): ASF 1,000; RSF lines 1,050; derivatives RSF 20;
     RSF adjustment 85% (Category III below $75bn wSTWF). RSF = 0.85 x 1,070 =
@@ -633,6 +687,8 @@ def compute_nsfr(
         m["description"] = None
     m.loc[known, "cfr_cite"] = base_id[known].map(lambda x: rule_index[x].cite)
     m.loc[known, "description"] = base_id[known].map(lambda x: rule_index[x].description)
+    # Each row is a whole record (share 1) unless Step 6e or 6f splits it by a front-office flag.
+    m["split_share"] = 1.0
     # Step 6: interest payable / receivable re-weighted to the rule text (Decision D-64).
     # Overridden lines get "*RT" (rule text) appended to their rule id so they stand out.
     # ``sel &= ...`` narrows the selection: keep rows that also meet the next condition.
@@ -701,6 +757,71 @@ def compute_nsfr(
         m.loc[perp, "rule_id"] = m.loc[perp, "rule_id"] + "*PERP"
         findings.append(Finding("assumption", "OPEN_FUND_EQUITY_PERPETUAL", f"{int(perp.sum())} Open E-5 to E-10 holdings weighted at {f:.0%} as perpetual "
                                 "(recommended conservative reading; App VIII T70 gives 50%) (D-151)", float(m.loc[perp, "amount"].sum()), "§249.101(c); §249.106(a)(6)(iv)"))
+    # Steps 6e and 6f read two bank-internal flags from the front office (Decisions D-171, D-172).
+    fo = front_office if front_office is not None else nsfr_flags.unavailable("no front office passed to the NSFR engine")
+    # Step 6e: retail O.D.15 "other accounts" (register Q-039 (i), Decision D-150, owner decision 4a, D-171).
+    # §249.104(c)(1) gives 90% to a retail deposit, which needs an identified retail customer. A balance
+    # whose payee or purchaser is not identified is treated as wholesale: 50% (counsel's example of
+    # §249.104(d)(1)). Only source rows flagged identified_retail_payee = Y keep 90%; a missing column or
+    # front office means "not identified". Lines get "*UNID" appended. Routed S.B adjustments keep their line.
+    od15 = (base_id == "SUPP-NSFR-001") & (m["component"] == "ASF") & (m["source"] != "ADJUSTMENT")
+    if od15.any() and options.od15_unidentified_payee_is_wholesale:
+        f_unid = reference_data.parameter("nsfr_od15_unidentified_payee_asf")
+        cite_unid = "12 CFR 249.104(d)(1) (O.D.15 with no identified retail payee treated as wholesale, register Q-039 (i); D-171)"
+        sh = nsfr_flags.shares(fo, nsfr_flags.PAYEE_COLUMN, m.loc[od15, "record_id"].unique())
+        amt = m.loc[od15].assign(record_id=m.loc[od15, "record_id"].astype(str)).merge(sh, on="record_id")
+        not_id = float((amt["amount"] * amt["share"])[amt["flag"] != nsfr_flags.YES].sum())
+        m = _split_by_flag(m, od15, sh, lambda flag, r: None if flag == nsfr_flags.YES else ("*UNID", f_unid, cite_unid))
+        base_id = m["rule_id"].str.split("+").str[0]
+        if not fo.has(nsfr_flags.PAYEE_COLUMN):
+            why = f"no {nsfr_flags.PAYEE_COLUMN} column" if fo.available else fo.source
+            findings.append(Finding("warning", "OD15_PAYEE_NOT_IDENTIFIED", f"retail O.D.15 balance {not_id:,.2f} weighted at {f_unid:.0%} ASF as wholesale "
+                                    f"(§249.104(d)(1)) instead of 90% (§249.104(c)(1)): payee identification not available ({why}) (D-171)", not_id, "§249.104(c)(1), (d)(1)"))
+        elif not_id > 0:
+            findings.append(Finding("assumption", "OD15_PAYEE_SPLIT", f"retail O.D.15: {not_id:,.2f} without an identified retail payee weighted at {f_unid:.0%} "
+                                    f"ASF as wholesale; identified part kept at 90% ({fo.source}) (D-171)", not_id, "§249.104(c)(1), (d)(1)"))
+    elif od15.any():
+        findings.append(Finding("assumption", "OD15_ALL_RETAIL", f"{int(od15.sum())} retail O.D.15 records kept at 90% ASF without payee identification "
+                                "(switch od15_unidentified_payee_is_wholesale off) (D-171)", float(m.loc[od15, "amount"].sum()), "§249.104(c)(1)"))
+    # Step 6f: retail loans on residential property, collateral class P-1 (register Q-047 (i), Decision D-151,
+    # owner decision 4b, D-172). App VIII T72 / T77 (NSFR-072 / NSFR-077) use P-1 as a proxy for "retail
+    # mortgage", which §249.3 limits to one-to-four family property. The part of a record whose collateral is
+    # flagged one_to_four_family = N is multifamily: other retail lending at §249.106(a)(5)(ii) 65% if
+    # risk-weighted 20% or less, else §249.106(a)(6)(ii) 85%, the factors of App VIII rows NSFR-073 / NSFR-078.
+    # Lines get "*MF-073" or "*MF-078" appended. A part flagged Y, or with no flag, keeps today's line; the
+    # owner rejected applying the multifamily rate by default, so a missing flag is reported NOT TESTED.
+    mort = base_id.isin(["NSFR-072", "NSFR-077"]) & (m["component"] == "RSF") & (m["source"] != "ADJUSTMENT")
+    mort_amt = float(m.loc[mort, "amount"].sum())
+    if not fo.has(nsfr_flags.FAMILY_COLUMN):
+        why = f"no {nsfr_flags.FAMILY_COLUMN} column on the collateral master" if fo.available else fo.source
+        findings.append(Finding("warning" if mort.any() else "info", "ONE_TO_FOUR_FAMILY_NOT_TESTED",
+                                f"NOT TESTED: no one-to-four-family flag ({why}); {int(mort.sum())} retail P-1 records on NSFR-072 / NSFR-077 "
+                                f"({mort_amt:,.2f}) keep the retail mortgage treatment (D-172)", mort_amt, "§249.3; §249.106(a)(5)-(6)"))
+    elif mort.any():
+        cut = reference_data.parameter("nsfr_multifamily_risk_weight_cutoff")
+        rw = pd.to_numeric(snapshot["I.S"].set_index("record_id")["risk_weight"], errors="coerce") if "I.S" in snapshot else pd.Series(dtype=float)
+        rid_mf = {"NSFR-073": rule_index["NSFR-073"], "NSFR-078": rule_index["NSFR-078"]}
+
+        def mf(flag: str, r: pd.Series):
+            """Treatment of one part: multifamily (N) moves to NSFR-073 / NSFR-078 by risk weight; Y and UNKNOWN keep the line."""
+            if flag != nsfr_flags.NO:
+                return None
+            w = rw.get(r["record_id"], np.nan)
+            tgt = "NSFR-073" if (not pd.isna(w) and float(w) <= cut) else "NSFR-078"
+            return (f"*MF-{tgt[-3:]}", float(rid_mf[tgt].factor),
+                    f"{rid_mf[tgt].cite} (multifamily: not a retail mortgage, §249.3; register Q-047 (i); D-172)")
+
+        sh = nsfr_flags.shares(fo, nsfr_flags.FAMILY_COLUMN, m.loc[mort, "record_id"].unique())
+        amt = m.loc[mort].assign(record_id=m.loc[mort, "record_id"].astype(str)).merge(sh, on="record_id")
+        part = {k: float((amt["amount"] * amt["share"])[amt["flag"] == k].sum()) for k in (nsfr_flags.NO, nsfr_flags.UNKNOWN)}
+        m = _split_by_flag(m, mort, sh, mf)
+        base_id = m["rule_id"].str.split("+").str[0]
+        if part[nsfr_flags.NO] > 0:
+            findings.append(Finding("assumption", "MULTIFAMILY_RETAIL_LOANS", f"{part[nsfr_flags.NO]:,.2f} of retail P-1 loans flagged multifamily moved from the "
+                                    "retail mortgage lines to §249.106(a)(5)(ii) / (a)(6)(ii) (D-172)", part[nsfr_flags.NO], "§249.3; §249.106(a)(5)(ii), (a)(6)(ii)"))
+        if part[nsfr_flags.UNKNOWN] > 0:
+            findings.append(Finding("warning", "ONE_TO_FOUR_FAMILY_NOT_TESTED", f"NOT TESTED: no one-to-four-family flag on part of the retail P-1 loans "
+                                    f"({part[nsfr_flags.UNKNOWN]:,.2f}); that part keeps the retail mortgage treatment (D-172)", part[nsfr_flags.UNKNOWN], "§249.3"))
     # Step 7: convert to USD with the fixed synthetic FX rates (Decision D-41).
     m = add_usd(m, ("amount", "weighted_amount"))
     m["weighted_usd"] = m["weighted_amount_usd"]
@@ -728,7 +849,8 @@ def compute_nsfr(
     rsf_sel = scored["component"] == "RSF"
     scored.loc[rsf_sel, "encumbrance_class"] = _encumbrance_class(scored[rsf_sel])
     rec_cols = ["rule_id", "source", "component", "cfr_cite", "table", "record_id", "product", "sub_product", "counterparty", "collateral_class",
-                "maturity_bucket", "effective_maturity_bucket", "currency", "fx_rate", "amount_field", "amount", "amount_usd", "factor", "weighted_usd", "encumbrance_class"]
+                "maturity_bucket", "effective_maturity_bucket", "currency", "fx_rate", "amount_field", "amount", "amount_usd", "factor", "weighted_usd", "encumbrance_class",
+                "split_share"]
     records = scored[rec_cols].reset_index(drop=True)
     lines = records.groupby(["rule_id", "source", "component", "cfr_cite", "factor"], as_index=False, dropna=False).agg(
         n_records=("record_id", "size"), amount_usd=("amount_usd", "sum"), weighted_usd=("weighted_usd", "sum"))
@@ -769,7 +891,8 @@ def compute_nsfr(
     # Step 14: report any App VIII switch in use, then the completeness check
     # (every record scored or explained, Decision D-35, D-50).
     if (not options.excess_vm_provided or options.dfc_topup == "appendix" or not options.segregated_is_unencumbered or not options.interest_follows_rule_text
-            or not options.aged_fail_receivables or options.open_brokered_retail_is_transactional or not options.open_fund_equity_is_perpetual):
+            or not options.aged_fail_receivables or options.open_brokered_retail_is_transactional or not options.open_fund_equity_is_perpetual
+            or not options.od15_unidentified_payee_is_wholesale):
         findings.append(Finding("info", "APPENDIX_VIII_SWITCHES", f"non-default switches (App VIII behavior): {dataclasses.asdict(options)}", None, "spec 03 §14.A"))
     cov = rules.coverage_report(evaluation, "NSFR")
     unexpl = cov[cov["reason"].isin(rules.UNEXPLAINED_REASONS)] if not cov.empty else cov

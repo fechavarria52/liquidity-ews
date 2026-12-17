@@ -44,10 +44,7 @@ def _shipped(date: str) -> bool:
 needs_shipped = pytest.mark.skipif(not _shipped(AS_OF), reason="shipped data/ not populated (run generate, ratios --all, ews --all, ... see docs/report_tables.md)")
 
 # Felix's tab order (D-128), written out here so the test checks it independently.
-EXPECTED_SHEETS = ["README", "Dashboard", "Forecast", "ILST", "ILST_Daily", "Indicators", "Indicator_History", "Ratio_History", "FR2052a", "LCR", "LCR_Data", "NSFR",
-                   "NSFR_Data", "wSTWF", "STWF_Data", "Source_Rows", "Source_Mappings", "Positions", "Customer_Master", "Securities_Master",
-                   "Collateral_Master", "Deriv_Data", "Appendix_Lists", "Rules", "Product_Map", "Config", "Review", "Model_Inventory", "Issues", "Validation",
-                   "Audit", "Record_Checks", "Reconciliation", "Metadata"]
+EXPECTED_SHEETS = ["README", "Config", "Dashboard", "Forecast", "ILST", "ILST_Daily", "ILST_Calib", "Indicators", "Indicator_History", "Ratio_History", "FR2052a", "LCR", "LCR_Data", "NSFR", "NSFR_Data", "Deriv_Data", "wSTWF", "STWF_Data", "Source_Rows", "Source_Mappings", "Positions", "Customer_Master", "Securities_Master", "Collateral_Master", "Appendix_Lists", "Rules", "Product_Map", "Review", "Model_Inventory", "Issues", "Validation", "Reconciliation", "Record_Checks", "Audit", "Metadata"]
 KEY_NAMES = ("LCR", "NSFR", "HQLA", "TNCO", "ASF", "RSF", "OAP")
 
 
@@ -179,7 +176,7 @@ def test_owner_required_texts(asof_formulas):
         return " ".join(str(c.value) for row in asof_formulas[sheet].iter_rows() for c in row if c.value is not None)
 
     review = text("Review")
-    assert "interim compensating control / conservative parameterization pending empirical backtesting against actual deposit outflow data" in review
+    assert "Interim control: deposit forecast ranges widened until we can test them on real deposit data" in review
     assert "Sign-off status" in review and ("SIGNED OFF - " in review or "NOT YET REVIEWED" in review)
     assert "NOT SIGNED OFF. Nothing on the governance tabs has a real sign-off" in review  # D-129 banner
     assert "Evidence in this log" in review
@@ -187,11 +184,11 @@ def test_owner_required_texts(asof_formulas):
     assert "Footnote 3 of SR 26-2 carves generative AI and agentic AI out of its scope" in mi
     assert "internal AI / end-user-computing (EUC) risk controls rather than SR 26-2" in mi
     assert "SR 10-6" in mi and "para 15" in mi and "Meets the SR 26-2 model definition" in mi
-    assert "interim compensating control / conservative parameterization pending empirical backtesting" in mi
+    assert "Interim control: deposit forecast ranges widened until we can test them on real deposit data" in mi
     issues = text("Issues")
     assert "FND-01" in issues and "structural separation before production sign-off" in issues and "OPEN" in issues
     readme = text("README")
-    assert "SYNTHETIC DATA" in readme and "UNCALIBRATED" in readme and "NOT FOR REGULATORY REPORTING" in readme
+    assert "Data: synthetic (fictional bank)" in readme and "UNCALIBRATED" in readme and "NOT FOR REGULATORY REPORTING" not in readme
 
 
 @needs_shipped

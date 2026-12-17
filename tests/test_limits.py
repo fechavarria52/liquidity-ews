@@ -60,20 +60,24 @@ def test_blank_limit_is_placeholder_and_missing_metric_is_not_available():
     assert LIM.evaluate_value(float("nan"), 0.2, "max")["status"] == LIM.NOT_AVAILABLE
 
 
-def test_shipped_limits_cover_every_g2_dimension_and_are_all_blank():
-    """Proves that config/limits.yaml has a limit for each 252.34(g)(2) dimension and ships every value, owner, approval date and escalation blank."""
+def test_shipped_limits_cover_every_g2_dimension_and_carry_the_owner_values():
+    """Proves that config/limits.yaml has a limit for each 252.34(g)(2) dimension, each with the owner's value, owner, approval date and escalation of 2026-12-16 (D-165)."""
     ls = LIM.load()
     dims = " ".join(e["dimension"] for e in ls.limits)
     for d in ("instrument type", "single counterparty", "counterparty type", "secured and unsecured", "(g)(2)(ii)", "(g)(2)(iii)"):
         assert d in dims, d
     for e in ls.limits:
         for k in ("value", "owner", "approval_date", "escalation"):
-            assert LIM.is_blank(e.get(k)), (e["id"], k)
+            assert not LIM.is_blank(e.get(k)), (e["id"], k)
+        assert e["owner"] == "Felix Echavarria" and str(e["approval_date"]) == "2026-12-16"
         assert e["citation"].startswith("12 CFR 252.34(g)(2)") and "Q-064" in e["citation"] and e["related_ewis"]
     assert e["metric"] and "counterparty_id" in next(x for x in ls.limits if x["id"] == "LIM-02")["metric_definition"]
-    df = LIM.evaluate({e["metric"]: 0.5 for e in ls.limits}, ls, "2026-12-10")
-    assert set(df["status"]) == {LIM.PLACEHOLDER} and set(df["approval_state"]) == {LIM.NOT_APPROVED}
-    assert (df["escalation"] == LIM.ESCALATION_NOT_SET).all()
+    assert ls.data["framework_owner"] == "Felix Echavarria" and str(ls.data["framework_approval_date"]) == "2026-12-16"
+    # A share of 0.5 is above every share limit (BREACH); 0.5 USD mn is below every amount limit (WITHIN).
+    df = LIM.evaluate({e["metric"]: 0.5 for e in ls.limits}, ls, "2026-12-10").set_index("limit_id")
+    assert set(df["approval_state"]) == {LIM.APPROVED} and not (df["escalation"] == LIM.ESCALATION_NOT_SET).any()
+    assert set(df.loc[["LIM-01", "LIM-02", "LIM-03", "LIM-04"], "status"]) == {LIM.BREACH}
+    assert set(df.loc[["LIM-05", "LIM-06", "LIM-07", "LIM-08"], "status"]) == {LIM.WITHIN}
 
 
 def test_breach_is_logged_with_escalation_and_within_is_not(tmp_path):

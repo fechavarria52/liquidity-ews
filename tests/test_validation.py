@@ -106,10 +106,11 @@ def test_validation_report_and_cli(generated, firm, tmp_path):
     assert len(ent) == 1 and ent[0]["severity"] == "HIGH" and "FND-02" in ent[0]["reference"] and "249.109(a)" in ent[0]["detail"]
     assert {r["issue_id"] for r in js["internal_findings"]} == {"FND-01", "FND-02"}
     # Decisions D-159 / D-160 (Q-058 option 3): the buffer concentration test runs on the securities master of the
-    # date; with the limits blank it stays a MEDIUM finding ("limits not approved"), not a pass.
+    # date; with the owner's limits approved (D-165) it raises a MEDIUM finding only for a breach or an unlinked
+    # part of the buffer, and never reads "limits not approved".
     bc = [f for f in js["findings"] if f["finding_id"] == "F-BUFFER-CONC"]
-    assert len(bc) == 1 and bc[0]["severity"] == "MEDIUM" and "tested on the securities master" in bc[0]["title"]
-    assert "limits not approved (PLACEHOLDER)" in bc[0]["title"] and "securities master" in bc[0]["detail"] and "D-160" in bc[0]["reference"]
+    assert len(bc) <= 1 and all("limits not approved" not in f["title"] for f in bc)
+    assert all(f["severity"] == "MEDIUM" and "tested on the securities master" in f["title"] and "D-160" in f["reference"] for f in bc)
     assert (out / "validation_internal_findings.csv").exists() and "## 5a. Internal findings" in md
     a = AuditLog(audit_dir)
     assert a.last("VALIDATION_RUN")["actor"] == "validator-2lod" and a.verify_chain().ok

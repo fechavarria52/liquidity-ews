@@ -64,7 +64,7 @@ from typing import Any, Mapping
 import numpy as np
 import pandas as pd
 
-from .. import buckets, lcr as L, nsfr as N, rules, storage, stwf as W
+from .. import buckets, lcr as L, nsfr as N, nsfr_flags, rules, storage, stwf as W
 from ..common import RETAIL, consolidated_entities, usd_rate
 from ..config import WSTWF_CAT4_THRESHOLD_BN, WSTWF_DAILY_THRESHOLD_BN, FirmConfig
 from ..forecast import assumptions as FA
@@ -94,7 +94,9 @@ BASES: dict[str, dict[str, str]] = {
     "EWI-12": {"kind": "additive", "base": "Brokered, sweep and third-party deposits O.D.8-14 (USD mn)", "metric": "balance"},
     "EWI-13": {"kind": "ratio", "base": "Trigger-bearing deposits / HQLA amount", "metric": "trigger_ratio"},
     "EWI-14": {"kind": "additive", "base": "Daily wSTWF (FR Y-15 Schedule G weights, USD mn)", "metric": "wstwf"},
-    "EWI-15": {"kind": "additive", "base": "HHI = sum of squared counterparty-type shares (each type's contribution is its squared share)", "metric": "hhi"},
+    # "unit": how the explanation drafts show this base's changes (D-180); an HHI is an index, not USD mn.
+    "EWI-15": {"kind": "additive", "base": "HHI = sum of squared counterparty-type shares (each type's contribution is its squared share)", "metric": "hhi",
+               "unit": "index"},
     "EWI-16": {"kind": "ratio", "base": "Share of O.W + O.S maturing within 30 days", "metric": "m30_share"},
     "EWI-17": {"kind": "ratio", "base": "WAM = sum(balance x midpoint days) / sum(balance), O.W", "metric": "wam_days"},
     "EWI-18": {"kind": "ratio", "base": "Share of O.S (<= 30 days) secured by non-HQLA collateral", "metric": "nonhqla_share"},
@@ -188,7 +190,8 @@ def build_inputs(data_dir: Path, firm: FirmConfig, date: str, ilst_cfg: Any = No
     f = history.firm_for_date(firm, date)
     ev = rules.evaluate(snap, rules.RuleContext.from_config(f), supplementary=True)
     lr = L.compute_lcr(snap, f, ev, as_of=date)
-    nr = N.compute_nsfr(snap, f, ev, as_of=date)
+    # The NSFR reads the date's front office for its two bank-internal flags (Decisions D-171, D-172), as in history.compute_date.
+    nr = N.compute_nsfr(snap, f, ev, as_of=date, front_office=nsfr_flags.load(Path(data_dir), date))
     sr = W.compute_stwf(snap, f, ev, as_of=date)
     il = None
     if with_ilst:

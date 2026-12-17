@@ -1,0 +1,25 @@
+sample,horizon,n_banded,coverage,exceed_rate,kupiec_pvalue,coverage_ok,kupiec_ok,passes,criterion,band_inflation
+held-out (whole window),1,3267,0.8527701254973983,0.09397000306091215,4.780808006832892e-25,True,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.0
+held-out (whole window),5,3135,0.7964912280701755,0.1521531100478469,2.2564296120463088e-101,False,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.0
+held-out (whole window),20,2640,0.7522727272727273,0.19924242424242425,3.622474517151699e-161,False,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.0
+held-out (whole window),30,2310,0.7480519480519481,0.18917748917748917,6.912495823073042e-126,False,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.0
+held-out calm part (target before stress start),1,2442,0.8812448812448812,0.05773955773955774,0.08642689413823049,True,True,True,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.0
+held-out calm part (target before stress start),5,2310,0.8844155844155844,0.05108225108225108,0.8119928850634366,True,True,True,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.0
+held-out calm part (target before stress start),20,1815,0.8859504132231405,0.049586776859504134,0.9355368916340107,True,True,True,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.0
+held-out calm part (target before stress start),30,1485,0.8653198653198653,0.03973063973063973,0.06004938683647283,True,True,True,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.0
+held-out stress part (target on or after stress start),1,825,0.7684848484848484,0.2012121212121212,9.029654363202727e-53,False,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.0
+held-out stress part (target on or after stress start),5,825,0.5503030303030303,0.4351515151515152,1.8375871370212073e-234,False,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.0
+held-out stress part (target on or after stress start),20,825,0.4581818181818182,0.5284848484848484,0.0,False,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.0
+held-out stress part (target on or after stress start),30,825,0.536969696969697,0.4581818181818182,5.190771663655765e-257,False,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.0
+held-out (whole window),1,3267,0.9231711049892868,0.049586776859504134,0.9135889751081439,True,True,True,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.25
+held-out (whole window),5,3135,0.8755980861244019,0.09984051036682616,7.670406945338339e-30,True,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.25
+held-out (whole window),20,2640,0.8075757575757576,0.17272727272727273,1.7289790336310266e-116,True,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.25
+held-out (whole window),30,2310,0.8285714285714286,0.1458874458874459,1.284755574993001e-67,True,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.25
+held-out calm part (target before stress start),1,2442,0.9418509418509419,0.025798525798525797,1.676044547563162e-09,True,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.25
+held-out calm part (target before stress start),5,2310,0.9458874458874459,0.022510822510822513,1.292912121960455e-11,True,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.25
+held-out calm part (target before stress start),20,1815,0.9432506887052342,0.02865013774104683,6.119472441803421e-06,True,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.25
+held-out calm part (target before stress start),30,1485,0.9407407407407408,0.020875420875420877,6.568204110397077e-09,True,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.25
+held-out stress part (target on or after stress start),1,825,0.8678787878787879,0.12,3.0924691292112997e-15,True,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.25
+held-out stress part (target on or after stress start),5,825,0.6787878787878788,0.31636363636363635,9.82429627664263e-131,False,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.25
+held-out stress part (target on or after stress start),20,825,0.509090909090909,0.4896969696969697,4.173040537732469e-289,False,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.25
+held-out stress part (target on or after stress start),30,825,0.6266666666666667,0.3709090909090909,1.1104765339166291e-175,False,False,False,"coverage in [0.80, 0.98] and Kupiec p >= 0.05",1.25

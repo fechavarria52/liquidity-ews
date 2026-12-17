@@ -56,7 +56,7 @@ recomputes the ratios with live formulas. All data is synthetic.
 
 Run everything from the repository root with `PYTHONPATH=src`.
 
-- Tests: `PYTHONPATH=src python -m pytest -q` (357 tests, about 18 minutes, of which the workbook and traceability tests take about 14). The workbook
+- Tests: `PYTHONPATH=src python -m pytest -q` (382 tests, about 20 minutes, of which the workbook and traceability tests take about 14). The workbook
   tests in `tests/test_workbook.py` need LibreOffice and are the slow ones; run them
   last, or run one file at a time, for example
   `PYTHONPATH=src python -m pytest -q tests/test_lcr.py`.
