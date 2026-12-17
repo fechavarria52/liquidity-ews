@@ -878,8 +878,9 @@ def ic01_evidence(inp) -> tuple[str, str]:
     recs = [r for r in inp.audit_records if r.get("event_type") == "ASSUMPTION_CHANGE" and (r.get("details") or {}).get("control_id") == "IC-01"]
     if recs:
         return f"Found: audit record seq {recs[-1].get('seq')} (ASSUMPTION_CHANGE, control_id IC-01, actor {recs[-1].get('actor')}).", "engine"
-    return ("NOT FOUND: this audit log has no ASSUMPTION_CHANGE record for IC-01 (the band file is only ASSUMPTION_REGISTERED). "
-            "The control is not evidenced until the change is logged and signed off."), "warn"
+    # Wording chosen by Felix on 2026-12-17 (Decision D-176); the check itself is unchanged.
+    return ("Missing: no approved change or sign-off is logged for this control yet. To close it, log the band widening as an "
+            "assumption change, then a named reviewer's sign-off (audit record ASSUMPTION_CHANGE)."), "warn"
 
 
 def status_detail(T: dict[str, pd.DataFrame], as_of: str) -> pd.DataFrame:
