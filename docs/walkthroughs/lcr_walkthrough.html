@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reading lcr.py</title>
+<meta name="claude:search" content="A guided explainer of lcr.py, the liquidity coverage ratio engine of a liquidity early-warning system, for a bank regulatory reader who is new to Python. Follows 12 CFR 249 subparts B to D step by step: HQLA and the Level 2 caps, outflows and inflows, the inflow cap, the maturity mismatch add-on and the outflow adjustment percentage, with real engine output and a Python glossary.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@500&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#dff1f7);--soft:light-dark(#3a5966,#9cc4d1);--line:light-dark(#b4d8e4,#1f4d5e);--panel:light-dark(#ffffff,#0a2f3d);--pink:#ff2e7e;--pinkink:light-dark(#c4004f,#ff6fa3)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:500;line-height:1.1;margin:0 0 .5em}
+h1{font-size:clamp(32px,4.6vw,50px);line-height:1.05;max-width:20ch}
+h2{font-size:clamp(26px,3vw,36px);max-width:28ch}
+h3{font-size:20px;margin-top:1.6em}
+p,li{max-width:68ch}
+a{color:var(--pinkink)}
+code{font:14px/1.4 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;background:var(--panel);padding:1px 4px;border-radius:4px}
+pre{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:0;font:14px/1.5 ui-monospace,Consolas,monospace}
+pre code{background:none;padding:0}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.alt{background:var(--panel)}
+.alt code,.alt pre{background:var(--bg)}
+.hero{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:clamp(20px,3vw,48px);align-items:start}
+.lede{font-size:17px}
+.mark{font-size:13px;color:var(--soft)}
+#chart{width:100%;height:clamp(280px,36vw,420px);display:block}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}
+.seg{display:flex;flex-wrap:wrap;border:1px solid var(--ink);border-radius:8px;overflow:hidden}
+.seg button{font:600 15px Inter,sans-serif;min-height:44px;min-width:52px;border:0;background:transparent;color:var(--ink);cursor:pointer;padding:0 12px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+select{font:16px Inter,sans-serif;min-height:44px;padding:0 10px;border-radius:8px;border:1px solid var(--ink);background:var(--panel);color:var(--ink);max-width:100%}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0;border-top:2px solid var(--ink);margin-top:20px}
+.figs div{padding:12px 14px 4px 0}
+.figs b{display:block;font:500 clamp(26px,3vw,34px)/1.1 "Space Grotesk",sans-serif}
+.figs span{font-size:14px;color:var(--soft)}
+.figs .hot b{color:var(--pinkink)}
+nav.scroll{display:flex;gap:6px 18px;white-space:nowrap;padding:12px max(5vw,16px);border-block:1px solid var(--line);background:var(--bg);font-size:15px}
+nav.scroll a{color:var(--ink);text-decoration:none;padding:10px 0}
+nav.scroll a:hover{color:var(--pinkink)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:24px 0 8px;padding:0;list-style:none}
+.flow li{border-top:4px solid var(--ink);padding-top:10px}
+.flow li.hot{border-color:var(--pink)}
+.flow b{display:block;font-family:"Space Grotesk",sans-serif;font-weight:500;font-size:18px}
+.flow span{font-size:14px;color:var(--soft)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:clamp(20px,3vw,44px)}
+.bars{margin:10px 0}
+.row{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr) 4.5em;gap:10px;align-items:center;font-size:14px;padding:4px 0}
+.row i{display:block;height:16px;background:var(--ink);border-radius:2px}
+.row.hot i{background:var(--pink)}
+.row em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px 9px 0;border-bottom:1px solid var(--line)}
+th{font-weight:600;border-bottom:2px solid var(--ink)}
+td:first-child{white-space:nowrap}
+.scroll{overflow-x:auto}
+ol.steps{padding-left:1.3em}
+ol.steps li{margin-bottom:.8em;padding-left:.3em}
+ol.steps li::marker{font-family:"Space Grotesk",sans-serif;color:var(--pinkink);font-weight:500}
+.where{font-size:13px;color:var(--soft);margin:-.3em 0 .8em}
+.code{position:relative;margin:14px 0}
+.copy{position:absolute;top:6px;right:6px;font:600 13px Inter,sans-serif;min-height:36px;padding:0 12px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.callout{border-left:4px solid var(--pink);padding:4px 0 4px 16px;margin:18px 0}
+.ctl li{margin-bottom:.45em}
+footer{font-size:14px;color:var(--soft)}
+@media(max-width:860px){.hero{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack td:empty{display:none}.row{grid-template-columns:minmax(0,9em) minmax(0,1fr) 4em}}
+.pill{display:inline-block;font:600 12px Inter,sans-serif;padding:2px 8px;border-radius:999px;border:1px solid var(--line);margin-right:4px}
+.qa{border-top:2px solid var(--ink);padding-top:8px;margin-top:22px}
+.qa b{font-family:"Space Grotesk",sans-serif;font-weight:500;font-size:18px}
+.legend{font-size:13px;color:var(--soft);margin-top:6px}
+.chartbox{width:100%;height:clamp(220px,28vw,320px);display:block}
+nav.scroll a{flex:none}
+.code pre{padding-top:44px}
+
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+<div class="wrap hero">
+  <div>
+    <h3 style="margin-top:0">From outflows to the ratio, USD millions, 10 December 2026</h3>
+    <div class="bars" id="build"></div>
+    <p class="mark">Real output of <code>compute_lcr</code> on the stored synthetic snapshot for 2026-12-10, run in memory for this page. Capped inflows are shown as a negative bar because they are subtracted.</p>
+  </div>
+  <div>
+    <h1>lcr.py turns one day of FR 2052a records into the LCR, in the order the rule is written</h1>
+    <p class="lede">The file does not decide which rule applies to a record. <code>rules.py</code> does that. This file takes the matched records and does the arithmetic of 12 CFR 249: HQLA on top (§249.21), total net cash outflows underneath (§249.30 to §249.33), and the ratio. Every number it produces carries its rule id and its CFR cite.</p>
+  </div>
+</div>
+<div class="wrap figs">
+  <div class="hot"><b>100.6%</b><span>LCR on 2026-12-10</span></div>
+  <div><b>57,184</b><span>HQLA amount, §249.21(a)</span></div>
+  <div><b>56,850</b><span>Total net cash outflows, §249.30(a)</span></div>
+  <div><b>97</b><span>Lines (one per mapping rule hit)</span></div>
+  <div><b>1,117</b><span>Record rows behind the lines</span></div>
+</div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+  <a href="#map">The map</a><a href="#python">Python you will meet</a><a href="#top">Top of the file</a><a href="#routing">Unsecured excess</a><a href="#result">The result object</a><a href="#engine">compute_lcr step by step</a><a href="#hqla">HQLA and the caps</a><a href="#mma">Maturity mismatch add-on</a><a href="#tnco">Inflow cap, OAP, ratio</a><a href="#controls">Findings and controls</a>
+</nav>
+
+<main>
+<section class="band" id="map"><div class="wrap">
+<h2>One function does the work, and everything else in the file serves it</h2>
+<p>The heart of the file is <code>compute_lcr</code> (lines 601 to 823). It takes a snapshot (one day of FR 2052a tables) and the firm configuration and returns an <code>LcrResult</code>. Everything above it is either a constant read from a reference file, a small helper that does one regulatory step, or the container that holds the answer.</p>
+<ol class="flow">
+  <li><b>Match</b><span><code>rules.evaluate</code> pairs each record with its Appendix VI row (done in rules.py, not here).</span></li>
+  <li><b>Clean</b><span>Drop intragroup rows, rows with no amount, fill §249.32(k) rates, convert to USD.</span></li>
+  <li><b>Route</b><span>Uncovered part of a secured trade goes to an unsecured line.</span></li>
+  <li class="hot"><b>HQLA</b><span><code>hqla_amount</code>: Level 1, 2A, 2B, the caps, adjusted for unwind.</span></li>
+  <li><b>Flows</b><span>Outflows and inflows by rule line, then the 75% inflow cap.</span></li>
+  <li><b>Add-on</b><span><code>maturity_mismatch</code>: day 1 to 30 peak test.</span></li>
+  <li><b>Ratio</b><span>OAP x net outflows = TNCO; HQLA / TNCO.</span></li>
+</ol>
+<p class="mark">Run it with <code>PYTHONPATH=src python -m liquidity_ews ratios --date 2026-12-10</code>. The figures on this page came from the same code run in memory on the stored data; nothing was written to <code>data/</code> or to the audit log.</p>
+</div></section>
+
+<section class="band alt" id="python"><div class="wrap">
+<h2>These Python ideas carry the whole file</h2>
+<p>Each row says what the idea means in this file, with an example taken from the code. "First seen" is the line where it first appears in <code>lcr.py</code>.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Term</th><th>What it means here</th><th>First seen</th></tr></thead>
+<tbody>
+<tr><td><b>import</b></td><td>Bring in another file's tools. <code>import pandas as pd</code> loads pandas and calls it <code>pd</code> for short. <code>from . import rules</code> means "the file rules.py in this same folder".</td><td>Line 80</td></tr>
+<tr><td><b>DataFrame and Series</b></td><td>A DataFrame is a table of rows and columns (pandas). A Series is one column of it. <code>m["factor"]</code> picks the column called factor.</td><td>Line 338</td></tr>
+<tr><td><b>numpy array</b></td><td>A plain column of numbers that numpy can do arithmetic on all at once. <code>np.cumsum(out_d)</code> gives running totals of 30 daily amounts in one step.</td><td>Line 433</td></tr>
+<tr><td><b>NaN</b></td><td>"Not a number": numpy's marker for a missing value. A record outside the add-on gets NaN instead of a day number.</td><td>Line 433</td></tr>
+<tr><td><b>Boolean mask</b></td><td>A True/False column, one value per row. <code>m[~ig]</code> keeps the rows where the intragroup mask is False. <code>~</code> means not, <code>&amp;</code> and, <code>|</code> or.</td><td>Line 643</td></tr>
+<tr><td><b>.loc[rows, column]</b></td><td>Read or write the cells of chosen rows in one column. <code>m.loc[ig, "amount"].sum()</code> adds the amount of the intragroup rows only.</td><td>Line 642</td></tr>
+<tr><td><b>.copy()</b></td><td>Make an independent copy of a table, so later edits do not change the original that other engines share.</td><td>Line 635</td></tr>
+<tr><td><b>groupby and agg</b></td><td>A pivot table in code. Group rows that share values in some columns and sum another column within each group.</td><td>Line 359</td></tr>
+<tr><td><b>np.where(test, a, b)</b></td><td>Excel's <code>IF</code> applied to a whole column: where test is True take a, else b. Nested, it works like nested IFs.</td><td>Line 476</td></tr>
+<tr><td><b>.map(...)</b></td><td>A lookup on every value of a column, like <code>VLOOKUP</code>. <code>m["rule_id"].map(lambda x: rule_index[x].cite)</code> fetches each rule's cite.</td><td>Line 660</td></tr>
+<tr><td><b>lambda</b></td><td>A one-line function with no name. <code>lambda x: rule_index[x].cite</code> reads "given x, return the cite of rule x".</td><td>Line 660</td></tr>
+<tr><td><b>Dictionary comprehension</b></td><td><code>{r.rule_id: r for r in rules}</code> builds a lookup table (rule id to rule) in one line.</td><td>Line 659</td></tr>
+<tr><td><b>**dict</b></td><td>Unpack: copy every key and value of one dictionary into another. <code>{..., **caps}</code> adds all the cap results to the HQLA dictionary.</td><td>Line 753</td></tr>
+<tr><td><b>a if test else b</b></td><td>A one-line if. <code>hqla / tnco if tnco &gt; 0 else None</code> avoids dividing by zero.</td><td>Line 799</td></tr>
+<tr><td><b>Regex</b></td><td>A regular expression: a pattern for text. <code>_PARA</code> finds "§249.32(h)" inside "§249.32(h)(1)(ii)(A)".</td><td>Line 127</td></tr>
+<tr><td><b>.split(";")[0].strip()</b></td><td>Cut text at each ";", take the first piece (Python counts from 0), and trim spaces. So "§249.32(j)(1); §249.21" becomes "§249.32(j)(1)".</td><td>Line 158</td></tr>
+<tr><td><b>f-string formats</b></td><td><code>f"{rate:.0%}"</code> prints 0.25 as "25%"; <code>f"{x:,.1f}"</code> prints 1234.5 as "1,234.5".</td><td>Line 584</td></tr>
+<tr><td><b>raise</b></td><td>Stop now with an error message. Used whenever the code meets something it must not guess about.</td><td>Line 277</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band" id="top"><div class="wrap">
+<h2>The top of the file sets the rule's own constants and the add-on scope</h2>
+<p class="where">Lines 1 to 135</p>
+<div class="cols">
+<div>
+<p>The module docstring (the description in triple quotes at the top) lists the five steps in rule order. Read it first; the code then follows it.</p>
+<h3>Constants, and why they are not typed in</h3>
+<p><code>_P = reference_data.parameter</code> gives the look-up function a short name. Each constant is then read from <code>reference/regulatory_parameters.csv</code>, where every row carries its cite (CLAUDE.md rule 3):</p>
+<div class="scroll"><table>
+<thead><tr><th>Name</th><th>Value</th><th>Rule</th></tr></thead>
+<tbody>
+<tr><td><code>L2_CAP_FACTOR</code></td><td>0.6667</td><td>§249.21(d): the rule's rounding of 40/60</td></tr>
+<tr><td><code>L2B_CAP_FACTOR</code></td><td>0.1765</td><td>§249.21(e): the rule's rounding of 15/85</td></tr>
+<tr><td><code>INFLOW_CAP</code></td><td>0.75</td><td>§249.30(a)(2)</td></tr>
+<tr><td><code>HAIRCUT_FACTOR</code></td><td>1.00, 0.85, 0.50</td><td>§249.21(b): kept for reports; the calculation takes the rates from the mapping rows</td></tr>
+</tbody></table></div>
+<p><code>PARAGRAPH_LABELS</code> is a dictionary from each §249.32 and §249.33 paragraph to its plain name, for example "§249.32(h)" to "Unsecured wholesale funding". It only labels reports.</p>
+</div>
+<div>
+<h3>Three small helpers about cites</h3>
+<ul>
+<li><code>paragraph(cite)</code> (lines 135 to 144) returns the paragraph of a long cite. <code>paragraph("§249.32(h)(1)(ii)(A)")</code> gives "§249.32(h)". The outflow table on this page is grouped this way.</li>
+<li><code>mma_in_scope(cite, component)</code> (lines 147 to 160) says whether a cite is one of the categories §249.30(b)(1) puts in the maturity mismatch add-on. The lists are <code>MMA_OUTFLOW_PARAGRAPHS</code> and <code>MMA_INFLOW_PARAGRAPHS</code>. Note that (h)(3) and (h)(4), operational deposits, are not in the list, so they never enter the add-on.</li>
+<li><code>check_mma_tags()</code> (lines 163 to 178) is a control. Each Appendix VI row in the mapping CSV carries an <code>MMA=</code> tag in its notes. This function works the answer out again from the cite and lists every row where the tag disagrees. An empty list means the CSV is consistent.</li>
+</ul>
+<div class="callout"><b>Reading <code>any(first.startswith(p) for p in paras)</code>.</b> Read it right to left: for each paragraph p in the list, ask "does the cite start with p?", and <code>any</code> returns True if at least one answer is yes. It is the code version of "is this cite one of the listed paragraphs".</div>
+</div>
+</div>
+</div></section>
+
+<section class="band alt" id="routing"><div class="wrap">
+<h2>The uncovered part of a secured trade is sent to an unsecured line</h2>
+<p class="where"><code>ExcessRoute</code> and <code>route_unsecured_excess</code>, lines 209 to 277</p>
+<div class="cols">
+<div>
+<p>Secured outflows and inflows are weighted on <code>MIN(Maturity Amount, Collateral Value)</code>. The rule gives the secured rate only "to the extent" the funds are secured (§249.32(j)(1), §249.33(f)(1)). If a repo of 100 is backed by collateral worth 80, the remaining 20 still needs a rate. Appendix VI says to treat it as unsecured. This function picks the unsecured paragraph from the counterparty (Decision D-44, corrected by D-145).</p>
+<p><code>ExcessRoute</code> is a frozen dataclass (a small named record that cannot be changed once made) holding the answer: a line suffix such as "XS-H2", the cite, the rate, the add-on tag and a label.</p>
+<h3>How the function decides, in rule order</h3>
+<ol class="steps">
+<li><code>counterparty_group</code> puts the counterparty into the rule's groups: RETAIL, FSE (financial sector entity), NFWE (non-financial wholesale entity), CENTRAL_BANK.</li>
+<li>For an outflow: operational deposits first, (h)(3) at 5% if fully insured, else (h)(4) at 25%. Then retail, §249.32(a). Then a financial counterparty, (h)(2) at 100%. Then non-financial wholesale: (h)(1)(i) at 20% only if fully insured and not brokered, a brokered deposit at 40% under (h)(1)(ii)(B), the rest 40% under (h)(1)(ii)(A). Anything left is (h)(5) at 100%.</li>
+<li>For an inflow: retail 50% (§249.33(c)), financial or central bank 100% (§249.33(d)(1)), non-financial 50% (§249.33(d)(2)), with a revolving-facility exception at 0%.</li>
+<li>Anything that is neither OUTFLOW nor INFLOW raises an error. It is a programming mistake, so the code stops instead of guessing.</li>
+</ol>
+</div>
+<div>
+<h3>Worked example from the docstring</h3>
+<div class="code"><button class="copy" type="button">Copy</button><pre><code>Repo funding from a bank: maturity amount 100, collateral worth 80
+Secured rule weights   MIN(100, 80)        = 80
+Uncovered part         100 - 80            = 20
+Route                  FSE -> §249.32(h)(2), rate 100%
+Extra outflow          20 x 1.00           = 20</code></pre></div>
+<p>Each rate comes from <code>regulatory_parameters.csv</code> through <code>_xs_rate("XS-H2")</code>. That helper turns "XS-H2" into the parameter name <code>lcr_unsecured_excess_rate_xs_h2</code>: <code>.lower()</code> makes it lower case and <code>.replace('-', '_')</code> swaps dashes for underscores.</p>
+<p>On 2026-12-10 no record was under-collateralized, so no routed lines appear in the result. The routing still runs every day; it simply finds nothing to route.</p>
+<h3>Reading the long <code>if</code> chain</h3>
+<p>Python checks each <code>if</code> in order and the first <code>return</code> ends the function. So the order of the tests is the order of precedence. That is why operational deposits are tested before the generic wholesale rates: §249.32(h)(3) and (h)(4) take precedence.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="result"><div class="wrap">
+<h2>LcrResult holds the ratio and every amount that led to it</h2>
+<p class="where"><code>LcrOptions</code> and <code>LcrResult</code>, lines 297 to 416</p>
+<div class="cols">
+<div>
+<p><code>LcrOptions</code> holds two switches. <code>route_unsecured_excess</code> (default on) and <code>foreign_central_bank_rates</code>, a dictionary of jurisdiction rates for §249.32(k), empty by default. Defaults follow the rule text; anything else is reported as a finding.</p>
+<p><code>LcrResult</code> is a dataclass with one field per item of the calculation. The important ones:</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>hqla</code></td><td>A dictionary of every HQLA step: fair values, levels, unwind adjustments, cap excesses, the HQLA amount.</td></tr>
+<tr><td><code>outflows</code>, <code>inflows</code></td><td>Weighted totals, §249.32 and §249.33.</td></tr>
+<tr><td><code>inflows_capped</code></td><td>After the 75% cap.</td></tr>
+<tr><td><code>addon</code></td><td>Maturity mismatch add-on, §249.30(b).</td></tr>
+<tr><td><code>tnco</code>, <code>ratio</code></td><td>Total net cash outflows and the LCR. <code>ratio</code> is None if TNCO is not positive.</td></tr>
+<tr><td><code>lines</code></td><td>One row per rule line: count, gross amount, weighted amount.</td></tr>
+<tr><td><code>records</code></td><td>One row per record and rule: the audit trail behind each line.</td></tr>
+<tr><td><code>mma_table</code></td><td>The day 1 to 30 table behind the add-on.</td></tr>
+<tr><td><code>findings</code></td><td>Notes, assumptions, warnings and errors raised on the way.</td></tr>
+<tr><td><code>regulatory</code></td><td>False when the firm is not subject and the figure is an internal LCR-equivalent (D-45).</td></tr>
+</tbody></table></div>
+</div>
+<div>
+<h3>Methods: ways to look at the result</h3>
+<ul>
+<li><code>by_category()</code> regroups the lines by §249.32 and §249.33 paragraph. The bars below come from it.</li>
+<li><code>summary()</code> flattens the headline numbers into one dictionary for reports and the time series.</li>
+<li><code>hqla_table()</code> lays out the §249.21 build-up as rows, each with its cite. The list of tuples (fixed groups of three values: key, description, cite) is turned into a table by a list comprehension.</li>
+<li><code>frames()</code> hands every table to the workbook writer, keyed by tab name.</li>
+</ul>
+<h3>Weighted outflows by paragraph, 2026-12-10</h3>
+<div class="bars" id="cat"></div>
+<p class="mark">USD millions after run-off rates. §249.32(h), unsecured wholesale funding, is the largest at this firm.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt" id="engine"><div class="wrap">
+<h2>compute_lcr reads like a numbered procedure: sixteen steps, each with its cite</h2>
+<p class="where">lines 601 to 823. The step numbers below are the <code>Step n:</code> comments in the code.</p>
+<div class="cols">
+<div>
+<ol class="steps" start="0">
+<li><b>Match.</b> Unless an evaluation is passed in, call <code>rules.evaluate</code>. It must include the supplementary rules, or the function stops. Keep only LCR rows that are "active" (a row that lost a precedence contest stays for audit but inactive, D-34).</li>
+<li><b>Intragroup out.</b> Transactions between consolidated entities are excluded (§249.32(m), §249.33(i), D-42), with an info finding.</li>
+<li><b>No amount, no weight.</b> A matched record with an empty amount field is excluded with an error finding, never weighted as zero.</li>
+<li><b>Rates and currency.</b> <code>_resolve_foreign_cb</code> fills the blank §249.32(k) rates (see below). <code>add_usd</code> converts amounts with the fixed synthetic FX rates (D-41).</li>
+<li><b>Cites.</b> Attach each rule's cite and description. Step 4b flags any record weighted by a coverage-gap fallback rule (D-146).</li>
+<li><b>Unsecured excess.</b> Under-collateralized secured rows get an extra line from <code>route_unsecured_excess</code>. The new line id is the rule id plus the suffix, for example "LCR118+XS-H2" (secured funding against Level 1, uncovered part owed to a bank), and its source is ENGINE, not a Fed row.</li>
+<li><b>Record table.</b> Add the paragraph and the add-on day (<code>maturity_days</code>). INFO rows (records that are deliberately not LCR items, D-50) are set aside.</li>
+<li><b>Lines.</b> Group records into one line per rule.</li>
+</ol>
+</div>
+<div>
+<ol class="steps" start="8">
+<li><b>HQLA</b>, §249.21. See the next section.</li>
+<li><b>Totals.</b> Sum weighted outflows and inflows.</li>
+<li><b>Inflow cap.</b> <code>min(inflows, 0.75 x outflows)</code>.</li>
+<li><b>Add-on.</b> <code>maturity_mismatch(records)</code>.</li>
+<li><b>OAP.</b> From the firm config: 85% for this Category III firm (§249.30(c) Table 1). If the firm is not subject, 100% and <code>regulatory=False</code> (D-45). Step 12b handles a phase-in under §249.30(d) (D-147).</li>
+<li><b>TNCO</b> = OAP x (outflows - capped inflows + add-on).</li>
+<li><b>Ratio</b> = HQLA / TNCO.</li>
+<li><b>Calculation day.</b> A monthly-calculating firm needs the ratio only on the last business day of the month; the engine still computes daily.</li>
+<li><b>Completeness.</b> Every in-scope record must be scored or explained, and none may be both INFO and scored.</li>
+</ol>
+<h3>The six largest outflow lines, 2026-12-10</h3>
+<div class="scroll"><table class="stack"><thead><tr><th>Rule</th><th>What it covers</th><th>Cite</th><th>Records</th><th>Amount</th><th>Rate</th><th>Weighted</th></tr></thead><tbody id="top6"></tbody></table></div>
+</div>
+</div>
+<div class="callout"><b>Why a function inside a function.</b> In step 8, <code>comp_sum</code> and <code>fair</code> are defined inside <code>compute_lcr</code> (line 730). They can see the local table <code>records</code> without it being passed in, and nothing outside can call them. <code>comp_sum("HQLA_L1")</code> reads "sum the weighted USD of the HQLA_L1 records".</div>
+<div class="callout"><b>Foreign central bank rates.</b> §249.32(k) uses the foreign jurisdiction's own rate, which the Fed's mapping cannot know, so Appendix VI leaves the factor blank. <code>_resolve_foreign_cb</code> (lines 565 to 587) uses a configured rate if there is one. Otherwise it uses the §249.32(j)(1) secured rate for the collateral's level and records an "assumption" finding for each record (D-54). <code>next((k for k in HQLA_LEVELS if cc in ...), None)</code> finds the first level whose set holds the collateral class, or None.</div>
+</div></section>
+
+<section class="band" id="hqla"><div class="wrap">
+<h2>HQLA: haircuts sit in the mapping rates, and the caps are tested twice</h2>
+<p class="where"><code>hqla_amount</code>, lines 523 to 554, called from step 8 of <code>compute_lcr</code></p>
+<div class="cols">
+<div>
+<ol class="steps">
+<li><b>Level amounts.</b> <code>comp_sum("HQLA_L1")</code> and the same for 2A and 2B. The 15% and 50% haircuts are already in the Appendix VI rates (0.85 and 0.50), so the weighted sum is the post-haircut amount.</li>
+<li><b>Reserve balance requirement.</b> Deducted from Level 1 only when I.A.3 is reported gross. FR 2052a I.A.3 is already net of it, so the engine deducts 0 here (D-144).</li>
+<li><b>Unwind.</b> Secured funding, lending and asset exchanges maturing within 30 days are unwound (§249.21(f)) using the <code>HQLA_ADJ_*</code> rows. Derivatives are not unwound (D-47), and the engine says so in a standing assumption finding.</li>
+<li><b>Caps</b>, in <code>hqla_amount</code>:
+<div class="code"><button class="copy" type="button">Copy</button><pre><code>l2_cap  = max(0, L2A + L2B - 0.6667 x L1)                 # §249.21(d)
+l2b_cap = max(0, L2B - l2_cap - 0.1765 x (L1 + L2A))      # §249.21(e)
+unadj   = l2_cap + l2b_cap                                # §249.21(c)
+(same on the adjusted amounts)                            # §249.21(g)-(i)
+HQLA    = L1 + L2A + L2B - max(unadj, adj)                # §249.21(a)</code></pre></div></li>
+</ol>
+<p><code>max(0.0, x)</code> is Python's built-in larger-of; it keeps a cap excess from going negative.</p>
+</div>
+<div>
+<h3>On 2026-12-10</h3>
+<div class="bars" id="hq"></div>
+<div class="scroll"><table>
+<thead><tr><th></th><th>Unadjusted</th><th>Adjusted (after unwind)</th></tr></thead>
+<tbody>
+<tr><td>Level 1</td><td>38,120</td><td>35,767</td></tr>
+<tr><td>Level 2A</td><td>16,268</td><td>18,003</td></tr>
+<tr><td>Level 2B</td><td>2,795</td><td>2,924</td></tr>
+</tbody></table></div>
+<p>Level 2 is 33.3% of HQLA and Level 2B 4.9%, below the 40% and 15% limits, so neither cap binds and HQLA = L1 + L2A + L2B = 57,184.</p>
+<h3>Worked example from the docstring</h3>
+<p>L1 = 50, L2A = 40, L2B = 0. Level 2 cap excess = max(0, 40 - 0.6667 x 50) = 6.67. HQLA = 90 - 6.67 = 83.33, of which Level 2A is 33.33, exactly 40%.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt" id="mma"><div class="wrap">
+<h2>The add-on asks whether outflows come earlier than inflows inside the 30 days</h2>
+<p class="where"><code>maturity_days</code> lines 448 to 492; <code>maturity_mismatch</code> lines 495 to 520</p>
+<div class="cols">
+<div>
+<h3><code>maturity_days</code>: which day does each record fall on?</h3>
+<ol class="steps">
+<li><code>_bucket_day</code> turns "Day 3" into 3, "Open" into 0, and anything else into NaN. <code>x[4:]</code> means "the text from the fifth character on", so "Day 13"[4:] is "13".</li>
+<li>Open maturities go to day 1 where the row's tag says <code>Y_OPEN_DAY1</code> (§249.30(b)(3), §249.31(a)(4)), except operational deposits (D-46).</li>
+<li>Rows tagged <code>N</code> (outside §249.30(b)(1)) get NaN: out of the add-on.</li>
+<li>Re-used collateral: a reverse repo whose collateral was pledged onward matures on the later of the two dates (§249.31(a)(3), D-48). <code>np.maximum(out, eff)</code> takes the later day row by row.</li>
+<li>Anything after day 30 is out.</li>
+</ol>
+<h3><code>maturity_mismatch</code>: the peak test</h3>
+<div class="code"><button class="copy" type="button">Copy</button><pre><code>out_d, in_d = weighted outflows and inflows per day 1..30
+ncmo        = cumsum(out_d) - cumsum(in_d)    # net cumulative maturity outflow
+addon       = max(0, peak ncmo) - max(0, ncmo on day 30)</code></pre></div>
+<p><code>.reindex(days, fill_value=0.0)</code> makes sure every day 1 to 30 has a row, with 0 on days with no flows. <code>ncmo[-1]</code> is the last element, day 30: a negative index counts from the end.</p>
+</div>
+<div>
+<h3>Net cumulative maturity outflow, days 1 to 30, 2026-12-10</h3>
+<svg id="mmachart" class="chartbox" role="img" aria-label="Line chart of net cumulative maturity outflow by day"></svg>
+<p class="mark">USD millions, in-scope categories only, inflows uncapped and before the OAP.</p>
+<p>The line rises from 14,867 on day 1 to 19,156, reached on day 29 and still the value on day 30 (19,156). Because the peak equals the day-30 value, the add-on is max(0, peak) - max(0, day 30) = 0. The add-on only bites when the line peaks early and falls back before day 30.</p>
+<p>Docstring example: cumulative net outflow 10 on day 5 and 4 on day 30 gives an add-on of 10 - 4 = 6.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="tnco"><div class="wrap">
+<h2>Inflow cap, OAP and the ratio take three lines of code</h2>
+<p class="where">Steps 9 to 14 of <code>compute_lcr</code>, from line 765</p>
+<div class="cols">
+<div>
+<div class="code"><button class="copy" type="button">Copy</button><pre><code>capped = min(inn, INFLOW_CAP * out)     # §249.30(a)(2)
+net    = out - capped + addon           # §249.30(a)
+tnco   = oap * net                      # §249.30(c) Table 1
+ratio  = hqla["hqla"] / tnco if tnco &gt; 0 else None</code></pre></div>
+<div class="scroll"><table>
+<thead><tr><th>Step</th><th>2026-12-10</th></tr></thead>
+<tbody>
+<tr><td>Outflows</td><td>76,436</td></tr>
+<tr><td>Inflows</td><td>9,554</td></tr>
+<tr><td>Cap: 75% of outflows</td><td>57,327</td></tr>
+<tr><td>Capped inflows</td><td>9,554 (cap not binding)</td></tr>
+<tr><td>Add-on</td><td>0</td></tr>
+<tr><td>Net before OAP</td><td>66,882</td></tr>
+<tr><td>OAP</td><td>85%</td></tr>
+<tr><td>TNCO</td><td>56,850</td></tr>
+<tr><td>HQLA / TNCO</td><td><b>100.6%</b></td></tr>
+</tbody></table></div>
+</div>
+<div>
+<h3>Worked example from the docstring</h3>
+<p>Outflows 100, inflows 90, add-on 5, OAP 85%. Capped inflows = min(90, 75) = 75. Net = 100 - 75 + 5 = 30. TNCO = 0.85 x 30 = 25.5. With HQLA of 30, the LCR is 30 / 25.5 = 117.6%.</p>
+<h3>Where the OAP comes from</h3>
+<p>The code reads <code>firm.lcr_outflow_adjustment_pct</code>. <code>config.py</code> works it out from the category and average wSTWF in <code>config/firm.yaml</code> (D-53), using the Table 1 percentages in <code>regulatory_parameters.csv</code>. On 2026-12-10 the cite stored on the result is "§249.30(c) Table 1".</p>
+<p>The result also keeps <code>oap_fully_phased</code> and <code>ratio_fully_phased</code>. During a §249.30(d) transition the applied OAP stays at the old percentage until a set date, and both figures are shown side by side (D-147). Outside a transition they are equal, as here.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt" id="controls"><div class="wrap">
+<h2>Nothing is dropped quietly: every exclusion or assumption becomes a finding</h2>
+<p>A <code>Finding</code> has a severity (info, assumption, warning, error), a code, a message, an amount and a cite. They go to the workbook and the validation report. On 2026-12-10 the engine raised one: the standing assumption that derivatives are not unwound.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Code</th><th>Raised when</th><th>Severity</th></tr></thead>
+<tbody>
+<tr><td><code>INTRAGROUP_EXCLUDED</code></td><td>Rows between consolidated entities are removed (step 1)</td><td>info</td></tr>
+<tr><td><code>AMOUNT_MISSING</code></td><td>A matched record has no amount (step 2)</td><td>error</td></tr>
+<tr><td><code>FOREIGN_CB_RATE_FALLBACK</code></td><td>No jurisdiction rate configured for §249.32(k)</td><td>assumption</td></tr>
+<tr><td><code>COVERAGE_GAP_FALLBACK</code></td><td>A record reaches no Appendix VI row and a fallback rule weights it (D-146)</td><td>warning</td></tr>
+<tr><td><code>UNSECURED_EXCESS_ROUTED</code></td><td>Uncovered parts were routed (step 5)</td><td>assumption</td></tr>
+<tr><td><code>UNWIND_NO_DERIVATIVES</code></td><td>Always: derivatives are not unwound under §249.21(f)</td><td>assumption</td></tr>
+<tr><td><code>NOT_SUBJECT</code></td><td>The firm is not subject; ratio is an internal equivalent</td><td>info</td></tr>
+<tr><td><code>TNCO_NOT_POSITIVE</code></td><td>TNCO is zero or negative; ratio undefined</td><td>warning</td></tr>
+<tr><td><code>UNEXPLAINED_RECORDS</code></td><td>An in-scope record matches no rule and has no coverage reason</td><td>warning</td></tr>
+<tr><td><code>INFO_RULE_CONFLICT</code></td><td>A record is both "not an LCR item" and scored</td><td>error</td></tr>
+</tbody></table></div>
+<p>After the engine, <code>controls/reconciliation.py</code> re-performs all of this arithmetic independently in exact decimals and must agree to one cent before the ratio is published. That file has its own walkthrough page.</p>
+</div></section>
+</main>
+
+<footer class="band"><div class="wrap">
+<p>Explains <code>src/liquidity_ews/lcr.py</code> in the liquidity-ews repository as of commit 9393d39 (the last commit that changed src/ or config/). Line numbers and figures are filled in by <code>docs/walkthroughs/source/build_pages.py</code> from the code and from an in-memory run on the stored snapshot for 2026-12-10. All data is synthetic; the firm and its counterparties are invented.</p>
+</div></footer>
+
+<script>
+{
+const D={"cat":[["OUTFLOW","\u00a7249.32(a)","Retail funding",4233.7,66066.0,42],["OUTFLOW","\u00a7249.32(b)","Structured transactions",49.5,49.5,1],["OUTFLOW","\u00a7249.32(c)","Net derivative cash outflow",4476.4,4476.4,8],["OUTFLOW","\u00a7249.32(d)","Mortgage commitments",177.6,1775.8,5],["OUTFLOW","\u00a7249.32(e)","Credit and liquidity facilities",9796.3,82707.6,185],["OUTFLOW","\u00a7249.32(f)","Collateral",4160.9,4160.9,7],["OUTFLOW","\u00a7249.32(g)","Brokered deposits",8342.8,35687.5,45],["OUTFLOW","\u00a7249.32(h)","Unsecured wholesale funding",41070.4,87030.9,335],["OUTFLOW","\u00a7249.32(i)","Debt security buyback",3.4,99.9,2],["OUTFLOW","\u00a7249.32(j)","Secured funding and asset exchange",3622.7,20668.6,111],["OUTFLOW","\u00a7249.32(l)","Other contractual outflows",502.2,502.2,12],["INFLOW","\u00a7249.33(b)","Net derivative cash inflow",151.2,151.2,5],["INFLOW","\u00a7249.33(c)","Retail cash inflow",1132.2,2264.3,12],["INFLOW","\u00a7249.33(d)","Unsecured wholesale cash inflow",8006.9,10655.1,57],["INFLOW","\u00a7249.33(e)","Securities cash inflow",38.2,38.2,2],["INFLOW","\u00a7249.33(f)","Secured lending and asset exchange",147.1,11897.3,44],["INFLOW","\u00a7249.33(g)","Broker-dealer segregated account",78.2,78.2,1],["INFLOW","\u00a7249.33(h)","Other cash inflow (0%)",0.0,929.5,4]],"mma":[14867.4,14867.4,14867.4,14972.0,15207.5,14944.8,15100.2,15551.0,15551.0,15551.0,15273.8,15308.2,15359.0,15952.8,15952.8,15952.8,15952.8,16411.6,16855.7,17492.1,17263.8,17263.8,17263.8,17263.8,18690.1,18633.5,19038.2,18810.9,19156.3,19156.3],"top":[["LCR105","\u00a7249.32(h)(2)","Financial-sector non-operational deposits",66,16297.7,1.0,16297.7],["LCR101","\u00a7249.32(h)(1)(ii)(A)","Non-operational non-financial wholesale deposits, not fully insured",132,32492.7,0.4,12997.1],["LCR110","\u00a7249.32(h)(4)","Operational deposits, not fully insured",85,31075.0,0.25,7768.7],["LCR069","\u00a7249.32(e)(1)(iii)","Committed credit facilities to non-financial wholesale (incl. sovereign, CB, GSE, PSE, MDB, supranational)",125,51148.1,0.1,5114.8],["LCR091","\u00a7249.32(g)(1)","Retail brokered deposits (non-reciprocal) maturing <=30 days",14,4990.3,1.0,4990.3],["LCR064","\u00a7249.32(c)","Net derivative cash outflow (per counterparty net 30-day derivative payables)",8,4476.4,1.0,4476.4]],"build":[["Outflows",76435.9411],["Capped inflows",-9553.681],["Add-on",0.0],["Net before OAP",66882.2601],["TNCO (x OAP)",56849.921084999994],["HQLA",57183.946099999994]],"hqla":[["Level 1",38120.295099999996],["Level 2A",16268.371],["Level 2B",2795.2799999999997]]};
+const $=id=>document.getElementById(id);
+const fmt=n=>Math.round(n).toLocaleString('en-US');
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Horizontal bars: rows of [label, value]; negative values are drawn by size and labelled with a minus sign.
+const bars=(id,rows,unit,hot)=>{const max=Math.max(...rows.map(r=>Math.abs(r[1])))||1;$(id).innerHTML=rows.map(([l,v])=>`<div class="row${hot&&hot(l,v)?' hot':''}"><span>${esc(l)}</span><i style="width:${(100*Math.abs(v)/max).toFixed(1)}%"></i><em>${esc(unit(v))}</em></div>`).join('')};
+// Table body from rows; columns listed in codeCols are shown as code.
+const tbody=(id,rows,codeCols=[],boldFirst=true)=>{$(id).innerHTML=rows.map(r=>'<tr>'+r.map((c,i)=>`<td>${i===0&&boldFirst?'<b>'+esc(c)+'</b>':codeCols.includes(i)?'<code>'+esc(c)+'</code>':esc(c)}</td>`).join('')+'</tr>').join('')};
+// Simple line chart into an <svg>: series is a list of {name, values, hot}; x labels are day numbers starting at x0.
+function lineChart(svg,series,opts={}){
+  const draw=()=>{const W=svg.clientWidth,H=svg.clientHeight;if(!W)return;const m={l:66,r:16,t:16,b:30};
+    const flat=series.flatMap(s=>s.values);let lo=Math.min(0,...flat),hi=Math.max(0,...flat);const pad=(hi-lo)*.08||1;lo-=pad;hi+=pad;
+    const n=series[0].values.length,x0=opts.x0??0,x=i=>m.l+(W-m.l-m.r)*i/(n-1),y=v=>m.t+(H-m.t-m.b)*(1-(v-lo)/(hi-lo));
+    let g='';for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4;g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${m.l-8}" y="${y(v)+4}" text-anchor="end" font-size="13" fill="var(--soft)">${fmt(v)}</text>`}
+    if(lo<0&&hi>0)g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y(0)}" y2="${y(0)}" stroke="var(--ink)" opacity=".5"/>`;
+    const step=opts.xstep||Math.max(1,Math.round(n/8));for(let i=0;i<n;i+=step)g+=`<text x="${x(i)}" y="${H-8}" text-anchor="middle" font-size="13" fill="var(--soft)">${opts.xlabel?opts.xlabel(i+x0):i+x0}</text>`;
+    (opts.marks||[]).forEach(([i,label])=>{g+=`<line x1="${x(i)}" x2="${x(i)}" y1="${m.t}" y2="${H-m.b}" stroke="var(--pink)" stroke-dasharray="4 4"/><text x="${x(i)+6}" y="${m.t+14}" font-size="13" fill="var(--pinkink)">${esc(label)}</text>`});
+    const path=a=>a.map((v,i)=>(i?'L':'M')+x(i).toFixed(1)+' '+y(v).toFixed(1)).join('');
+    series.forEach(s=>{g+=`<path d="${path(s.values)}" fill="none" stroke="${s.hot?'var(--pink)':'var(--ink)'}" stroke-width="${s.hot?3:1.6}" opacity="${s.hot?1:.55}" stroke-linejoin="round"/>`});
+    svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.innerHTML=g};
+  if(svg._ro)svg._ro.disconnect();svg._ro=new ResizeObserver(draw);svg._ro.observe(svg);draw();
+}
+document.addEventListener('click',e=>{const b=e.target.closest('.copy');if(!b)return;const t=b.nextElementSibling.textContent;navigator.clipboard?.writeText(t).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)}).catch(()=>{b.textContent='Select and copy'})});
+
+bars('build',D.build.map(([l,v])=>[l,v]),v=>(v<0?'-':'')+fmt(Math.abs(v)),l=>l==='HQLA'||l.startsWith('TNCO'));
+bars('hq',D.hqla,fmt,l=>l==='Level 1');
+bars('cat',D.cat.filter(r=>r[0]==='OUTFLOW').map(r=>[r[1].replace('§249.','')+' '+r[2],r[3]]).sort((a,b)=>b[1]-a[1]),fmt,(l,v)=>l.startsWith('32(h)'));
+tbody('top6',D.top.map(r=>[r[0],r[2],r[1],r[3],fmt(r[4]),Math.round(r[5]*100)+'%',fmt(r[6])]));
+lineChart($('mmachart'),[{name:'NCMO',values:D.mma,hot:true}],{x0:1,xstep:3});
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reading nsfr.py</title>
+<meta name="claude:search" content="A guided explainer of nsfr.py, the net stable funding ratio engine of a liquidity early-warning system, for a bank regulatory reader who is new to Python. Follows 12 CFR 249 subpart K: ASF and RSF by factor, S.B.5 and S.B.6 routing, the rule-text overrides of Appendix VIII, front-office flags, the section 249.107 derivatives formula and the RSF adjustment percentage, with real engine output and a Python glossary.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@500&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#dff1f7);--soft:light-dark(#3a5966,#9cc4d1);--line:light-dark(#b4d8e4,#1f4d5e);--panel:light-dark(#ffffff,#0a2f3d);--pink:#ff2e7e;--pinkink:light-dark(#c4004f,#ff6fa3)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:500;line-height:1.1;margin:0 0 .5em}
+h1{font-size:clamp(32px,4.6vw,50px);line-height:1.05;max-width:20ch}
+h2{font-size:clamp(26px,3vw,36px);max-width:28ch}
+h3{font-size:20px;margin-top:1.6em}
+p,li{max-width:68ch}
+a{color:var(--pinkink)}
+code{font:14px/1.4 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;background:var(--panel);padding:1px 4px;border-radius:4px}
+pre{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:0;font:14px/1.5 ui-monospace,Consolas,monospace}
+pre code{background:none;padding:0}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.alt{background:var(--panel)}
+.alt code,.alt pre{background:var(--bg)}
+.hero{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:clamp(20px,3vw,48px);align-items:start}
+.lede{font-size:17px}
+.mark{font-size:13px;color:var(--soft)}
+#chart{width:100%;height:clamp(280px,36vw,420px);display:block}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}
+.seg{display:flex;flex-wrap:wrap;border:1px solid var(--ink);border-radius:8px;overflow:hidden}
+.seg button{font:600 15px Inter,sans-serif;min-height:44px;min-width:52px;border:0;background:transparent;color:var(--ink);cursor:pointer;padding:0 12px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+select{font:16px Inter,sans-serif;min-height:44px;padding:0 10px;border-radius:8px;border:1px solid var(--ink);background:var(--panel);color:var(--ink);max-width:100%}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0;border-top:2px solid var(--ink);margin-top:20px}
+.figs div{padding:12px 14px 4px 0}
+.figs b{display:block;font:500 clamp(26px,3vw,34px)/1.1 "Space Grotesk",sans-serif}
+.figs span{font-size:14px;color:var(--soft)}
+.figs .hot b{color:var(--pinkink)}
+nav.scroll{display:flex;gap:6px 18px;white-space:nowrap;padding:12px max(5vw,16px);border-block:1px solid var(--line);background:var(--bg);font-size:15px}
+nav.scroll a{color:var(--ink);text-decoration:none;padding:10px 0}
+nav.scroll a:hover{color:var(--pinkink)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:24px 0 8px;padding:0;list-style:none}
+.flow li{border-top:4px solid var(--ink);padding-top:10px}
+.flow li.hot{border-color:var(--pink)}
+.flow b{display:block;font-family:"Space Grotesk",sans-serif;font-weight:500;font-size:18px}
+.flow span{font-size:14px;color:var(--soft)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:clamp(20px,3vw,44px)}
+.bars{margin:10px 0}
+.row{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr) 4.5em;gap:10px;align-items:center;font-size:14px;padding:4px 0}
+.row i{display:block;height:16px;background:var(--ink);border-radius:2px}
+.row.hot i{background:var(--pink)}
+.row em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px 9px 0;border-bottom:1px solid var(--line)}
+th{font-weight:600;border-bottom:2px solid var(--ink)}
+td:first-child{white-space:nowrap}
+.scroll{overflow-x:auto}
+ol.steps{padding-left:1.3em}
+ol.steps li{margin-bottom:.8em;padding-left:.3em}
+ol.steps li::marker{font-family:"Space Grotesk",sans-serif;color:var(--pinkink);font-weight:500}
+.where{font-size:13px;color:var(--soft);margin:-.3em 0 .8em}
+.code{position:relative;margin:14px 0}
+.copy{position:absolute;top:6px;right:6px;font:600 13px Inter,sans-serif;min-height:36px;padding:0 12px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.callout{border-left:4px solid var(--pink);padding:4px 0 4px 16px;margin:18px 0}
+.ctl li{margin-bottom:.45em}
+footer{font-size:14px;color:var(--soft)}
+@media(max-width:860px){.hero{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack td:empty{display:none}.row{grid-template-columns:minmax(0,9em) minmax(0,1fr) 4em}}
+.pill{display:inline-block;font:600 12px Inter,sans-serif;padding:2px 8px;border-radius:999px;border:1px solid var(--line);margin-right:4px}
+.qa{border-top:2px solid var(--ink);padding-top:8px;margin-top:22px}
+.qa b{font-family:"Space Grotesk",sans-serif;font-weight:500;font-size:18px}
+.legend{font-size:13px;color:var(--soft);margin-top:6px}
+.chartbox{width:100%;height:clamp(220px,28vw,320px);display:block}
+nav.scroll a{flex:none}
+.code pre{padding-top:44px}
+
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+<div class="wrap hero">
+  <div>
+    <h3 style="margin-top:0">Weighted ASF and RSF by factor, USD millions, 10 December 2026</h3>
+    <div class="cols" style="gap:20px">
+      <div><b>Available stable funding</b><div class="bars" id="asf"></div></div>
+      <div><b>Required stable funding (before the 85%)</b><div class="bars" id="rsf"></div></div>
+    </div>
+    <p class="mark">Real output of <code>compute_nsfr</code> on the stored synthetic snapshot for 2026-12-10, run in memory for this page. Each bar is the sum of amount x factor for all lines with that factor. The -100% ASF bar is line NSFR-114, S.L.7 of 799.3 (12 CFR 249.109), a deduction from ASF.</p>
+  </div>
+  <div>
+    <h1>nsfr.py weighs every liability for how long it stays and every asset for how long it needs funding</h1>
+    <p class="lede">The NSFR is available stable funding over required stable funding (§249.100). The file takes the records that <code>rules.py</code> matched to Appendix VIII, applies a handful of corrections where the rule text and the appendix differ, adds the separate derivatives formula of §249.107, and scales RSF by the firm's adjustment percentage.</p>
+  </div>
+</div>
+<div class="wrap figs">
+  <div class="hot"><b>102.1%</b><span>NSFR on 2026-12-10</span></div>
+  <div><b>167,860</b><span>ASF, §249.103</span></div>
+  <div><b>164,479</b><span>RSF after the 85% adjustment</span></div>
+  <div><b>2,355</b><span>Derivatives RSF, §249.107</span></div>
+  <div><b>1,696</b><span>Record rows behind the lines</span></div>
+</div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+  <a href="#map">The map</a><a href="#python">Python you will meet</a><a href="#options">The switches</a><a href="#engine">compute_nsfr step by step</a><a href="#suffix">Reading a line id</a><a href="#adjust">S.B.5 and S.B.6</a><a href="#flags">Front-office flags</a><a href="#deriv">Derivatives</a><a href="#ratio">The ratio</a><a href="#notes">Things to notice</a>
+</nav>
+
+<main>
+<section class="band" id="map"><div class="wrap">
+<h2>Same shape as the LCR engine: match, correct, weight, add up, divide</h2>
+<p>The main function is <code>compute_nsfr</code> (lines 628 to 905). Unlike the LCR there are no caps and no 30-day ladder. The work is in getting each record onto the right factor line. Where Appendix VIII (the Fed's FR 2052a to NSFR mapping) and 12 CFR 249 disagree, the engine follows the rule text and keeps the appendix behavior behind a named switch.</p>
+<ol class="flow">
+  <li><b>Prepare</b><span><code>prepare_snapshot</code>: segregation alone is not encumbrance.</span></li>
+  <li><b>Match</b><span><code>rules.evaluate</code> against Appendix VIII and the supplementary rules.</span></li>
+  <li><b>Route</b><span><code>_route_adjustments</code>: S.B.5 and S.B.6 go to the line of the product they name.</span></li>
+  <li class="hot"><b>Correct</b><span>Steps 6 to 6f: rule-text factors where the appendix differs, and the front-office flags.</span></li>
+  <li><b>Derivatives</b><span><code>_derivatives</code>: the §249.107 formula.</span></li>
+  <li><b>Ratio</b><span>ASF / (adjustment x (RSF lines + derivatives RSF)).</span></li>
+</ol>
+<p class="mark">Run it with <code>PYTHONPATH=src python -m liquidity_ews ratios --date 2026-12-10</code>. The figures on this page came from the same code run in memory; nothing was written to <code>data/</code> or the audit log.</p>
+</div></section>
+
+<section class="band alt" id="python"><div class="wrap">
+<h2>Python ideas in this file, with examples from it</h2>
+<p>The LCR page covers the basics (DataFrame, mask, <code>groupby</code>, <code>np.where</code>, lambda). These are the ones that are new or used differently here.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Term</th><th>What it means here</th><th>First seen</th></tr></thead>
+<tbody>
+<tr><td><b>tuple</b></td><td>A fixed list that cannot be changed, written with round brackets. <code>AGENT_SP2 = ("OTC - Centralized (Agent)", "Exchange-traded (Agent)")</code>.</td><td>Line 86</td></tr>
+<tr><td><b>Dataclass field with default</b></td><td><code>dfc_topup: str = "rule"</code> declares a switch called dfc_topup that holds text and starts as "rule".</td><td>Line 105</td></tr>
+<tr><td><b>isinstance</b></td><td>"Is this value of that type?" <code>isinstance(collateral_class, str)</code> asks whether the class is text; a missing value is not.</td><td>Line 255</td></tr>
+<tr><td><b>Slicing [:2]</b></td><td>The first two characters. <code>"E-5"[:2]</code> is "E-". Used to group collateral classes by their prefix.</td><td>Line 265</td></tr>
+<tr><td><b>dict(x)</b></td><td>A shallow copy: a new dictionary that points at the same tables. Swapping one table in the copy leaves the original snapshot untouched.</td><td>Line 280</td></tr>
+<tr><td><b>.str.split("+").str[0]</b></td><td>On a whole text column: cut each value at "+" and keep the first piece. "NSFR-024+S.B.5" becomes "NSFR-024". This is how <code>base_id</code> strips suffixes.</td><td>Line 682</td></tr>
+<tr><td><b>sel &amp;= ...</b></td><td>Narrow a selection: keep only rows that also meet the next test. Short for <code>sel = sel &amp; ...</code>.</td><td>Line 699</td></tr>
+<tr><td><b>Tuple unpacking in a loop</b></td><td><code>for rid, (cps, mats, f, cite) in _INTEREST_OVERRIDES.items():</code> takes each key and splits its four-part value into four names at once.</td><td>Line 696</td></tr>
+<tr><td><b>zip</b></td><td>Walk two columns side by side, pair by pair. <code>zip(im["collateral_class"], im["amount_usd"])</code> gives (class, amount) pairs.</td><td>Line 556</td></tr>
+<tr><td><b>np.select</b></td><td>A whole-column if / elif / else: the first true condition picks the label. Used to label each RSF record's encumbrance class.</td><td>Line 457</td></tr>
+<tr><td><b>iterrows / itertuples</b></td><td>Loop over a table one row at a time. Slower than whole-column work, so used only where each row needs its own decision, such as splitting a record by its flag shares.</td><td>Line 393</td></tr>
+<tr><td><b>.merge</b></td><td>Join two tables on a shared column, like a database join or <code>XLOOKUP</code> that can return many rows. Used to attach flag shares to records.</td><td>Line 772</td></tr>
+<tr><td><b>dataclasses.replace</b></td><td>Copy a frozen record with some fields changed. Used to make copies of the derivative rules without the agent-cleared filter.</td><td>Line 546</td></tr>
+<tr><td><b>Inner function</b></td><td><code>def s(rule_ids)</code> inside <code>_derivatives</code> sums the amounts of the given App VIII lines; <code>def mf(flag, r)</code> inside step 6f decides one part's treatment.</td><td>Line 524</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band" id="options"><div class="wrap">
+<h2>Nine switches record where the engine reads the rule text over Appendix VIII</h2>
+<p class="where"><code>NsfrOptions</code>, lines 93 to 132</p>
+<p>Each switch defaults to the rule text (or counsel's recommended reading). Turning one to the appendix behavior is allowed, so the difference can be shown, but the engine then raises an <code>APPENDIX_VIII_SWITCHES</code> finding listing every non-default switch.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Switch</th><th>Default</th><th>What it decides</th><th>Decision</th></tr></thead>
+<tbody>
+<tr><td><code>dfc_topup</code></td><td>"rule"</td><td>The 15% top-up of §249.107(b)(7) applies to initial margin only; the appendix also applies it to default fund contributions.</td><td>D-60</td></tr>
+<tr><td><code>excess_vm_provided</code></td><td>True</td><td>Variation margin posted beyond the liability keeps the RSF factor of the asset posted (§249.107(b)(3)). The appendix has no term for it.</td><td>D-61</td></tr>
+<tr><td><code>agent_cleared_on_balance_sheet</code></td><td>False</td><td>Whether derivatives cleared as agent for a customer count as on balance sheet. A firm fact, off by default.</td><td>D-62</td></tr>
+<tr><td><code>segregated_is_unencumbered</code></td><td>True</td><td>Segregation for customer protection alone is not encumbrance (§249.106(c)(3)).</td><td>D-63</td></tr>
+<tr><td><code>interest_follows_rule_text</code></td><td>True</td><td>Interest payable 50% ASF (§249.104(d)(1)) and interest receivable from financials under 6 months 15% RSF, instead of the appendix's 0% and 50%.</td><td>D-64</td></tr>
+<tr><td><code>aged_fail_receivables</code></td><td>True</td><td>Failed trade date receivables (Forward Start Bucket Open) are treated as more than five days old: 15% for a financial, 50% otherwise.</td><td>D-149</td></tr>
+<tr><td><code>open_brokered_retail_is_transactional</code></td><td>False</td><td>An Open brokered retail deposit is not evidence of a transactional account, so 0% ASF rather than 50%.</td><td>D-150</td></tr>
+<tr><td><code>open_fund_equity_is_perpetual</code></td><td>True</td><td>Open non-HQLA funds and equity (E-5 to E-10) are read as perpetual, 85% RSF rather than 50%.</td><td>D-151</td></tr>
+<tr><td><code>od15_unidentified_payee_is_wholesale</code></td><td>True</td><td>A retail O.D.15 balance keeps 90% ASF only where the front office identifies a retail payee; the rest is 50% as wholesale.</td><td>D-171</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band alt" id="engine"><div class="wrap">
+<h2>compute_nsfr, step by step, as the <code>Step n:</code> comments number it</h2>
+<p class="where">lines 628 to 905</p>
+<div class="cols">
+<div>
+<ol class="steps">
+<li><b>Prepare.</b> <code>prepare_snapshot</code> (lines 271 to 295) blanks the encumbrance type of records encumbered only by segregation. The input tables are copied, never changed.</li>
+<li><b>Match.</b> Use the shared rule evaluation, or redo it if step 1 changed any record. Keep NSFR rows that are active.</li>
+<li><b>Exclude.</b> Intragroup rows (§249.109, D-42) and rows with no amount, each with a finding.</li>
+<li><b>Adjustments.</b> S.B.5 and S.B.6 records are routed (next sections but one).</li>
+<li><b>Cites.</b> Attach each rule's cite and description by <code>base_id</code>, the rule id without suffixes. Every row starts with <code>split_share = 1.0</code> (a whole record).</li>
+<li><b>Interest</b> (6), <b>aged fails</b> (6b), <b>Open brokered retail</b> (6c), <b>Open fund equity</b> (6d): each finds its rows with a mask, overwrites the factor, the weighted amount and the cite, adds a suffix to the rule id, and writes an assumption finding.</li>
+<li><b>Front-office flags</b> (6e, 6f): split records by the payee and property-type flags.</li>
+</ol>
+</div>
+<div>
+<ol class="steps" start="7">
+<li><b>Currency.</b> Convert to USD at the fixed synthetic rates (D-41).</li>
+<li><b>Known gaps.</b> CFRFF funding secured by own-issued securities (§249.108(b)) and any failed receivable still at 0% are reported as warnings, not guessed.</li>
+<li><b>Derivatives.</b> <code>_derivatives</code>.</li>
+<li><b>Records and lines.</b> One row per record and rule; RSF rows get an encumbrance class from <code>_encumbrance_class</code>. Lines group by rule id and factor, plus six derivative lines, one per formula term.</li>
+<li><b>Totals.</b> ASF and RSF from the lines.</li>
+<li><b>Adjustment percentage.</b> 85% for this firm (§249.105(b)), from <code>config.py</code>. Not subject means 100% and an internal equivalent. 12b keeps the fully phased figure during a §249.105(c) transition.</li>
+<li><b>Ratio.</b> RSF = adjustment x (RSF lines + derivatives RSF); NSFR = ASF / RSF.</li>
+<li><b>Completeness.</b> Report non-default switches, then check every record is scored or explained.</li>
+</ol>
+</div>
+</div>
+<div class="callout"><b>Why the overrides change the line id.</b> A line that the engine re-weighted from the rule text is not the Fed's Appendix VIII line any more. Adding a suffix such as "*RT" keeps the original rule id visible (so you can find the appendix row) while making it obvious that the engine changed it. The reconciliation reads the same suffix to know which independent factor to use.</div>
+</div></section>
+
+<section class="band" id="suffix"><div class="wrap">
+<h2>Reading a line id: the suffix tells you what the engine did</h2>
+<div class="cols">
+<div>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Suffix</th><th>Meaning</th><th>Factor</th><th>Step</th></tr></thead>
+<tbody>
+<tr><td><code>+S.B.5</code>, <code>+S.B.6</code></td><td>A balance-sheet adjustment routed to this line</td><td>The line's own</td><td>4</td></tr>
+<tr><td><code>ADJ-FB-...</code></td><td>An adjustment that could not be routed: conservative fallback</td><td>100% / 0% / 100%</td><td>4</td></tr>
+<tr><td><code>*RT</code></td><td>Interest re-weighted to the rule text</td><td>50% ASF or 15% RSF</td><td>6</td></tr>
+<tr><td><code>*AF-FSE</code>, <code>*AF</code></td><td>Aged failed receivable</td><td>15% / 50%</td><td>6b</td></tr>
+<tr><td><code>*NTX</code></td><td>Open brokered retail, not transactional</td><td>0%</td><td>6c</td></tr>
+<tr><td><code>*PERP</code></td><td>Open fund or equity read as perpetual</td><td>85%</td><td>6d</td></tr>
+<tr><td><code>*UNID</code></td><td>O.D.15 part with no identified retail payee</td><td>50%</td><td>6e</td></tr>
+<tr><td><code>*MF-073</code>, <code>*MF-078</code></td><td>Multifamily part of a retail P-1 loan</td><td>65% / 85%</td><td>6f</td></tr>
+</tbody></table></div>
+</div>
+<div>
+<h3>On 2026-12-10</h3>
+<div class="bars" id="sfx"></div>
+<p class="mark">Number of record rows carrying each suffix. Suffixes with no rows that day are not shown.</p>
+<p>The factor percentages above are read from <code>reference/regulatory_parameters.csv</code> with their cites, never typed in the code (CLAUDE.md rule 3). <code>_INTEREST_OVERRIDES</code> (line 619) is a dictionary from rule id to (counterparties, maturity buckets, factor, cite); <code>None</code> in a slot means "no restriction".</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt" id="adjust"><div class="wrap">
+<h2>S.B.5 and S.B.6 are turned into stand-in records of the product they name</h2>
+<p class="where"><code>_route_adjustments</code> lines 363 to 445; <code>_adjustment_fallback</code> lines 321 to 360</p>
+<div class="cols">
+<div>
+<p>S.B.5 and S.B.6 are balance-sheet adjustments that say "this amount belongs to product X". §249.102 wants them weighted like product X. So the function:</p>
+<ol class="steps">
+<li>Builds a pseudo-record (a stand-in record) for each adjustment in the table of the referenced product, copying the reference fields.</li>
+<li>Runs those pseudo-records through the ASF and RSF rules only.</li>
+<li>Gives each hit back the S.B record id and product, and tags the source "ADJUSTMENT", so the line shows where the amount came from.</li>
+</ol>
+<p>The amount is the S.B.5 Maturity Amount. For S.B.6 it is the amount field the referenced line uses (Market Value for securities, Maturity Amount for loans), per register Q-007 and D-148.</p>
+</div>
+<div>
+<h3>When no line can be found</h3>
+<p><code>_adjustment_fallback</code> weights it conservatively rather than dropping it (D-148):</p>
+<ul>
+<li>Asset increase: 100% RSF (the residual factor, §249.106(a)(7)).</li>
+<li>Liability increase: 0% ASF.</li>
+<li>Asset decrease: excluded, so RSF stays at the gross, higher amount.</li>
+<li>Liability decrease: deducted from ASF at 100%.</li>
+</ul>
+<p>Docstring example: S.B.6 of +40 on an unknown product gives RSF 40 x 100% = 40. S.B.6 of -25 on an O.D product gives ASF -25 x 100% = -25. On 2026-12-10, S.B.6 of 149.9 was routed to line NSFR-081+S.B.6 at 85% (12 CFR 249.106(a)(6)(ii)).</p>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="flags"><div class="wrap">
+<h2>Two facts FR 2052a does not carry come from the front office, and records are split by them</h2>
+<p class="where">Steps 6e and 6f, from line 760; <code>_split_by_flag</code> lines 466 to 502; the flags are loaded by <code>nsfr_flags.py</code></p>
+<div class="cols">
+<div>
+<p>One FR 2052a record adds up several source positions (Appendix I aggregation). Two NSFR questions depend on the position, not the record:</p>
+<ul>
+<li><b>6e, O.D.15 retail "other accounts".</b> §249.104(c)(1) gives 90% only to a retail deposit, which needs an identified retail customer. Positions flagged <code>identified_retail_payee = Y</code> keep 90%; the rest goes to 50% as wholesale (§249.104(d)(1), D-171).</li>
+<li><b>6f, retail P-1 loans.</b> App VIII uses P-1 as a proxy for "retail mortgage", which §249.3 limits to one-to-four family property. Positions flagged <code>one_to_four_family = N</code> are multifamily and move to 65% if risk-weighted 20% or less, else 85% (D-172). A missing flag keeps today's line and is reported NOT TESTED; the owner chose not to apply the multifamily rate by default.</li>
+</ul>
+<p>If no front office is available, the engine falls back as above and says so in a warning finding.</p>
+</div>
+<div>
+<h3>How a record is split</h3>
+<p><code>nsfr_flags.shares</code> works out, for each record, the share of its amount behind each flag value (Y, N or UNKNOWN). <code>_split_by_flag</code> then replaces the record's row with one row per share, each with <code>split_share</code> set and its own factor.</p>
+<div class="code"><button class="copy" type="button">Copy</button><pre><code>O.D.15 record of 400, positions: 75% flagged Y, 25% not flagged
+Part 1   300 x 90%  = 270    line SUPP-NSFR-001
+Part 2   100 x 50%  =  50    line SUPP-NSFR-001*UNID
+Weighted 320, instead of 400 x 90% = 360</code></pre></div>
+<p>On 2026-12-10: 547.8 of retail O.D.15 balances had no identified retail payee and were weighted at 50%; the identified part stayed at 90%.</p>
+<p><code>sort_index(kind="stable")</code> puts the rows back in their original order and keeps the parts of one record together, so the record table still reads in record order.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt" id="deriv"><div class="wrap">
+<h2>Derivatives are not weighted record by record but through one formula</h2>
+<p class="where"><code>_derivatives</code> lines 505 to 603; <code>asset_rsf_factor</code> lines 231 to 268</p>
+<div class="cols">
+<div>
+<p>Appendix VIII collects the derivative inputs on lines T102 to T113. The function sums each with the inner helper <code>s(...)</code>, then applies §249.107(b):</p>
+<div class="code"><button class="copy" type="button">Copy</button><pre><code>asset     = T110 - T111       # gross asset less eligible VM received
+liability = T112 - T113       # gross liability less VM provided
+current   = max(0, asset - liability)              # (b)(1)
+pvc       = 5%  x (T102 + T103)                    # (b)(5)
+dfc_im    = 85% x (T104 DFC + T105 IM)             # (b)(6)-(7)
+topup     = 15% x T106..T109 x IM share            # (b)(7), D-60
+total     = current + pvc + dfc_im + topup (+ excess VM, agent IM)</code></pre></div>
+<p>DFC means default fund contributions to a central counterparty; IM is initial margin; VM is variation margin.</p>
+<p>FR 2052a does not split IM from DFC in the encumbrance type, so under the "rule" switch the top-up uses the IM share of T104 + T105 (80% here). <code>asset_rsf_factor</code> gives the §249.106 factor of an asset posted as margin from its collateral class: Level 1 0%, 2A 15%, 2B 50%, other securities 85%, everything else 100%.</p>
+</div>
+<div>
+<h3>On 2026-12-10, USD millions</h3>
+<div class="scroll"><table>
+<thead><tr><th>Term</th><th>Amount</th></tr></thead>
+<tbody>
+<tr><td>T110 gross derivative asset</td><td>3,194.3</td></tr>
+<tr><td>T111 eligible VM received</td><td>556.4</td></tr>
+<tr><td>T112 gross derivative liability</td><td>2,944.6</td></tr>
+<tr><td>T113 VM provided</td><td>1,870.2</td></tr>
+<tr><td>Asset - liability, floored at 0</td><td><b>1,563.4</b></td></tr>
+<tr><td>5% of T102 + T103 (3,090.1)</td><td><b>154.5</b></td></tr>
+<tr><td>85% of DFC 149.9 + IM 599.5</td><td><b>636.9</b></td></tr>
+<tr><td>15% top-up</td><td><b>0.0</b></td></tr>
+<tr><td>Derivatives RSF</td><td><b>2,355</b></td></tr>
+</tbody></table></div>
+<p>Docstring example: T110 100, T111 30, T112 80, T113 20. Asset 70, liability 60, current RSF 10. With T102 + T103 = 80, 5% gives 4. DFC 2 + IM 8 at 85% gives 8.5. Total 22.5 before any top-up.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="ratio"><div class="wrap">
+<h2>The ratio itself is two lines</h2>
+<div class="cols">
+<div>
+<div class="code"><button class="copy" type="button">Copy</button><pre><code>before = rsf_lines + deriv["derivatives_rsf"]
+rsf    = adj * before                       # §249.105(b)
+ratio  = asf / rsf if rsf &gt; 0 else None</code></pre></div>
+<div class="scroll"><table>
+<thead><tr><th>Step</th><th>2026-12-10</th></tr></thead>
+<tbody>
+<tr><td>ASF</td><td>167,860</td></tr>
+<tr><td>RSF lines</td><td>191,150</td></tr>
+<tr><td>Derivatives RSF</td><td>2,355</td></tr>
+<tr><td>RSF before adjustment</td><td>193,505</td></tr>
+<tr><td>Adjustment percentage</td><td>85%</td></tr>
+<tr><td>RSF</td><td>164,479</td></tr>
+<tr><td>NSFR</td><td><b>102.1%</b></td></tr>
+</tbody></table></div>
+</div>
+<div>
+<h3>Worked example from the docstring</h3>
+<p>ASF 1,000; RSF lines 1,050; derivatives RSF 20; adjustment 85% (Category III below $75bn wSTWF). RSF = 0.85 x 1,070 = 909.5. NSFR = 1,000 / 909.5 = 110.0%.</p>
+<h3>The result object</h3>
+<p><code>NsfrResult</code> carries the ratio and every input to it: <code>asf</code>, <code>rsf_lines_total</code>, the <code>derivatives</code> dictionary, <code>lines</code>, <code>records</code>, <code>findings</code>, <code>coverage</code> and the switches used. <code>by_factor()</code> regroups the lines by factor (the bars at the top of this page). <code>rsf_by_encumbrance()</code> and <code>derivatives_table()</code> feed the workbook.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt" id="notes"><div class="wrap">
+<h2>Things to notice when you read the file yourself</h2>
+<ul>
+<li>The <code>_derivatives</code> docstring still says the 5%, 85% and 15% multipliers are "written in this function" and "not read from a reference file" (line 520). The code now reads them from <code>regulatory_parameters.csv</code> as <code>_DERIV_PVC</code>, <code>_DERIV_DFC_IM</code> and <code>_DERIV_TOPUP</code>. The comment is out of date, not the code.</li>
+<li>A short comment block above <code>_INTEREST_OVERRIDES</code> (line 606) is followed by a <code>#:</code> note about the derivative rates that belongs with the <code>_DERIV_*</code> constants. Again a comment placement, not a calculation issue.</li>
+<li>On 2026-12-10 the engine raised these findings: INTEREST_RULE_TEXT (assumption); OD15_PAYEE_SPLIT (assumption).</li>
+<li>The reconciliation page shows how each of these numbers is re-performed in exact decimals and must agree to one cent.</li>
+</ul>
+</div></section>
+</main>
+
+<footer class="band"><div class="wrap">
+<p>Explains <code>src/liquidity_ews/nsfr.py</code> in the liquidity-ews repository as of commit 9393d39 (the last commit that changed src/ or config/). Line numbers and figures are filled in by <code>docs/walkthroughs/source/build_pages.py</code> from the code and from an in-memory run on the stored snapshot for 2026-12-10. All data is synthetic.</p>
+</div></footer>
+
+<script>
+{
+const D={"factor":[["ASF",-1.0,-799.3,799.3,1],["ASF",0.0,0.0,64863.0,273],["ASF",0.5,60733.0,121466.0,337],["ASF",0.9,24877.6,27641.8,23],["ASF",0.95,41155.0,43321.0,21],["ASF",1.0,41894.0,41894.0,25],["RSF",0.0,0.0,49520.0,76],["RSF",0.05,4234.3,84686.1,191],["RSF",0.15,4693.2,31287.8,68],["RSF",0.5,36091.2,72182.4,288],["RSF",0.65,1633.8,2513.5,20],["RSF",0.85,75535.6,88865.4,270],["RSF",1.0,68962.0,68962.0,103]],"deriv":{"T110_gross_asset":3194.28,"T111_vm_received_eligible":556.38,"T112_gross_liability":2944.62,"T113_vm_provided":1870.15,"total_derivative_asset":2637.9,"total_derivative_liability":1074.47,"nsfr_derivatives_asset_amount":1563.43,"nsfr_derivatives_liability_amount":0.0,"current_rsf":1563.43,"T102_T103_gross_liability_plus_settlements":3090.12,"potential_valuation_rsf":154.506,"T104_dfc":149.87,"T105_im_provided":599.47,"dfc_im_rsf":636.939,"T106_T109_100pct_assets_pledged":0.0,"topup_share":0.8,"topup_rsf":0.0,"excess_vm_provided":0.0,"excess_vm_rsf":0.0,"agent_im_rsf":0.0,"derivatives_rsf":2354.875},"suffix":{"*RT":12,"*UNID":1,"+S.B.6":1}};
+const $=id=>document.getElementById(id);
+const fmt=n=>Math.round(n).toLocaleString('en-US');
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Horizontal bars: rows of [label, value]; negative values are drawn by size and labelled with a minus sign.
+const bars=(id,rows,unit,hot)=>{const max=Math.max(...rows.map(r=>Math.abs(r[1])))||1;$(id).innerHTML=rows.map(([l,v])=>`<div class="row${hot&&hot(l,v)?' hot':''}"><span>${esc(l)}</span><i style="width:${(100*Math.abs(v)/max).toFixed(1)}%"></i><em>${esc(unit(v))}</em></div>`).join('')};
+// Table body from rows; columns listed in codeCols are shown as code.
+const tbody=(id,rows,codeCols=[],boldFirst=true)=>{$(id).innerHTML=rows.map(r=>'<tr>'+r.map((c,i)=>`<td>${i===0&&boldFirst?'<b>'+esc(c)+'</b>':codeCols.includes(i)?'<code>'+esc(c)+'</code>':esc(c)}</td>`).join('')+'</tr>').join('')};
+// Simple line chart into an <svg>: series is a list of {name, values, hot}; x labels are day numbers starting at x0.
+function lineChart(svg,series,opts={}){
+  const draw=()=>{const W=svg.clientWidth,H=svg.clientHeight;if(!W)return;const m={l:66,r:16,t:16,b:30};
+    const flat=series.flatMap(s=>s.values);let lo=Math.min(0,...flat),hi=Math.max(0,...flat);const pad=(hi-lo)*.08||1;lo-=pad;hi+=pad;
+    const n=series[0].values.length,x0=opts.x0??0,x=i=>m.l+(W-m.l-m.r)*i/(n-1),y=v=>m.t+(H-m.t-m.b)*(1-(v-lo)/(hi-lo));
+    let g='';for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4;g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${m.l-8}" y="${y(v)+4}" text-anchor="end" font-size="13" fill="var(--soft)">${fmt(v)}</text>`}
+    if(lo<0&&hi>0)g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y(0)}" y2="${y(0)}" stroke="var(--ink)" opacity=".5"/>`;
+    const step=opts.xstep||Math.max(1,Math.round(n/8));for(let i=0;i<n;i+=step)g+=`<text x="${x(i)}" y="${H-8}" text-anchor="middle" font-size="13" fill="var(--soft)">${opts.xlabel?opts.xlabel(i+x0):i+x0}</text>`;
+    (opts.marks||[]).forEach(([i,label])=>{g+=`<line x1="${x(i)}" x2="${x(i)}" y1="${m.t}" y2="${H-m.b}" stroke="var(--pink)" stroke-dasharray="4 4"/><text x="${x(i)+6}" y="${m.t+14}" font-size="13" fill="var(--pinkink)">${esc(label)}</text>`});
+    const path=a=>a.map((v,i)=>(i?'L':'M')+x(i).toFixed(1)+' '+y(v).toFixed(1)).join('');
+    series.forEach(s=>{g+=`<path d="${path(s.values)}" fill="none" stroke="${s.hot?'var(--pink)':'var(--ink)'}" stroke-width="${s.hot?3:1.6}" opacity="${s.hot?1:.55}" stroke-linejoin="round"/>`});
+    svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.innerHTML=g};
+  if(svg._ro)svg._ro.disconnect();svg._ro=new ResizeObserver(draw);svg._ro.observe(svg);draw();
+}
+document.addEventListener('click',e=>{const b=e.target.closest('.copy');if(!b)return;const t=b.nextElementSibling.textContent;navigator.clipboard?.writeText(t).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)}).catch(()=>{b.textContent='Select and copy'})});
+
+const p=f=>Math.round(f*100)+'%';
+bars('asf',D.factor.filter(r=>r[0]==='ASF').map(r=>[p(r[1]),r[2]]),v=>(v<0?'-':'')+fmt(Math.abs(v)),(l,v)=>v===Math.max(...D.factor.filter(r=>r[0]==='ASF').map(r=>r[2])));
+bars('rsf',D.factor.filter(r=>r[0]==='RSF').map(r=>[p(r[1]),r[2]]),fmt,(l,v)=>v===Math.max(...D.factor.filter(r=>r[0]==='RSF').map(r=>r[2])));
+bars('sfx',Object.entries(D.suffix),v=>String(v));
+}
+</script>
+</body>
+</html>

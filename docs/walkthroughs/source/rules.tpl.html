@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reading rules.py</title>
+<meta name="claude:search" content="A guided explainer of rules.py, the mapping engine of a liquidity early-warning system, for a bank regulatory reader who is new to Python. Shows how one row of the Fed's FR 2052a Appendix VI, VII or VIII mapping, stored as a CSV, is parsed into conditions and applied to a day of records as True/False masks, with precedence and coverage reasons, using real engine output and a Python glossary.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@500&display=swap">
+<style>
+/*STYLE*/
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+<div class="wrap hero">
+  <div>
+    <h3 style="margin-top:0">One rule, LCR101, narrowing the O.D table on {{V:date_long}}</h3>
+    <div class="bars" id="funnel"></div>
+    <p class="mark">Records left after each filter of the rule, in the order <code>evaluate_rules</code> applies them. Real run on the stored synthetic snapshot for {{V:date}}, in memory.</p>
+  </div>
+  <div>
+    <h1>rules.py turns the Fed's mapping tables into filters and runs them over every record</h1>
+    <p class="lede">The FR 2052a appendices say, row by row, which records feed which line of the LCR, NSFR and wSTWF. The project stores those rows in CSV files. This file reads each row, turns its filter text into an exact test, checks the test against the FR 2052a vocabulary, and applies all the tests to a day of records. It never adds up a ratio; it only says which record goes to which line, at what amount and factor.</p>
+  </div>
+</div>
+<div class="wrap figs">
+  <div class="hot"><b>{{V:rules_total}}</b><span>Fed-derived rules: {{V:rules_lcr}} LCR, {{V:rules_nsfr}} NSFR, {{V:rules_stwf}} STWF</span></div>
+  <div><b>{{V:supp_lcr}} / {{V:supp_nsfr}} / {{V:supp_stwf}}</b><span>Supplementary rules (LCR / NSFR / STWF)</span></div>
+  <div><b>{{V:n_records}}</b><span>Records in the snapshot</span></div>
+  <div><b>{{V:n_matches}}</b><span>Match rows (rule x record) across all three</span></div>
+</div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+  <a href="#map">The map</a><a href="#python">Python you will meet</a><a href="#row">One CSV row</a><a href="#dialects">Two filter languages</a><a href="#parse">Parsing</a><a href="#evaluate">Evaluating</a><a href="#nulls">NULL handling</a><a href="#amounts">Amounts</a><a href="#precedence">Precedence</a><a href="#coverage">Coverage</a>
+</nav>
+
+<main>
+<section class="band" id="map"><div class="wrap">
+<h2>Two halves: read the rules once, then apply them to each day</h2>
+<p>Think of it as building a set of Excel AutoFilters from a mapping sheet, then running every filter on the day's data and stacking the results.</p>
+<ol class="flow">
+  <li><b>Load</b><span><code>load_rules</code> reads <code>lcr_mapping.csv</code>, <code>nsfr_mapping.csv</code>, <code>stwf_mapping.csv</code>.</span></li>
+  <li><b>Parse</b><span><code>_parse_row</code>: each cell becomes a <code>Condition</code>; the row becomes a <code>Rule</code>.</span></li>
+  <li><b>Check</b><span>Every value, product, field and token is checked against the vocabulary; a bad row stops the run.</span></li>
+  <li class="hot"><b>Evaluate</b><span><code>evaluate_rules</code>: for each rule, a True/False mask narrows the table to the matching records.</span></li>
+  <li><b>Weigh</b><span><code>_amount</code>: the rule's amount field, times its factor.</span></li>
+  <li><b>Explain</b><span><code>coverage_report</code>: every record no rule took gets a reason.</span></li>
+</ol>
+<p class="mark">Run the coverage report with <code>PYTHONPATH=src python -m liquidity_ews coverage</code>. The engines (<code>lcr.py</code>, <code>nsfr.py</code>, <code>stwf.py</code>) all start from <code>evaluate</code>, usually sharing one evaluation for all three.</p>
+</div></section>
+
+<section class="band alt" id="python"><div class="wrap">
+<h2>Python ideas in this file, with examples from it</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Term</th><th>What it means here</th><th>First seen</th></tr></thead>
+<tbody>
+<tr><td><b>Custom error class</b></td><td><code>class RuleParseError(ValueError)</code> makes a new kind of error based on Python's ValueError. The name alone tells a reader the mapping CSV is at fault.</td><td>Line {{L:class RuleParseError(ValueError):}}</td></tr>
+<tr><td><b>set and frozenset</b></td><td>A set is a bag of unique values with fast "is x in it?" tests. A frozenset cannot be changed. On sets, <code>|</code> is union and <code>-</code> removes members: <code>l1 | l2a | l2b</code> is all HQLA classes.</td><td>Line {{L:hqla = l1 | l2a | l2b}}</td></tr>
+<tr><td><b>Generator expression</b></td><td><code>frozenset(c for c, v in lvl.items() if v == "Level 1")</code>: loop, filter and collect in one line. Read it as "every class c whose level v is Level 1".</td><td>Line {{L:l1 = frozenset(c for c, v in lvl.items()}}</td></tr>
+<tr><td><b>f"L-{i}" for i in range(1, 13)</b></td><td><code>range(1, 13)</code> counts 1 to 12 (the end is excluded). So this makes "L-1" to "L-12", the loan collateral classes.</td><td>Line {{L:loans = frozenset(f"L-}}</td></tr>
+<tr><td><b>Type union with None</b></td><td><code>include: frozenset[str] | None = None</code>: either a set of allowed values or None, which here means "any non-NULL value".</td><td>Line {{L:include: frozenset[str] | None = None}}</td></tr>
+<tr><td><b>Nested function</b></td><td><code>terms(part)</code> lives inside <code>_parse_lcr_expr</code> and parses one side of an EXCEPT. It is only needed there, so it is defined there.</td><td>Line {{L:def terms(part: str)}}</td></tr>
+<tr><td><b>Returning several values</b></td><td><code>return vals, null, ctx</code> hands back a tuple; the caller unpacks it with <code>inc, inc_null, ctx = terms(parts[0])</code>.</td><td>Line {{L:inc, inc_null, ctx = terms(parts[0])}}</td></tr>
+<tr><td><b>try / except / raise from</b></td><td>Catch one error and re-raise it as another, keeping the original as the cause. A vocabulary error becomes a <code>RuleParseError</code> that names the rule.</td><td>Line {{L:except vocab.UnknownValueError as exc:}}</td></tr>
+<tr><td><b>!r in an f-string</b></td><td><code>f"{expr!r}"</code> prints the value with quotes, so a stray space in a CSV cell is visible in the error message.</td><td>Line {{L:more than one EXCEPT in}}</td></tr>
+<tr><td><b>re.fullmatch and groups</b></td><td>Test that the whole text fits a pattern and pull out its parts. <code>(LE|GT):(-?\d+(?:\.\d+)?)</code> splits "LE:0.5" into "LE" and "0.5".</td><td>Line {{L:m = re.fullmatch(r"(LE|GT)}}</td></tr>
+<tr><td><b>Slicing [7:]</b></td><td>Text from the eighth character on. <code>"NOT_IN:Retail"[7:]</code> is "Retail" because "NOT_IN:" is 7 characters.</td><td>Line {{L:body = expr[7:] if neg else expr[3:]}}</td></tr>
+<tr><td><b>@lru_cache</b></td><td>A decorator that remembers a function's answer. The CSVs are parsed once per run; later calls are instant.</td><td>Line {{L:@lru_cache(maxsize=None)}}</td></tr>
+<tr><td><b>@classmethod</b></td><td>An alternative way to build an object: <code>RuleContext.from_config(firm)</code> builds the context from the firm file.</td><td>Line {{L:@classmethod}}</td></tr>
+<tr><td><b>__init__ and caching</b></td><td><code>_Frame.__init__</code> runs when the object is made. The object then remembers each column's NULL mask in <code>self._null</code>, so 458 rules do not recompute it.</td><td>Line {{L:def __init__(self, table: str, df: pd.DataFrame)}}</td></tr>
+<tr><td><b>with ...:</b></td><td>A context manager: a setting that applies only inside the indented block. <code>with np.errstate(invalid="ignore")</code> silences warnings about comparing NaN.</td><td>Line {{L:with np.errstate(invalid="ignore"):}}</td></tr>
+<tr><td><b>np.flatnonzero</b></td><td>The row positions where a mask is True. Turns "which rows match" into a list of row numbers.</td><td>Line {{L:idx = np.flatnonzero(mask)}}</td></tr>
+<tr><td><b>*tuple inside a tuple</b></td><td><code>("framework", ..., *MATCH_ATTRS, "amount_field", ...)</code> inserts every item of <code>MATCH_ATTRS</code> at that point.</td><td>Line {{L:*MATCH_ATTRS, "amount_field"}}</td></tr>
+<tr><td><b>np.select</b></td><td>A whole-column if / elif / else. In <code>_reasons</code>, the first true condition gives the coverage reason.</td><td>Line {{L:return np.select(conds, names, default="unmatched")}}</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band" id="row"><div class="wrap">
+<h2>One CSV row becomes one Rule with a list of Conditions</h2>
+<p>Here is LCR101 as it sits in <code>reference/lcr_mapping.csv</code> (non-blank cells only), and what <code>_parse_row</code> ({{R:_parse_row}}) makes of it.</p>
+<div class="cols">
+<div>
+<div class="scroll"><table class="stack">
+<thead><tr><th>CSV column</th><th>Cell</th></tr></thead>
+<tbody>
+<tr><td><code>rule_id</code></td><td>LCR101</td></tr>
+<tr><td><code>lcr_component</code></td><td>OUTFLOW</td></tr>
+<tr><td><code>cfr_cite</code></td><td>§249.32(h)(1)(ii)(A)</td></tr>
+<tr><td><code>rate_or_haircut</code></td><td>0.40</td></tr>
+<tr><td><code>fr2052a_table</code></td><td>O.D</td></tr>
+<tr><td><code>pid_filter</code></td><td>O.D.5|O.D.6</td></tr>
+<tr><td><code>product_filter</code></td><td>Excess Balances in Operational Accounts|Non-Operational Account Balances</td></tr>
+<tr><td><code>counterparty_filter</code></td><td>Non-Financial Corporate|Sovereign|Central Bank|GSE|PSE|MDB|Other Supranational|Debt Issuing SPE|Other</td></tr>
+<tr><td><code>collateral_class_filter</code></td><td>NULL|{OTHER}</td></tr>
+<tr><td><code>maturity_bucket_filter</code></td><td>{LE30}</td></tr>
+<tr><td><code>other_field_filters</code></td><td>collateral_value=NULL;insured={ANY} EXCEPT FDIC</td></tr>
+<tr><td><code>amount_field</code></td><td>Maturity Amount</td></tr>
+<tr><td><code>notes</code></td><td>MMA=Y(open maturity excluded per §249.30(b)(3))</td></tr>
+</tbody></table></div>
+</div>
+<div>
+<h3>What the parser builds</h3>
+<ol class="steps">
+<li><b>Table and products.</b> <code>_table_code</code> confirms O.D exists. <code>_parse_pids</code> checks O.D.5 and O.D.6 exist, belong to O.D, and that the product names in <code>product_filter</code> match their official names. A typo in either stops the run.</li>
+<li><b>Four standard filters.</b> Each becomes a <code>Condition</code>. The counterparty cell becomes <code>include = {9 counterparty types}</code>. <code>NULL|{OTHER}</code> on collateral becomes <code>include = {C-1, P-1, P-2, LC-1, LC-2, Z-1}</code> with <code>include_null = True</code>. <code>{LE30}</code> expands to Day 1 to Day 30 and Open.</li>
+<li><b>Other filters.</b> The text is split at ";" and each "Field=expr" at the first "=". <code>insured={ANY} EXCEPT FDIC</code> becomes <code>include = None</code> (any value), <code>include_null = True</code>, <code>exclude = {FDIC}</code>: anything except FDIC, blank included.</li>
+<li><b>Amount, factor, tag.</b> "Maturity Amount" becomes an <code>AmountSpec</code> of kind "field". "0.40" becomes the number 0.4. The notes' <code>MMA=Y(... excluded ...)</code> becomes the add-on tag <code>Y_OPEN_EXCLUDED</code>.</li>
+</ol>
+<p>The result is a frozen <code>Rule</code> ({{R:Rule}}): its id, component, table, products, a tuple of five conditions, the amount spec, the factor and the cite.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt" id="dialects"><div class="wrap">
+<h2>The mapping files use two filter languages, and the parser knows both</h2>
+<div class="cols">
+<div>
+<h3>LCR (Appendix VI), <code>_parse_lcr_expr</code></h3>
+<p class="where">{{R:_parse_lcr_expr}}</p>
+<div class="scroll"><table>
+<thead><tr><th>Written</th><th>Means</th></tr></thead>
+<tbody>
+<tr><td><code>A|B</code></td><td>A or B</td></tr>
+<tr><td><code>X EXCEPT Y</code></td><td>in X and not in Y</td></tr>
+<tr><td><code>{ANY}</code></td><td>any value, blank included</td></tr>
+<tr><td><code>NULL</code></td><td>blank</td></tr>
+<tr><td>blank cell</td><td>no filter</td></tr>
+<tr><td><code>{L1} {L2A} {L2B} {HQLA} {NON_HQLA} {OTHER}</code></td><td>collateral class groups (<code>COLLATERAL_SETS</code>)</td></tr>
+<tr><td><code>{LE30} {GT30}</code></td><td>maturity buckets up to or beyond 30 days</td></tr>
+<tr><td><code>{AFFIL_US_DI_SUBJECT_TO_LCR}</code></td><td>affiliates named in <code>config/firm.yaml</code>, resolved by <code>RuleContext</code></td></tr>
+</tbody></table></div>
+</div>
+<div>
+<h3>NSFR and STWF (Appendices VIII and VII), <code>_parse_nsfr_expr</code></h3>
+<p class="where">{{R:_parse_nsfr_expr}}</p>
+<div class="scroll"><table>
+<thead><tr><th>Written</th><th>Means</th></tr></thead>
+<tbody>
+<tr><td><code>IS_NULL</code> / <code>NOT_NULL</code></td><td>blank / not blank</td></tr>
+<tr><td><code>IN:a|b</code></td><td>one of the listed values</td></tr>
+<tr><td><code>NOT_IN:a|b</code></td><td>none of them; a blank passes unless NULL is listed (D-31)</td></tr>
+<tr><td><code>LE:0.5</code> / <code>GT:0.5</code></td><td>number at most / above 0.5 (risk weight, amounts)</td></tr>
+<tr><td><code>LT_6M GE_1Y ...</code></td><td>maturity ranges, expanded to bucket labels from <code>buckets.py</code></td></tr>
+<tr><td><code>NSFR_ENTITY</code></td><td>scope: the reporting entity in the firm config</td></tr>
+<tr><td><code>MATCHES_...</code></td><td>a consistency note, recorded but not a filter</td></tr>
+</tbody></table></div>
+</div>
+</div>
+<div class="callout"><b>Fail loudly (D-30).</b> Every literal is converted to its official spelling by <code>vocab.canonical</code>. An unknown value, field, token, product, amount expression or a missing factor raises <code>RuleParseError</code> naming the rule and the cell. No row is ever skipped quietly. The only blanks allowed in the factor column are listed in <code>_parse_factor</code>: §249.32(k) foreign central bank rows, NSFR derivative inputs and NSFR adjustment rows, each with a reason.</div>
+</div></section>
+
+<section class="band" id="parse"><div class="wrap">
+<h2>Loading checks the whole table before any day is run</h2>
+<div class="cols">
+<div>
+<p><code>load_rules(framework)</code> ({{R:load_rules}}) reads the CSV through <code>reference_data.mapping</code>, turns each row into a dictionary with <code>df.to_dict(orient="records")</code> (one dictionary per row, column name to cell), parses it, and checks that no rule id appears twice.</p>
+<p><code>load_supplementary_rules</code> ({{R:load_supplementary_rules}}) does the same for <code>supplementary_rules.csv</code>: rules this project added where the Fed mapping leaves a gap. Each must start with "SUPP-", carry a cite and a rationale, and not reuse an appendix id. An INFO rule (a record class that is deliberately not an item of the framework) must have factor 0 (D-50).</p>
+<p><code>_collateral_sets</code> builds the collateral groups from <code>asset_categories.csv</code> and checks the counts against spec 02 §3.1: 12 Level 1, 7 Level 2A, 4 Level 2B classes. If someone edits the reference file and the count changes, the program will not start.</p>
+</div>
+<div>
+<h3>Rules by framework</h3>
+<div class="bars" id="rulecount"></div>
+<p class="mark">Fed-derived rows plus supplementary rows, as loaded at start-up.</p>
+<h3><code>RuleContext</code>: facts about the firm</h3>
+<p>Some rows depend on the firm, for example "Internal Counterparty is a US depository institution affiliate subject to the LCR". <code>RuleContext.from_config</code> ({{R:RuleContext}}) reads those facts from the legal-entity list in <code>config/firm.yaml</code>, and <code>resolve(token)</code> turns a token into the set of entity names (D-32).</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt" id="evaluate"><div class="wrap">
+<h2>Evaluating a rule is a chain of AND filters on whole columns</h2>
+<p class="where"><code>evaluate</code> {{R:evaluate}}; <code>evaluate_rules</code> {{R:evaluate_rules}}; <code>_cond_mask</code> {{R:_cond_mask}}</p>
+<div class="cols">
+<div>
+<ol class="steps">
+<li><b>Wrap each table.</b> <code>_Frame</code> holds one snapshot table and caches its NULL masks and numeric columns.</li>
+<li><b>Start with the products.</b> <code>mask = values("product").isin(r.pids)</code>: True for every O.D.5 or O.D.6 record.</li>
+<li><b>Narrow by each condition.</b> <code>mask &amp;= _cond_mask(c, fr, context)</code>, and stop early if nothing is left. The chart at the top of the page shows LCR101 doing exactly this.</li>
+<li><b>Amounts.</b> <code>_amount</code> reads the rule's amount for the matched rows and flags any that are missing.</li>
+<li><b>Match rows.</b> One row per (rule, record) with the record's attributes, amount, factor, weighted amount (amount x factor), the add-on tag, NSFR role and STWF item. Secured rows also keep the uncovered part (maturity amount minus collateral value) so <code>lcr.py</code> can route it.</li>
+<li><b>Stack.</b> <code>pd.concat</code> puts every rule's rows under each other; then precedence is applied.</li>
+<li><b>Record list.</b> Every record of the snapshot, so coverage can find the ones no rule took.</li>
+</ol>
+</div>
+<div>
+<h3>Inside <code>_cond_mask</code></h3>
+<div class="code"><button class="copy" type="button">Copy</button><pre><code>inc  = all True if include is None else value in include
+exc  = value in exclude
+nonnull_ok = not NULL and inc and not exc
+null_ok    = NULL and include_null and not exclude_null
+return nonnull_ok | null_ok</code></pre></div>
+<p>Numeric tests (<code>LE:</code>, <code>GT:</code>) never pass a blank: <code>res &amp; ~np.isnan(v)</code>. Scope and entity-type conditions compare the reporting entity with the names the context resolves.</p>
+<h3>Match rows on {{V:date}}</h3>
+<div class="bars" id="matchcount"></div>
+<p>{{V:lcr_rules_hit}} of the {{V:rules_lcr}} LCR appendix rules matched at least one record that day. The rest describe products or situations this synthetic bank does not have on that date.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="nulls"><div class="wrap">
+<h2>A blank passes a filter only when the filter says so</h2>
+<div class="cols">
+<div>
+<p>Decision D-31 fixes how blanks behave, because an FR 2052a field left empty is common and meaningful (for example no collateral class on an unsecured deposit).</p>
+<ul>
+<li><code>_isnull</code> treats a missing value and text that is empty after trimming spaces as NULL (D-07).</li>
+<li>A blank passes a list filter only if the list includes NULL (<code>NULL|{OTHER}</code>) or the filter is <code>{ANY}</code>.</li>
+<li>In the NSFR language, <code>NOT_IN:</code> lets a blank through unless NULL is listed. So <code>NOT_IN:Retail|Small Business</code> treats an unreported counterparty as wholesale.</li>
+<li>A number comparison never passes a blank.</li>
+</ul>
+</div>
+<div>
+<h3>Worked example, LCR101 <code>insured</code> filter</h3>
+<div class="scroll"><table>
+<thead><tr><th>Record's insured field</th><th>Passes?</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td>FDIC</td><td>No</td><td>Excluded by EXCEPT FDIC</td></tr>
+<tr><td>Uninsured</td><td>Yes</td><td><code>{ANY}</code> allows any value not excluded</td></tr>
+<tr><td>(blank)</td><td>Yes</td><td><code>{ANY}</code> includes blank</td></tr>
+</tbody></table></div>
+<p>That is why LCR101 is "not fully insured": anything other than a fully FDIC-insured deposit.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt" id="amounts"><div class="wrap">
+<h2>Four kinds of amount field cover every row in the three appendices</h2>
+<p class="where"><code>_parse_amount</code> {{R:_parse_amount}}; <code>_amount</code> {{R:_amount}}</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Kind</th><th>Written in the CSV</th><th>Computed as</th><th>Example</th></tr></thead>
+<tbody>
+<tr><td>field</td><td>Maturity Amount, Market Value, Collateral Value, Forward Start Amount</td><td>That column</td><td>Deposit of 100 gives 100</td></tr>
+<tr><td>min</td><td>MIN(Maturity Amount, Collateral Value)</td><td>The smaller of the two</td><td>Repo of 100 on collateral worth 80 gives 80</td></tr>
+<tr><td>commitment_net</td><td>MAX(0, Maturity Amount - SECURING_HQLA) ...</td><td>Undrawn amount less Level 1 collateral at 100% and Level 2A at 85% (§249.32(e))</td><td>Undrawn 100 secured by Level 2A worth 40: max(0, 100 - 0.85 x 40) = 66</td></tr>
+<tr><td>first_nonnull</td><td>Market Value|Maturity Amount</td><td>Market value if present, else maturity amount</td><td>Market value blank, maturity 50 gives 50</td></tr>
+</tbody></table></div>
+<p>The 1.00 and 0.85 weights of the commitment-net kind are read from <code>regulatory_parameters.csv</code> (the Level 1 and Level 2A haircut factors), not typed in. Any other text in the amount column raises <code>RuleParseError</code>. The last line of <code>_amount</code>, <code>raise AssertionError(a.kind)  # pragma: no cover</code>, can never run because the parser only creates these four kinds; the comment tells the test-coverage tool not to count it.</p>
+</div></section>
+
+<section class="band" id="precedence"><div class="wrap">
+<h2>When two rules take the same record, the loser is kept but switched off</h2>
+<p class="where"><code>PRECEDENCE</code> line {{L:PRECEDENCE: dict}}; <code>_apply_precedence</code> {{R:_apply_precedence}}</p>
+<div class="cols">
+<div>
+<p>The mapping rows are meant not to overlap, and the overlap report checks that. The known exception is in the NSFR: a capital instrument (Loss Absorbency = Capital) is matched by NSFR-002 (capital) and also by NSFR-024 or NSFR-036 (securities issued maturing in under a year), which have no capital filter. Spec 03 says capital wins (D-34).</p>
+<p><code>PRECEDENCE</code> is a dictionary of framework to {loser: winners}. <code>_apply_precedence</code> finds each loser row whose record was also matched by a winner, sets <code>active = False</code> and records <code>superseded_by</code>. The row is not deleted, so an auditor can see both rules fired.</p>
+</div>
+<div>
+<p>The engines then keep only active rows: <code>all_m[(all_m["framework"] == "LCR") &amp; all_m["active"]]</code> in <code>lcr.py</code>.</p>
+<p>On {{V:date}} every match row was active: no record of this synthetic bank was caught by both a winner and a loser that day.</p>
+<p><code>overlap_report</code> ({{R:overlap_report}}) lists any record matched by two active rules of the same component, which would double count. It is part of the <code>coverage</code> command.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt" id="coverage"><div class="wrap">
+<h2>Every record no rule took must have a reason, or it is a mapping gap</h2>
+<p class="where"><code>COVERAGE_REASONS</code> line {{L:COVERAGE_REASONS: dict}}; <code>_reasons</code> {{R:_reasons}}; <code>coverage_report</code> {{R:coverage_report}}</p>
+<div class="cols">
+<div>
+<p>A record can legitimately match no LCR rule: a deposit maturing in 90 days is outside the 30-day horizon, and an S.B balance sheet line is not an LCR item at all. <code>_reasons</code> tests the reasons in priority order with <code>np.select</code> and gives each unmatched record the first that applies. Anything left is "unmatched": a gap to review. The engines raise an <code>UNEXPLAINED_RECORDS</code> warning if there are any, and the reconciliation fails the date.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Reason</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>table_not_mapped</code></td><td>No rule of this framework reads the table</td></tr>
+<tr><td><code>product_not_mapped</code></td><td>No rule lists the product</td></tr>
+<tr><td><code>outside_horizon</code></td><td>LCR: beyond 30 days. STWF: one year or more</td></tr>
+<tr><td><code>not_wholesale_funding</code></td><td>STWF: retail or small business</td></tr>
+<tr><td><code>appendix_v_double_count</code></td><td>Loans reported in I.A and also in I.U / I.S (Appendix V)</td></tr>
+<tr><td><code>not_hqla</code></td><td>LCR: an owned security that is not HQLA</td></tr>
+<tr><td><code>open_maturity_no_inflow</code></td><td>LCR: open asset, no payment within 30 days</td></tr>
+<tr><td><code>derivative_collateral_via_sdc</code></td><td>NSFR: margin securities counted through S.DC</td></tr>
+<tr><td><code>informational</code></td><td>Matched only by a supplementary INFO rule</td></tr>
+<tr><td><code>unmatched</code></td><td>None of the above: a mapping gap</td></tr>
+</tbody></table></div>
+</div>
+<div>
+<h3>LCR coverage of the {{V:n_records}} records, {{V:date}}</h3>
+<div class="bars" id="cov"></div>
+<p class="mark">Records scored by at least one LCR rule, and records left unscored by reason. Zero records were "unmatched".</p>
+</div>
+</div>
+</div></section>
+</main>
+
+<footer class="band"><div class="wrap">
+<p>Explains <code>src/liquidity_ews/rules.py</code> in the liquidity-ews repository as of commit {{V:commit}} (the last commit that changed src/ or config/). Line numbers and figures are filled in by <code>docs/walkthroughs/source/build_pages.py</code> from the code and from an in-memory run on the stored snapshot for {{V:date}}. All data is synthetic.</p>
+</div></footer>
+
+<script>
+{
+const D=/*DATA*/null;
+/*HELPERS*/
+bars('funnel',D.funnel.map(([l,v])=>[l.split(' = ')[0].replace('_filter',''),v]),fmt,(l,v)=>v===D.funnel[D.funnel.length-1][1]);
+bars('rulecount',['LCR','NSFR','STWF'].map(f=>[f+' ('+D.rules[f]+' + '+D.supp[f]+')',D.rules[f]+D.supp[f]]),fmt);
+bars('matchcount',Object.entries(D.matches),fmt);
+const c=D.cov.LCR, scored=D.n_records-Object.values(c).reduce((a,b)=>a+b,0);
+bars('cov',[['scored by an LCR rule',scored],...Object.entries(c).sort((a,b)=>b[1]-a[1])],fmt,l=>l.startsWith('scored'));
+}
+</script>
+</body>
+</html>

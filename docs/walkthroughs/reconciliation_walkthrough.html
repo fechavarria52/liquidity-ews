@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reading reconciliation.py</title>
+<meta name="claude:search" content="A guided explainer of controls/reconciliation.py, the independent reconciliation and publication gate of a liquidity early-warning system, for a bank regulatory reader who is new to Python. Shows how the LCR and NSFR are re-performed from the raw CSV files in exact Decimal arithmetic, checked at record, rule, category and total level to one cent, and how a failure blocks publication unless an approved override exists, with real output and a Python glossary.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@500&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#dff1f7);--soft:light-dark(#3a5966,#9cc4d1);--line:light-dark(#b4d8e4,#1f4d5e);--panel:light-dark(#ffffff,#0a2f3d);--pink:#ff2e7e;--pinkink:light-dark(#c4004f,#ff6fa3)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:500;line-height:1.1;margin:0 0 .5em}
+h1{font-size:clamp(32px,4.6vw,50px);line-height:1.05;max-width:20ch}
+h2{font-size:clamp(26px,3vw,36px);max-width:28ch}
+h3{font-size:20px;margin-top:1.6em}
+p,li{max-width:68ch}
+a{color:var(--pinkink)}
+code{font:14px/1.4 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;background:var(--panel);padding:1px 4px;border-radius:4px}
+pre{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:0;font:14px/1.5 ui-monospace,Consolas,monospace}
+pre code{background:none;padding:0}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.alt{background:var(--panel)}
+.alt code,.alt pre{background:var(--bg)}
+.hero{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:clamp(20px,3vw,48px);align-items:start}
+.lede{font-size:17px}
+.mark{font-size:13px;color:var(--soft)}
+#chart{width:100%;height:clamp(280px,36vw,420px);display:block}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}
+.seg{display:flex;flex-wrap:wrap;border:1px solid var(--ink);border-radius:8px;overflow:hidden}
+.seg button{font:600 15px Inter,sans-serif;min-height:44px;min-width:52px;border:0;background:transparent;color:var(--ink);cursor:pointer;padding:0 12px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+select{font:16px Inter,sans-serif;min-height:44px;padding:0 10px;border-radius:8px;border:1px solid var(--ink);background:var(--panel);color:var(--ink);max-width:100%}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0;border-top:2px solid var(--ink);margin-top:20px}
+.figs div{padding:12px 14px 4px 0}
+.figs b{display:block;font:500 clamp(26px,3vw,34px)/1.1 "Space Grotesk",sans-serif}
+.figs span{font-size:14px;color:var(--soft)}
+.figs .hot b{color:var(--pinkink)}
+nav.scroll{display:flex;gap:6px 18px;white-space:nowrap;padding:12px max(5vw,16px);border-block:1px solid var(--line);background:var(--bg);font-size:15px}
+nav.scroll a{color:var(--ink);text-decoration:none;padding:10px 0}
+nav.scroll a:hover{color:var(--pinkink)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:24px 0 8px;padding:0;list-style:none}
+.flow li{border-top:4px solid var(--ink);padding-top:10px}
+.flow li.hot{border-color:var(--pink)}
+.flow b{display:block;font-family:"Space Grotesk",sans-serif;font-weight:500;font-size:18px}
+.flow span{font-size:14px;color:var(--soft)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:clamp(20px,3vw,44px)}
+.bars{margin:10px 0}
+.row{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr) 4.5em;gap:10px;align-items:center;font-size:14px;padding:4px 0}
+.row i{display:block;height:16px;background:var(--ink);border-radius:2px}
+.row.hot i{background:var(--pink)}
+.row em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px 9px 0;border-bottom:1px solid var(--line)}
+th{font-weight:600;border-bottom:2px solid var(--ink)}
+td:first-child{white-space:nowrap}
+.scroll{overflow-x:auto}
+ol.steps{padding-left:1.3em}
+ol.steps li{margin-bottom:.8em;padding-left:.3em}
+ol.steps li::marker{font-family:"Space Grotesk",sans-serif;color:var(--pinkink);font-weight:500}
+.where{font-size:13px;color:var(--soft);margin:-.3em 0 .8em}
+.code{position:relative;margin:14px 0}
+.copy{position:absolute;top:6px;right:6px;font:600 13px Inter,sans-serif;min-height:36px;padding:0 12px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.callout{border-left:4px solid var(--pink);padding:4px 0 4px 16px;margin:18px 0}
+.ctl li{margin-bottom:.45em}
+footer{font-size:14px;color:var(--soft)}
+@media(max-width:860px){.hero{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack td:empty{display:none}.row{grid-template-columns:minmax(0,9em) minmax(0,1fr) 4em}}
+.pill{display:inline-block;font:600 12px Inter,sans-serif;padding:2px 8px;border-radius:999px;border:1px solid var(--line);margin-right:4px}
+.qa{border-top:2px solid var(--ink);padding-top:8px;margin-top:22px}
+.qa b{font-family:"Space Grotesk",sans-serif;font-weight:500;font-size:18px}
+.legend{font-size:13px;color:var(--soft);margin-top:6px}
+.chartbox{width:100%;height:clamp(220px,28vw,320px);display:block}
+nav.scroll a{flex:none}
+.code pre{padding-top:44px}
+
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+<div class="wrap hero">
+  <div>
+    <h3 style="margin-top:0">Checks run on 10 December 2026, by framework and level</h3>
+    <div class="bars" id="levels"></div>
+    <p class="mark">Real run of <code>reconcile_date</code> on the stored synthetic snapshot for 2026-12-10, in memory. Every bar is a count of checks; all passed.</p>
+  </div>
+  <div>
+    <h1>reconciliation.py does the LCR and NSFR arithmetic a second time, a different way, and must agree to the cent</h1>
+    <p class="lede">This is a control, not an engine. It re-reads the raw CSV files without pandas, uses exact decimal numbers, re-weights every record, re-adds every line, category and total, re-applies the caps and recomputes both ratios. If any figure differs by more than one cent, the date fails and the ratios are not published unless a second person has approved an override.</p>
+  </div>
+</div>
+<div class="wrap figs">
+  <div class="hot"><b>PASS</b><span>Result on 2026-12-10</span></div>
+  <div><b>9,587</b><span>Checks run</span></div>
+  <div><b>0</b><span>Checks failed</span></div>
+  <div><b>$0.000033</b><span>Largest difference, US dollars</span></div>
+</div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+  <a href="#map">The map</a><a href="#python">Python you will meet</a><a href="#why">Why Decimal</a><a href="#copies">Independent copies</a><a href="#raw">Raw input</a><a href="#checks">How a check works</a><a href="#lcr">Re-performing the LCR</a><a href="#nsfr">Re-performing the NSFR</a><a href="#complete">Completeness and counts</a><a href="#gate">Publication gate</a>
+</nav>
+
+<main>
+<section class="band" id="map"><div class="wrap">
+<h2>Two paths to the same number, compared at every level</h2>
+<p>The only thing the reconciliation takes from the engine is <b>which rule each record was assigned to</b> (D-92). Everything else, from the record's amount to the final ratio, it works out again on its own.</p>
+<ol class="flow">
+  <li><b>Read raw</b><span><code>read_raw</code>: the snapshot CSVs, as text, with Python's standard <code>csv</code> module.</span></li>
+  <li><b>Records</b><span><code>_records</code>: amount and weighted amount of every engine record line, recomputed.</span></li>
+  <li><b>Rules</b><span>Sum per rule line, and the record count.</span></li>
+  <li><b>Categories</b><span>LCR by §249.32 / §249.33 paragraph; NSFR by factor.</span></li>
+  <li class="hot"><b>Totals</b><span>HQLA with caps, outflows, inflow cap, TNCO, LCR; ASF, RSF, derivatives, NSFR.</span></li>
+  <li><b>Completeness</b><span>Every raw record is scored, informational or unmapped with a reason.</span></li>
+  <li><b>Gate</b><span><code>publication_decision</code>: PUBLISHED, PUBLISHED_UNDER_OVERRIDE or BLOCKED.</span></li>
+</ol>
+<p class="mark">Run it with <code>PYTHONPATH=src python -m liquidity_ews reconcile --date 2026-12-10</code>. The <code>ratios</code> command and the daily run call it too; a FAIL makes <code>ratios</code> exit with code 3 (D-93).</p>
+</div></section>
+
+<section class="band alt" id="python"><div class="wrap">
+<h2>Python ideas in this file, with examples from it</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Term</th><th>What it means here</th><th>First seen</th></tr></thead>
+<tbody>
+<tr><td><b>Decimal</b></td><td>Exact decimal arithmetic from Python's <code>decimal</code> module. <code>Decimal("0.1") + Decimal("0.2")</code> is exactly 0.3; ordinary floats give 0.30000000000000004.</td><td>Line 83</td></tr>
+<tr><td><b>getcontext().prec = 50</b></td><td>Work to 50 significant digits, far more than any amount here needs.</td><td>Line 93</td></tr>
+<tr><td><b>1_000_000</b></td><td>Underscores in a number are only for reading; Python ignores them. It is one million.</td><td>Line 96</td></tr>
+<tr><td><b>with open(...) as fh</b></td><td>Open a file and close it automatically at the end of the block, even if something goes wrong.</td><td>Line 165</td></tr>
+<tr><td><b>csv.DictReader</b></td><td>Reads a CSV file row by row, each row a dictionary of column name to text. No type conversion, so "100.10" stays exactly "100.10".</td><td>Line 166</td></tr>
+<tr><td><b>Path / "name"</b></td><td>Paths are joined with <code>/</code>: <code>Path(data_dir) / "snapshots" / date</code> builds the folder path on any operating system.</td><td>Line 162</td></tr>
+<tr><td><b>x != x</b></td><td>True only for NaN, the one value not equal to itself. Used to treat a missing float as 0.</td><td>Line 149</td></tr>
+<tr><td><b>repr(1.08)</b></td><td>The shortest text that gives back the same float: "1.08". Turning that text into a Decimal keeps 1.08, not the binary 1.0800000000000000710...</td><td>Line 156</td></tr>
+<tr><td><b>.replace(" ", "")</b></td><td>Remove all spaces, so "MIN(Maturity Amount, Collateral Value)" can be compared without worrying about spacing.</td><td>Line 190</td></tr>
+<tr><td><b>getattr(r, name, default)</b></td><td>Read a field whose name is held in a variable, with a fallback. <code>getattr(r, "source", "")</code> gives "" if the row has no source field.</td><td>Line 329</td></tr>
+<tr><td><b>sum(s, ZERO)</b></td><td>Add up a column starting from Decimal 0, so the total stays a Decimal and no float creeps in.</td><td>Line 361</td></tr>
+<tr><td><b>Inner function excess()</b></td><td>The cap formula written a second time inside <code>reconcile_lcr</code>, independent of <code>lcr.hqla_amount</code>.</td><td>Line 397</td></tr>
+<tr><td><b>setdefault</b></td><td><code>d.setdefault(key, [0, 0])</code> returns the value for the key, creating it first if missing. Used to keep failed / total counts per level.</td><td>Line 300</td></tr>
+<tr><td><b>Local import</b></td><td><code>from .. import history, storage</code> inside <code>reconcile_date</code>: imported only when the function runs, so the module can be loaded without them.</td><td>Line 579</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band" id="why"><div class="wrap">
+<h2>Why exact decimals: the tolerance is one cent on totals of tens of billions</h2>
+<div class="cols">
+<div>
+<p>Amounts in the data are in USD millions. One cent is 0.00000001 of a unit. Ordinary computer numbers (binary floats) hold about 16 significant digits, so on a total like 76,435.9411 million the last digits are noise of about $0.001. That is close enough to the tolerance that a float-only comparison would not be safe.</p>
+<p>So the reconciliation turns both sides into Decimal before subtracting: the raw text exactly, and the engine's float by its exact binary value. The only variance left is the engine's own floating-point error, a fraction of a cent.</p>
+<div class="code"><button class="copy" type="button">Copy</button><pre><code>variance_usd = (engine - independent) x 1,000,000
+FAIL if |variance_usd| &gt; 0.01</code></pre></div>
+</div>
+<div>
+<h3>Worked example from the module docstring</h3>
+<p>Engine weighted outflows 12,345.678901 (USD millions). Independent 12,345.6789011. Difference 0.0000001 million = $0.10, above $0.01: FAIL.</p>
+<p>Ratios have no currency unit, so they are compared with an absolute tolerance of 0.000000001 (<code>RATIO_TOLERANCE</code>).</p>
+<p>On 2026-12-10 the largest difference across all 9,587 checks was $0.000033.</p>
+<p class="mark">Constants: <code>TOLERANCE_USD</code> line 95, <code>RATIO_TOLERANCE</code> line 97 (D-86).</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt" id="copies"><div class="wrap">
+<h2>The rule constants are written out again on purpose</h2>
+<p class="where">Lines 100 to 138</p>
+<div class="cols">
+<div>
+<p>Everywhere else, CLAUDE.md rule 3 says rates and caps must be read from the reference files, never typed in code. This file is the listed exception (<code>docs/reading_the_code.md</code> section 6). An independent check must not read the engine's source, or a wrong number in that source would pass both sides.</p>
+<p>So <code>L2_CAP = Decimal("0.6667")</code>, <code>INFLOW_CAP = Decimal("0.75")</code>, the unsecured-excess rates, the NSFR rule-text factors, and the Level 1 and Level 2A class lists are typed here, each with its cite. If someone changes a rate in <code>regulatory_parameters.csv</code> and not here, the reconciliation fails: that is the point.</p>
+</div>
+<div>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Copy</th><th>Covers</th></tr></thead>
+<tbody>
+<tr><td><code>L2_CAP</code>, <code>L2B_CAP</code></td><td>§249.21(d), (e) cap factors</td></tr>
+<tr><td><code>INFLOW_CAP</code></td><td>§249.30(a)(2)</td></tr>
+<tr><td><code>EXCESS_RATES</code></td><td>Unsecured-excess routing, by line suffix (D-44)</td></tr>
+<tr><td><code>RT_FACTORS</code></td><td>NSFR interest rule-text factors (D-64)</td></tr>
+<tr><td><code>AGED_FAIL_FACTORS</code>, <code>NTX_FACTOR</code>, <code>PERP_FACTOR</code></td><td>NSFR overrides D-149, D-150, D-151</td></tr>
+<tr><td><code>UNID_FACTOR</code>, <code>MF_FACTORS</code></td><td>Front-office flag treatments D-171, D-172</td></tr>
+<tr><td><code>ADJ_FALLBACK_FACTORS</code></td><td>Unroutable S.B adjustments (D-148)</td></tr>
+<tr><td><code>L1_SET</code>, <code>L2A_SET</code></td><td>Collateral classes for the commitment amount (§249.32(e))</td></tr>
+<tr><td><code>MMA_OUTFLOW_SCOPE</code>, <code>MMA_INFLOW_SCOPE</code></td><td>§249.30(b)(1) add-on categories</td></tr>
+</tbody></table></div>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="raw"><div class="wrap">
+<h2>The raw files are read a second, simpler way</h2>
+<div class="cols">
+<div>
+<p><code>read_raw</code> (lines 160 to 167) opens each of the 13 snapshot tables with the standard <code>csv</code> module. Every cell stays text. The engine, by contrast, reads the same files with pandas through <code>storage.py</code>, which converts types. Two different readers on the same file catch a whole class of loading errors.</p>
+<p><code>_factor_table</code> (lines 170 to 178) reads the factor column of <code>lcr_mapping.csv</code>, <code>nsfr_mapping.csv</code> and <code>supplementary_rules.csv</code> as written, again with the <code>csv</code> module rather than through <code>rules.py</code>.</p>
+</div>
+<div>
+<h3>Recomputing one record</h3>
+<p><code>independent_amount</code> (lines 184 to 209) applies the rule's amount field to the raw text. <code>independent_factor</code> (lines 212 to 234) reads the line id: a "+XS-" suffix takes the routed rate, "*RT", "*AF", "*NTX", "*PERP", "*UNID" and "*MF-" take their override factor, anything else the CSV factor.</p>
+<div class="code"><button class="copy" type="button">Copy</button><pre><code>amount (native)  = independent_amount(raw, amount_field)
+amount (USD)     = amount x split share x fx(currency)
+weighted (USD)   = amount (USD) x independent_factor(line_id)</code></pre></div>
+<p>Docstring example: amount field "MIN(Maturity Amount, Collateral Value)" with raw "100" and "80" gives Decimal("80").</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt" id="checks"><div class="wrap">
+<h2>Every comparison becomes one row: engine value, independent value, variance, PASS or FAIL</h2>
+<p class="where"><code>_Checks</code> lines 267 to 310</p>
+<div class="cols">
+<div>
+<p><code>_Checks</code> collects the checks for one date. It has three ways to compare:</p>
+<ul>
+<li><code>money</code>: amounts, in US dollars, FAIL above $0.01.</li>
+<li><code>exact</code>: counts and labels, any difference fails.</li>
+<li><code>ratio</code>: within 0.000000001; one side missing and the other present also fails.</li>
+</ul>
+<p>Each check updates the counts per framework and level and the largest variance seen. To keep the output readable, passing record-level checks are counted but not kept as rows unless detail mode is on. Failures are always kept.</p>
+</div>
+<div>
+<h3>The result</h3>
+<p><code>ReconResult</code> holds the date, the table of check rows, the number run and failed, the largest variance and the counts by level. <code>passed</code> is True only with zero failures; <code>status</code> reads "PASS" or "FAIL".</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Level</th><th>LCR checks</th><th>NSFR checks</th></tr></thead>
+<tbody>
+<tr><td>record</td><td>3,351</td><td>5,088</td></tr>
+<tr><td>rule</td><td>291</td><td>195</td></tr>
+<tr><td>category</td><td>18</td><td>13</td></tr>
+<tr><td>total</td><td>17</td><td>13</td></tr>
+<tr><td>completeness</td><td>284</td><td>284</td></tr>
+</tbody></table></div>
+<p class="mark">Plus 26 row-count checks and 7 ladder checks. Record-level counts are about three per record line: amount, weighted amount, factor.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="lcr"><div class="wrap">
+<h2>Re-performing the LCR, from record to ratio</h2>
+<p class="where"><code>reconcile_lcr</code> lines 364 to 429</p>
+<div class="cols">
+<div>
+<ol class="steps">
+<li><b>Records.</b> For every engine record line, independent amount and weighted amount, compared with the engine's.</li>
+<li><b>Rules.</b> Sum and count per line; every engine line must be backed by records and every record group by an engine line.</li>
+<li><b>Categories.</b> Weighted sums per §249.32 / §249.33 paragraph against <code>by_category()</code>.</li>
+<li><b>Totals.</b> Level 1 (less the reserve balance requirement), 2A, 2B, the unwind-adjusted amounts, the cap excesses with the inner <code>excess()</code> function, HQLA, outflows, inflows, the 75% cap, TNCO and the LCR.</li>
+</ol>
+</div>
+<div>
+<h3>The add-on is checked differently</h3>
+<p>The maturity mismatch add-on depends on which day each record falls on, a classification the reconciliation takes from the engine. What it re-performs:</p>
+<ul>
+<li>Every record in the add-on's day table must carry, as its own cite, a paragraph listed in §249.30(b)(1) (D-145). The count of out-of-scope records must be 0.</li>
+<li>The day table's outflow and inflow totals must equal the independent sums of the same records.</li>
+</ul>
+<p>The engine's add-on value then enters the independent TNCO: <code>tnco = oap x (out - capped + addon)</code>.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt" id="nsfr"><div class="wrap">
+<h2>Re-performing the NSFR, including the derivatives formula</h2>
+<p class="where"><code>reconcile_nsfr</code> lines 432 to 501</p>
+<div class="cols">
+<div>
+<ol class="steps">
+<li><b>Records</b>, the same way as the LCR. A record split by a front-office flag appears once per part; the shares of each record must add up to 1, and a multifamily part must sit on the line its own raw risk weight calls for (20% cut-off written out here).</li>
+<li><b>Rules</b> and <b>factors</b>: sums per line and per factor.</li>
+<li><b>ASF</b> and <b>RSF lines</b>.</li>
+<li><b>Derivatives.</b> T102 to T113 re-added from the raw S.DC records the derivative rules matched, then the §249.107 formula written again with its own 5%, 85% and 15%.</li>
+<li><b>RSF</b> = adjustment x (RSF lines + derivatives RSF), and the NSFR.</li>
+</ol>
+</div>
+<div>
+<h3>What it takes from the engine, and says so</h3>
+<p>Three derivative terms depend on classification rather than arithmetic, so their values come from the engine and only their inputs are re-added (D-92): the IM share used for the top-up, the RSF of excess VM posted, and the RSF of agent-cleared IM. The docstring lists them, so a reviewer knows exactly where the independence stops.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="complete"><div class="wrap">
+<h2>Nothing is missing: counts tie three ways and every record is accounted for</h2>
+<div class="cols">
+<div>
+<h3><code>reconcile_counts</code></h3>
+<p class="where">lines 538 to 543</p>
+<p>Per table: raw CSV rows = rows the engine loaded = the count in the data manifest. Three sources, all must agree.</p>
+<h3><code>reconcile_ladder</code></h3>
+<p class="where">lines 546 to 554</p>
+<p>Per flow table: raw maturity amount = the contractual ladder total + records excluded from the ladder (each with a reason).</p>
+</div>
+<div>
+<h3><code>reconcile_completeness</code></h3>
+<p class="where">lines 515 to 535</p>
+<p>Per table and product, by count and by amount:</p>
+<div class="code"><button class="copy" type="button">Copy</button><pre><code>raw records = scored + informational + unmapped with a reason</code></pre></div>
+<p>The number of "unmatched" records (no rule and no reason) must be 0, and no scored record may be absent from the raw snapshot. This is the control behind "nothing is dropped quietly" in the engines (D-35, D-50).</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt" id="gate"><div class="wrap">
+<h2>A ratio that does not reconcile is not published, unless a second person signs an override</h2>
+<p class="where"><code>publication_decision</code> lines 599 to 610; <code>override_target</code> lines 594 to 596</p>
+<div class="cols">
+<div>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Reconciliation</th><th>Override in the audit log</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td>PASS</td><td>not needed</td><td><b>PUBLISHED</b></td></tr>
+<tr><td>FAIL</td><td>active, unexpired, for "RECONCILIATION:&lt;date&gt;"</td><td><b>PUBLISHED_UNDER_OVERRIDE</b>, with the override's log id</td></tr>
+<tr><td>FAIL</td><td>none</td><td><b>BLOCKED</b></td></tr>
+</tbody></table></div>
+</div>
+<div>
+<p>An override must carry a reason code, a justification, an expiry date, and an approver who is not the requester (D-93). It lives in the hash-chained audit log, so it cannot be quietly edited or removed afterwards.</p>
+<p><code>reconcile_date</code> (lines 577 to 590) is the convenience entry point: it reads the raw files, runs the engines if their results were not passed in, builds the ladder, reads the manifest counts, and calls <code>reconcile</code> (lines 558 to 574).</p>
+<p>On 2026-12-10: PASS, 9,587 checks, 0 failed, so the date's ratios are PUBLISHED.</p>
+</div>
+</div>
+</div></section>
+</main>
+
+<footer class="band"><div class="wrap">
+<p>Explains <code>src/liquidity_ews/controls/reconciliation.py</code> in the liquidity-ews repository as of commit 9393d39 (the last commit that changed src/ or config/). Line numbers and figures are filled in by <code>docs/walkthroughs/source/build_pages.py</code> from the code and from an in-memory run on the stored snapshot for 2026-12-10. All data is synthetic.</p>
+</div></footer>
+
+<script>
+{
+const D={"levels":{"DATA:count":[0,26],"LCR:record":[0,3351],"LCR:rule":[0,291],"LCR:category":[0,18],"LCR:total":[0,17],"LCR:completeness":[0,284],"NSFR:record":[0,5088],"NSFR:rule":[0,195],"NSFR:category":[0,13],"NSFR:total":[0,13],"NSFR:completeness":[0,284],"LADDER:ladder":[0,7]}};
+const $=id=>document.getElementById(id);
+const fmt=n=>Math.round(n).toLocaleString('en-US');
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Horizontal bars: rows of [label, value]; negative values are drawn by size and labelled with a minus sign.
+const bars=(id,rows,unit,hot)=>{const max=Math.max(...rows.map(r=>Math.abs(r[1])))||1;$(id).innerHTML=rows.map(([l,v])=>`<div class="row${hot&&hot(l,v)?' hot':''}"><span>${esc(l)}</span><i style="width:${(100*Math.abs(v)/max).toFixed(1)}%"></i><em>${esc(unit(v))}</em></div>`).join('')};
+// Table body from rows; columns listed in codeCols are shown as code.
+const tbody=(id,rows,codeCols=[],boldFirst=true)=>{$(id).innerHTML=rows.map(r=>'<tr>'+r.map((c,i)=>`<td>${i===0&&boldFirst?'<b>'+esc(c)+'</b>':codeCols.includes(i)?'<code>'+esc(c)+'</code>':esc(c)}</td>`).join('')+'</tr>').join('')};
+// Simple line chart into an <svg>: series is a list of {name, values, hot}; x labels are day numbers starting at x0.
+function lineChart(svg,series,opts={}){
+  const draw=()=>{const W=svg.clientWidth,H=svg.clientHeight;if(!W)return;const m={l:66,r:16,t:16,b:30};
+    const flat=series.flatMap(s=>s.values);let lo=Math.min(0,...flat),hi=Math.max(0,...flat);const pad=(hi-lo)*.08||1;lo-=pad;hi+=pad;
+    const n=series[0].values.length,x0=opts.x0??0,x=i=>m.l+(W-m.l-m.r)*i/(n-1),y=v=>m.t+(H-m.t-m.b)*(1-(v-lo)/(hi-lo));
+    let g='';for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4;g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${m.l-8}" y="${y(v)+4}" text-anchor="end" font-size="13" fill="var(--soft)">${fmt(v)}</text>`}
+    if(lo<0&&hi>0)g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y(0)}" y2="${y(0)}" stroke="var(--ink)" opacity=".5"/>`;
+    const step=opts.xstep||Math.max(1,Math.round(n/8));for(let i=0;i<n;i+=step)g+=`<text x="${x(i)}" y="${H-8}" text-anchor="middle" font-size="13" fill="var(--soft)">${opts.xlabel?opts.xlabel(i+x0):i+x0}</text>`;
+    (opts.marks||[]).forEach(([i,label])=>{g+=`<line x1="${x(i)}" x2="${x(i)}" y1="${m.t}" y2="${H-m.b}" stroke="var(--pink)" stroke-dasharray="4 4"/><text x="${x(i)+6}" y="${m.t+14}" font-size="13" fill="var(--pinkink)">${esc(label)}</text>`});
+    const path=a=>a.map((v,i)=>(i?'L':'M')+x(i).toFixed(1)+' '+y(v).toFixed(1)).join('');
+    series.forEach(s=>{g+=`<path d="${path(s.values)}" fill="none" stroke="${s.hot?'var(--pink)':'var(--ink)'}" stroke-width="${s.hot?3:1.6}" opacity="${s.hot?1:.55}" stroke-linejoin="round"/>`});
+    svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.innerHTML=g};
+  if(svg._ro)svg._ro.disconnect();svg._ro=new ResizeObserver(draw);svg._ro.observe(svg);draw();
+}
+document.addEventListener('click',e=>{const b=e.target.closest('.copy');if(!b)return;const t=b.nextElementSibling.textContent;navigator.clipboard?.writeText(t).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)}).catch(()=>{b.textContent='Select and copy'})});
+
+const order=['DATA:count','LCR:record','LCR:rule','LCR:category','LCR:total','LCR:completeness','NSFR:record','NSFR:rule','NSFR:category','NSFR:total','NSFR:completeness','LADDER:ladder'];
+bars('levels',order.filter(k=>D.levels[k]).map(k=>[k.replace(':',' ')+(D.levels[k][0]?' ('+D.levels[k][0]+' failed)':''),D.levels[k][1]]),fmt,(l)=>l.includes('total'));
+}
+</script>
+</body>
+</html>
