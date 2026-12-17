@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reading the ILST: run.py, engine.py and modules.py</title>
+<meta name="claude:search" content="A guided explainer of the internal liquidity stress test (Regulation YY, 12 CFR 252.35) of a liquidity early-warning system, for a bank regulatory reader who is new to Python. Covers ilst/run.py, engine.py, modules.py and funding.py: contractual flows, pluggable behavioral shock modules, PRE and POST management actions, HQLA monetization with haircuts and daily caps, the survival horizon, the buffer and reverse stress, with an interactive chart of real engine output.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@500&display=swap">
+<style>
+/*STYLE*/
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+<div class="wrap hero">
+  <div>
+    <svg id="chart" class="chartbox" style="height:clamp(260px,32vw,380px)" role="img" aria-label="Line chart of the liquidity position by day for the selected scenario and layer"></svg>
+    <p class="mark">Real output of <code>run_ilst</code> on the stored synthetic snapshot for {{V:date}}, run in memory. USD millions, days 0 to 120. Thin line: opening liquidity plus stressed flows before anything is sold. Thick pink line: closing position after the funding step. The dashed line marks the wall, if there is one.</p>
+  </div>
+  <div>
+    <h1>The ILST lives through a year of stress one day at a time and asks when the money runs out</h1>
+    <p class="lede">Regulation YY asks the firm to project its cash flows under stress over set horizons and to hold a buffer that covers 30 days (12 CFR 252.35). The ILST code splits the job into small files: contractual flows, behavioral shock modules, management actions, a funding step that sells or borrows against assets, and a buffer test. <code>run.py</code> calls them in order.</p>
+    <div class="controls">
+      <label class="mark" for="scen" style="flex-basis:100%;margin-bottom:-6px">Scenario</label>
+      <select id="scen"></select>
+      <div class="seg" id="layer" role="group" aria-label="Layer"></div>
+    </div>
+  </div>
+</div>
+<div class="wrap figs" id="figs"></div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+  <a href="#map">The map</a><a href="#python">Python you will meet</a><a href="#run">run.py</a><a href="#engine">engine.py</a><a href="#modules">modules.py</a><a href="#curves">Curves in closed form</a><a href="#funding">funding.py</a><a href="#waterfall">The waterfall</a><a href="#buffer">Buffer and reverse stress</a><a href="#controls">Controls</a>
+</nav>
+
+<main>
+<section class="band" id="map"><div class="wrap">
+<h2>Five files, one per job, called in order by run.py</h2>
+<ol class="flow">
+  <li><b>inputs.py</b><span>Build the baseline ladder once: every flow record split into dated pieces, each owned by exactly one module.</span></li>
+  <li class="hot"><b>modules.py</b><span>Behavioral shocks: deposit decay, wholesale rollover, collateral triggers, facility drawdown, inflow rollover.</span></li>
+  <li><b>engine.py</b><span>One scenario in one layer: add contractual flows, shocks and (POST) actions day by day.</span></li>
+  <li><b>funding.py</b><span>Sell or borrow against assets in priority order, with haircuts and daily caps; find the wall.</span></li>
+  <li><b>buffer.py</b><span>Reg YY buffer: 30-day need against discounted HQLA, per scenario.</span></li>
+  <li><b>run.py</b><span>Run all of the above for every scenario, PRE and POST; reverse stress; breaches; audit records.</span></li>
+</ol>
+<p>Two words appear everywhere. <b>PRE</b> is the layer before management actions: the only cash source is selling HQLA. <b>POST</b> adds management actions such as repo, FHLB borrowing and curtailing new lending. The two are never blended (D-88): each is its own run, and a POST run repeats the PRE lines unchanged and adds its own.</p>
+<div class="callout"><b>All ILST parameters are illustrative.</b> Run-off curves, haircuts, daily caps and action capacities in <code>config/ilst/</code> are marked DRAFT and need calibration and approval by the firm (12 CFR 252.34(c)(6); 252.35(a)(7)(ii); D-80). The engine writes that as a standing finding on every run.</div>
+<p class="mark">Run it with <code>PYTHONPATH=src python -m liquidity_ews ilst --reverse-stress</code>. This page ran the same code in memory; nothing was written to <code>data/</code> or the audit log.</p>
+</div></section>
+
+<section class="band alt" id="python"><div class="wrap">
+<h2>Python ideas in these files, with examples from them</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Term</th><th>What it means here</th><th>First seen</th></tr></thead>
+<tbody>
+<tr><td><b>Relative import with ..</b></td><td><code>from ..controls.audit import AuditLog</code>: two dots mean "go up one folder" (from <code>ilst/</code> to the package), then into <code>controls/</code>.</td><td>run.py line {{L:from ..controls.audit import}}</td></tr>
+<tr><td><b>import ... as B</b></td><td><code>from . import buffer as B</code> gives the module a one-letter name, so the code reads <code>B.buffer_requirement(...)</code>.</td><td>run.py line {{L:from . import buffer as B}}</td></tr>
+<tr><td><b>Tuple as a dictionary key</b></td><td><code>runs[(s, lay)]</code>: the results are filed under a pair such as ("COMBINED", "PRE"), like a two-column key.</td><td>run.py line {{L:runs[(s, lay)] = run_scenario}}</td></tr>
+<tr><td><b>Nested loops</b></td><td><code>for s in sids:</code> then <code>for lay in layers:</code> runs every scenario in every layer: 3 x 2 = 6 runs.</td><td>run.py line {{L:for lay in layers:}}</td></tr>
+<tr><td><b>Dictionary comprehension with a test</b></td><td><code>{s: runs[(s, PRE)] for s in sids if (s, PRE) in runs}</code>: only the PRE runs, keyed by scenario.</td><td>run.py line {{L:pre_runs = {s: runs[(s, PRE)]}}</td></tr>
+<tr><td><b>uuid</b></td><td>A random unique id (<code>uuid.uuid4()</code>) that labels one run in the audit log.</td><td>run.py line {{L:str(uuid.uuid4())}}</td></tr>
+<tr><td><b>Base class and subclass</b></td><td><code>ShockModule</code> says what every module has; <code>DepositDecay(_LiabilityRunoff)</code> inherits that and adds its own detail. <code>raise NotImplementedError</code> in the base forces each subclass to write its own <code>run</code>.</td><td>modules.py line {{L:modules.py:class ShockModule:}}</td></tr>
+<tr><td><b>Class attribute</b></td><td><code>name = "deposit_decay"</code> written in the class body is shared by every object of that class.</td><td>modules.py line {{L:modules.py:name = "deposit_decay"}}</td></tr>
+<tr><td><b>Registry dictionary</b></td><td><code>MODULES</code> maps a name in the scenario YAML to its class. A new module is added with <code>register_module</code>, without touching the engine. That is what "pluggable" means.</td><td>modules.py line {{L:modules.py:MODULES: dict[str, type[ShockModule]] = {}}</td></tr>
+<tr><td><b>np.interp</b></td><td>Straight-line interpolation: fill in a curve between the points given. Used to turn {7: 8%, 30: 15%} into a value for every day.</td><td>modules.py line {{L:modules.py:return np.interp(DAYS, xs, ys)}}</td></tr>
+<tr><td><b>// (floor division)</b></td><td>Divide and round down. <code>DAYS // T</code> counts how many times a T-day trade has rolled by each day: 25 // 10 = 2.</td><td>modules.py line {{L:modules.py:K = DAYS // T}}</td></tr>
+<tr><td><b>2-D arrays and [:, None]</b></td><td><code>score</code> is a table of records x segments. <code>best[:, None]</code> turns a column of best scores into a shape that can be compared with every column at once.</td><td>modules.py line {{L:modules.py:nb = (score == best[:, None]).sum(axis=1)}}</td></tr>
+<tr><td><b>sorted with key=lambda</b></td><td><code>sorted(channels, key=lambda c: (c.priority, c.name))</code>: order by priority, ties by name, so the result is the same every run.</td><td>funding.py line {{L:funding.py:order = sorted(channels, key=lambda c: (c.priority, c.name))}}</td></tr>
+<tr><td><b>for ... break / continue</b></td><td>In the funding loop, <code>break</code> stops trying channels once the deficit is covered; <code>continue</code> skips a channel not yet available today.</td><td>funding.py line {{L:funding.py:if deficit <= EPS:}}</td></tr>
+<tr><td><b>@property</b></td><td><code>run.wall_day</code> and <code>run.stressed_cum</code> are computed when read, but read like stored fields (no brackets).</td><td>engine.py line {{L:engine.py:def stressed_cum(self)}}</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band" id="run"><div class="wrap">
+<h2>run.py is the conductor: it calls the others and writes down what happened</h2>
+<p class="where"><code>run_ilst</code> {{R:run_ilst}}; <code>log_run</code> {{R:log_run}}; <code>IlstRunResult</code> {{R:IlstRunResult}}</p>
+<div class="cols">
+<div>
+<ol class="steps">
+<li><b>Inputs, once.</b> <code>build_inputs</code> turns the snapshot into the ladder of dated pieces, the HQLA inventory, the contingent items and the opening cash ({{V:ilst_cash0}} of unrestricted reserves here).</li>
+<li><b>Check the scenario ids.</b> An unknown id stops the run before anything is computed.</li>
+<li><b>Every scenario, every layer.</b> <code>run_scenario</code> six times: idiosyncratic, market-wide and combined (252.35(a)(3)), each PRE and POST.</li>
+<li><b>Buffer and reverse stress.</b> The buffer uses PRE runs only, because management actions are not buffer assets. Reverse stress runs only when asked.</li>
+<li><b>Standing findings.</b> Parameters illustrative; records left off the ladder (Appendix V double counts, non-cash exchanges, intragroup); collateral released by unrolled funding not added back (D-82, conservative).</li>
+<li><b>Breaches.</b> Survival below the {{V:ilst_target}}-day target, and any buffer shortfall. On approved parameters a shortfall is a BREACH and a CFP trigger; on illustrative ones it is recorded as RED for assessment (D-142).</li>
+</ol>
+</div>
+<div>
+<h3>What a run hands back</h3>
+<p><code>IlstRunResult</code> keeps everything: the configuration, inputs, the six <code>ScenarioRun</code> objects, the buffer, the reverse stress table, findings and breaches. <code>frames()</code> turns them into the output tables: headline, summary, waterfall, daily, buffer, buffer assets, buffer concentration, monetization, record map, findings and config (versions and hashes).</p>
+<h3>Headline, {{V:date}}</h3>
+<div class="scroll"><table class="stack"><thead><tr><th>Scenario</th><th>Survival PRE</th><th>Survival POST</th><th>30-day need</th><th>Buffer</th><th>Surplus</th></tr></thead><tbody id="head"></tbody></table></div>
+<p>Survival is in days; "&gt;365" means the position never went negative within the year. The binding scenario is the one with the smallest buffer surplus: {{V:ilst_binding}}.</p>
+<h3><code>log_run</code></h3>
+<p>Writes the audit records: each config file registered with its hash, one ENGINE_RUN record with the snapshot hash and the hash of every output table, and one THRESHOLD_BREACH per breach. The audit log is hash-chained, so later editing of a record would be detected.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt" id="engine"><div class="wrap">
+<h2>engine.py runs one scenario in one layer, adding up five kinds of line day by day</h2>
+<p class="where"><code>run_scenario</code> {{R:engine.py:run_scenario}}; <code>ScenarioRun</code> {{R:engine.py:ScenarioRun}}; <code>channels</code> {{R:engine.py:channels}}</p>
+<div class="cols">
+<div>
+<ol class="steps">
+<li><b>Contractual.</b> <code>np.cumsum(inputs.contractual_daily())</code>: the running total of contractual flows, day 0 to 365, with no behavior. The same in every scenario.</li>
+<li><b>Shocks.</b> <code>build_modules</code> creates the modules the scenario switches on, in registry order. Each returns its cumulative adjustment per day.</li>
+<li><b>POST actions that are not funding.</b> Curtailing new lending is measured as the inflow module re-run with curtailment, minus the PRE version.</li>
+<li><b>Fund.</b> <code>channels</code> lists the cash sources for the layer (PRE: one HQLA sale channel per asset class; POST: also repo, FHLB, discount window, non-HQLA sales from <code>actions.yaml</code>). <code>fund</code> draws on them.</li>
+<li><b>Detail.</b> Optionally, per-record amounts at each horizon, so a waterfall line can be traced back to records.</li>
+</ol>
+</div>
+<div>
+<h3>Arrays of 366 days</h3>
+<p>Every line is a numpy array of 366 numbers, one per day 0 to 365, holding the cumulative amount through that day. Adding scenarios together is then just adding arrays:</p>
+<div class="code"><button class="copy" type="button">Copy</button><pre><code>stressed = contractual + sum(mods.values()) + sum(fixed.values())
+closing  = fund(cash0, stressed, channels, pools)</code></pre></div>
+<p><code>ScenarioRun.daily()</code> lays these arrays out as a day-by-day table; <code>waterfall()</code> reads that table at each planning horizon (overnight, 30, 90 and 365 days, 252.35(a)(4)); <code>summary()</code> gives the headline numbers.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="modules"><div class="wrap">
+<h2>Each shock module owns its records and returns only the change it makes</h2>
+<p class="where">modules.py: <code>ShockModule</code> {{R:modules.py:ShockModule}}; <code>assign_segments</code> {{R:modules.py:assign_segments}}</p>
+<div class="cols">
+<div>
+<p>Every flow record belongs to exactly one module (D-81). The module does not change the contractual flows; it returns an <b>adjustment</b>. The total is always contractual + adjustments, so you can see each shock on its own line.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Module</th><th>Owns</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>deposit_decay</code></td><td>O.D deposits</td><td>Run-off curves by product, counterparty group and insured status</td></tr>
+<tr><td><code>wholesale_rollover</code></td><td>O.W, O.S funding</td><td>Share not rolled at maturity, by counterparty and collateral</td></tr>
+<tr><td><code>collateral_triggers</code></td><td>O.O.9 to 16, O.O.8, trigger deposits, S.DC deliverables</td><td>Collateral posted after a downgrade, by notch; margin calls</td></tr>
+<tr><td><code>facility_drawdown</code></td><td>Undrawn commitments given (O.O.4 to 7, 17, 18)</td><td>Draws along a curve; lines the firm bought (I.O.4) give nothing within 30 days (252.35(a)(5)(iii))</td></tr>
+<tr><td><code>inflow_rollover</code></td><td>I.U, I.S, I.O inflows</td><td>Share of maturing loans re-lent to keep the franchise, so not received</td></tr>
+</tbody></table></div>
+</div>
+<div>
+<h3>Records owned, {{V:date}}</h3>
+<div class="bars" id="owner"></div>
+<p class="mark">"contractual_only" records have no behavioral shock; "excluded" records are not on the ladder, each with its reason in the record map.</p>
+<h3>Matching a record to a segment</h3>
+<p><code>assign_segments</code> scores each record against each segment of the module: a product match is worth 16, a table 8, a counterparty group 2, insured status 1, collateral level 1. The most specific segment wins. If a record matches none, or two equally well, the code stops rather than pick one (no silent default).</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt" id="curves"><div class="wrap">
+<h2>The shocks are closed formulas, so Excel can reproduce them</h2>
+<div class="cols">
+<div>
+<h3>A curve is a few points, filled in</h3>
+<p><code>curve_array({30: 0.2, 90: 0.35})</code> gives the cumulative run-off for every day: 0 on day 0, a straight line to 20% on day 30, on to 35% on day 90, then flat. So day 15 is 10% and day 60 is 27.5%.</p>
+<p>In the combined scenario, uninsured retail deposits use {1: 3%, 7: 8%, 30: 15%, 90: 22%, 365: 30%}; financial-sector deposits {1: 20%, 7: 45%, 30: 75%, ...}.</p>
+<h3>Why deposit decay shows as a large positive number</h3>
+<p>The contractual view treats an open deposit as payable on demand: the whole balance leaves on day 0. The module first reverses that (+B) and then applies the run-off curve (-B x N(d)). So its line is large and positive, and the contractual line large and negative. Read them together.</p>
+<div class="code"><button class="copy" type="button">Copy</button><pre><code>Open deposit B = 1,000, curve N(30) = 20%
+Contractual through day 30:    -1,000
+Deposit decay adjustment:   +1,000 - 1,000 x 0.20 = +800
+Stressed flow:                   -200   (the run-off)</code></pre></div>
+</div>
+<div>
+<h3>Term funding that matures and rolls</h3>
+<p><code>_liab_cum(N, T)</code> ({{R:modules.py:_liab_cum}}) handles a liability maturing on day T. At each maturity T, 2T, 3T ... the share not rolled leaves; the rest rolls like for like. <code>K = DAYS // T</code> counts the maturities so far.</p>
+<p>Docstring example: T = 10, N(10) = 5%, N(20) = 10%. Day 9: 0. Day 10: 1 - 0.05 = 0.95 (the contractual -1 is undone except the 5% that leaves). Day 20: 0.90.</p>
+<h3>Inflows re-lent</h3>
+<p><code>_inflow_cum</code>: with re-lend share r, after K maturities the firm has received 1 - r<sup>K</sup>. With r = 0.5: half on the first maturity, three quarters by the second.</p>
+<h3>The severity dial</h3>
+<p>Every module takes a <code>multiplier</code> m. Rate-like parameters become <code>min(1, m x value)</code>; amounts become <code>m x value</code>. m = 1 is the configured scenario, m = 0 removes the shocks. Reverse stress searches for the m that breaks the firm.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="funding"><div class="wrap">
+<h2>funding.py covers each day's shortfall from its sources in priority order, within each source's daily limit</h2>
+<p class="where"><code>fund</code> {{R:funding.py:fund}}</p>
+<div class="cols">
+<div>
+<p>For each day 0 to 365:</p>
+<ol class="steps">
+<li>Position = opening cash + cumulative stressed flows + everything raised so far.</li>
+<li>If it is negative, go through the channels in priority order. A channel can deliver only from its first day (start day plus settlement lag), only up to its cumulative cap (daily cap x days available), and only from what is left in its pool. Selling market value MV gives cash MV x (1 - haircut).</li>
+<li>Record the closing position. The first day it stays below zero after every channel has given what it can is the <b>wall</b>. The survival horizon is the number of days before it.</li>
+</ol>
+<p>Funding is need-driven: nothing is sold on a day the position is not negative, and nothing is reversed (D-83).</p>
+</div>
+<div>
+<h3>Worked example from the docstring</h3>
+<p>Opening cash 0. Day 1 cumulative flows -10. One Level 1 channel, haircut 2%, daily cap 5 of market value. Day 1: the cap allows 5 MV, which gives 4.9 cash. Position -5.1: wall on day 1. With a cap of 20 it sells 10.2 MV for 10 cash and the position is 0.</p>
+<div class="code"><button class="copy" type="button">Copy</button><pre><code>cap_cum = c.daily_cap_mv * (d - c.first_day + 1)
+avail   = min(cap_cum - used[c.name], rem.get(c.pool, 0.0))
+take    = min(avail, deficit / (1 - c.haircut))</code></pre></div>
+<p>In the combined scenario PRE, the wall comes on day {{V:wall_combined_pre}}: by then every HQLA pool (Treasuries, other Level 1, Level 2A and Level 2B) has been sold in full, each at its scenario haircut (3% for Treasuries up to 50% for Level 2B), and nothing is left to cover the next day's outflow.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt" id="waterfall"><div class="wrap">
+<h2>The 30-day waterfall: from opening cash through each shock to the closing position</h2>
+<div class="cols">
+<div>
+<h3 id="wftitle"></h3>
+<div class="bars" id="wf"></div>
+<p class="mark">USD millions through day 30 for the scenario and layer chosen at the top of the page. Lines add up exactly to the closing position.</p>
+</div>
+<div>
+<p>Each line is a row of <code>ScenarioRun.waterfall()</code>: opening liquidity, contractual maturities, one line per behavioral shock, one line per management action (POST), one line per monetization channel, and the closing position. Because every line comes from the same daily arrays, the lines sum exactly to the close.</p>
+<p>Compare PRE and POST for the combined scenario: PRE has only HQLA sales; POST meets the same need by repo of Level 1 securities, FHLB borrowing and curtailing new wholesale lending, and keeps the HQLA. That is why POST survives past 365 days while PRE does not.</p>
+<p>A closing position of 0 through day 30 does not mean nothing happened. It means the funding step raised exactly what was needed each day. The pressure shows in how much was sold.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="buffer"><div class="wrap">
+<h2>The buffer test and reverse stress turn the runs into two Reg YY answers</h2>
+<div class="cols">
+<div>
+<h3>Buffer, buffer.py</h3>
+<p class="where"><code>buffer_requirement</code> {{R:buffer.py:buffer_requirement}}</p>
+<p>For each scenario, using the PRE run: the <b>need</b> is the largest net stressed outflow within 30 days, before any HQLA is sold (252.35(b)(1)-(2); peak measure by default, D-84). The <b>buffer</b> is cash plus unencumbered HQLA at the scenario's haircuts, and no more than can be sold within 30 days at the daily caps (D-141). Surplus = buffer - need. Regime: {{V:ilst_regime}}.</p>
+<p>Combined scenario: need {{V:il_COMBINED_need}}, buffer {{V:il_COMBINED_buf}}, surplus {{V:il_COMBINED_surplus}}. This is the binding scenario. Issuer, sector, region and currency concentration tests (D-159) can take an excess off the buffer.</p>
+</div>
+<div>
+<h3>Reverse stress, reverse.py</h3>
+<p class="where"><code>reverse_stress</code> {{R:reverse.py:reverse_stress}}; <code>bisect</code> {{R:reverse.py:bisect}}</p>
+<p>Reverse stress asks: by how much would the shocks have to be multiplied to break the firm? <code>bisect</code> halves the interval between a multiplier that passes and one that fails until they are close (bisection, like guessing a number by "higher or lower").</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Scenario</th><th>Layer</th><th>Breaking point</th><th>Multiplier</th><th>Main driver</th></tr></thead><tbody id="rev"></tbody></table></div>
+<p>A multiplier of {{V:rv_COMBINED_PRE_surv}} for the combined scenario PRE means shocks only about {{V:rv_COMBINED_PRE_surv_pct}} stronger than configured would push survival under 30 days.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt" id="controls"><div class="wrap">
+<h2>Where the ILST stops rather than guesses</h2>
+<ul class="ctl">
+<li><b>Unknown scenario id:</b> <code>cfg.scenario(s)</code> raises before any work (run.py step 1).</li>
+<li><b>Layer other than PRE or POST:</b> <code>run_scenario</code> raises.</li>
+<li><b>Record matches no segment, or two equally:</b> <code>assign_segments</code> raises and names up to five records.</li>
+<li><b>Exclusive ownership:</b> each record has one owner module; the record map shows it for every scenario, and trigger deposits move to <code>collateral_triggers</code> when a scenario has a downgrade (D-91).</li>
+<li><b>Lines of credit:</b> committed lines purchased give no value within 30 days in every scenario, and the config schema forbids setting otherwise (252.35(a)(5)(iii)).</li>
+<li><b>Audit:</b> every run writes an ENGINE_RUN record with hashes of inputs, configuration and outputs; every breach writes a THRESHOLD_BREACH record.</li>
+</ul>
+</div></section>
+</main>
+
+<footer class="band"><div class="wrap">
+<p>Explains <code>src/liquidity_ews/ilst/run.py</code>, <code>engine.py</code>, <code>modules.py</code> and <code>funding.py</code>, with pointers to <code>buffer.py</code> and <code>reverse.py</code>, in the liquidity-ews repository as of commit {{V:commit}} (the last commit that changed src/ or config/). Line numbers and figures are filled in by <code>docs/walkthroughs/source/build_pages.py</code> from the code and from an in-memory run on the stored snapshot for {{V:date}}. All parameters are illustrative and all data is synthetic.</p>
+</div></footer>
+
+<script>
+{
+const D=/*DATA*/null;
+/*HELPERS*/
+const nice=s=>s.replace('_','-').toLowerCase().replace(/^./,c=>c.toUpperCase());
+const scen=[...new Set(D.head.map(r=>r[1]))];
+let S=D.binding, Lr='PRE';
+$('scen').innerHTML=scen.map(s=>`<option value="${esc(s)}"${s===S?' selected':''}>${esc(nice(s))}</option>`).join('');
+$('layer').innerHTML=['PRE','POST'].map(l=>`<button type="button" data-l="${l}" aria-pressed="${l===Lr}">${l}</button>`).join('');
+const H=Object.fromEntries(D.head.map(r=>[r[1],Object.fromEntries(D.cols.map((c,i)=>[c,r[i]]))]));
+tbody('head',scen.map(s=>[nice(s)+(s===D.binding?' (binding)':''),H[s].survival_pre,H[s].survival_post,fmt(H[s].net_stressed_need_30d),fmt(H[s].buffer),fmt(H[s].surplus)]));
+tbody('rev',D.reverse.map(r=>Object.fromEntries(D.rcols.map((c,i)=>[c,r[i]]))).map(r=>[nice(r.scenario),r.layer,r.target,r.multiplier_label,r.driver]));
+bars('owner',Object.entries(D.owner),fmt,l=>l==='inflow_rollover');
+const svg=$('chart');
+function update(){
+  const d=D.daily[S+'|'+Lr];
+  const marks=d.wall!=null&&d.wall<=120?[[d.wall,'wall, day '+d.wall]]:[];
+  lineChart(svg,[{values:d.pre_mon},{values:d.closing,hot:true}],{xstep:10,marks});
+  const h=H[S];
+  $('figs').innerHTML=[[Lr==='PRE'?h.survival_pre:h.survival_post,'Survival horizon, days ('+Lr+')',1],[fmt(h.net_stressed_need_30d),'30-day net stressed need'],[fmt(h.buffer),'Buffer'],[fmt(h.surplus),'Surplus']]
+    .map(([v,l,hot])=>`<div class="${hot?'hot':''}"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('');
+  const wf=D.wf[S+'|'+Lr+'|30-day'];
+  $('wftitle').textContent=nice(S)+' scenario, '+Lr+', through day 30';
+  bars('wf',wf.map(r=>[r[0].replace('monetization:','sell: ').replace('action:','action: '),r[3]]),v=>(v<0?'-':'')+fmt(Math.abs(v)),(l,v)=>l==='closing_position'||v<0);
+}
+$('scen').addEventListener('change',e=>{S=e.target.value;update()});
+$('layer').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;Lr=b.dataset.l;for(const x of $('layer').children)x.setAttribute('aria-pressed',x===b);update()});
+update();
+}
+</script>
+</body>
+</html>
