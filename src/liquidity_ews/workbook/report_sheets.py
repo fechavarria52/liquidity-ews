@@ -1743,9 +1743,12 @@ def sheet_ilst_calibration_demo(ctx: Ctx) -> None:
         rr = r_set + 5 + i
         g0, g1 = 3, 2 + len(groups[m])
         w.put(rr, 1, names[m], "label")
-        w.put(rr, 2, f"=SUM({S}!${L(g0)}${span[m][0]}:${L(g1)}${span[m][1]})", "formula", F_USD)
+        # Step: round the tie-out to the cent on both sides. A sum of about 2,000 balances near 20 million
+        # differs by a few hundred-millionths between Excel, LibreOffice and Python (adding order), which
+        # is noise, not a break; the cent is the unit the engine reports in.
+        w.put(rr, 2, f"=ROUND(SUM({S}!${L(g0)}${span[m][0]}:${L(g1)}${span[m][1]}),2)", "formula", F_USD)
         ctx.rec("ILST calibration demo", f"Sum of daily balances: {names[m]}", "D-186", A(S, "B", rr),
-                float(bals[m][groups[m]].to_numpy(float).sum()), "usd")
+                round(float(bals[m][groups[m]].to_numpy(float).sum()), 2), "usd")
 
     cur = cd.get("current_curves")
     fitted = cd.get("fitted_curves")
