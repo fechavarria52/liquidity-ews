@@ -53,7 +53,7 @@ Regulatory anchors for the same controls: 12 CFR 252.35(a)(7) (stress-test gover
 
 **Interim compensating control.** IC-01: Deposit-baseline band widening (forecast.yaml baseline.band_inflation = 1.25, parameterization BL-2026.12-v2-conservative): Interim control: deposit forecast ranges widened until we can test them on real deposit data. (issue ISS-04, inventory MI-06).
 
-**Internal finding.** FND-01 (OPEN, HIGH): The validation module (2nd line) and the first-line engines share one repository, one code base and one author; this requires structural separation before production sign-off. Remediation plan and target in docs/issues_log.md.
+**Internal finding.** FND-01 (OPEN, HIGH): The validation module (2nd line) and the first-line engines share one repository, one code base and one author; this requires structural separation before production sign-off. Remediation plan and target in docs/findings_and_limitations.md.
 
 ## Summary of gaps
 

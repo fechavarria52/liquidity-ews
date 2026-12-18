@@ -12,7 +12,7 @@ Plain-English summary:
 
 Regulatory basis:
     Interim compensating control IC-01, issue ISS-04, model inventory MI-06,
-    Decision D-104 (``docs/issues_log.md``, ``docs/model_inventory.md``).
+    Decision D-104 (``docs/findings_and_limitations.md``, ``docs/model_inventory.md``).
 
 How it fits:
     Used by ``backtest --compare-bands`` and the governance records.

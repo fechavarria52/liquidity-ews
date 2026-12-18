@@ -1,6 +1,6 @@
 # Reviewer workflow configuration (spec 04 B.3.4 - B.3.6). ILLUSTRATIVE.
 # Identities below are SYNTHETIC PLACEHOLDERS. In this prototype identities are self-declared (no
-# authentication / entitlement system): see docs/issues_log.md ISS-07. Production must take user and role
+# authentication / entitlement system): see docs/findings_and_limitations.md ISS-07. Production must take user and role
 # from the firm's identity provider and entitlement reports (control C4).
 version: "REVIEW-2026.12-v1"
 run_publication_time_utc: "22:00"   # the daily EWS run is assumed published at this time on the as-of date (SLA clock start)

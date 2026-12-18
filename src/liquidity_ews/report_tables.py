@@ -63,7 +63,7 @@ TABLES: dict[str, tuple[str, str]] = {
     "limits_ewi_map": ("indicator x limit", "Which early-warning indicator monitors which 252.34(g) limit (config/limits.yaml, D-157)"),
     "audit_summary": ("event type", "Audit-log record counts by event type and the hash-chain verification result"),
     "model_inventory": ("component", "Model inventory (docs/model_inventory.csv): classification, SR 26-2 mapping, owner / validator placeholders, limitations, compensating controls"),
-    "issues_log": ("issue", "Risk issue register (docs/issues_log.csv) incl. the open internal findings and interim compensating controls"),
+    "issues_log": ("issue", "Findings and limitations register (docs/findings_and_limitations.csv, D-188) incl. the open internal findings and interim compensating controls"),
     "interim_controls": ("control", "Interim compensating controls (docs/interim_controls.csv): IC-01 deposit-baseline band widening"),
     "control_matrix": ("control", "Control matrix (docs/control_matrix.csv)"),
 }
@@ -215,7 +215,7 @@ def build_report_tables(as_of: str | dt.date, data_dir: str | Path | None = None
     ac["chain_verification"] = str(chain)
     put("audit_summary", ac, "audit log")
     put("model_inventory", _csv(docs / "model_inventory.csv"), "docs/model_inventory.csv")
-    put("issues_log", _csv(docs / "issues_log.csv"), "docs/issues_log.csv")
+    put("issues_log", _csv(docs / "findings_and_limitations.csv"), "docs/findings_and_limitations.csv")
     put("interim_controls", _csv(docs / "interim_controls.csv"), "docs/interim_controls.csv")
     put("control_matrix", _csv(docs / "control_matrix.csv"), "docs/control_matrix.csv")
 

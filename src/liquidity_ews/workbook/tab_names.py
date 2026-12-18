@@ -70,7 +70,7 @@ DISPLAY_NAMES: dict[str, str] = {
     # Governance tabs: human review, model inventory, issues, validation.
     "Review": "28 Review",
     "Model_Inventory": "29 Model Inventory",
-    "Issues": "30 Issues",
+    "Issues": "30 Findings and limitations",  # renamed from "30 Issues" by D-188
     "Validation": "31 Validation",
     # Control tabs: reconciliation to the engine, record checks, audit trail, build metadata.
     "Reconciliation": "32 Reconciliation",

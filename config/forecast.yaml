@@ -24,7 +24,7 @@ baseline:
   # (coverage 84-88% vs the 90% target; Kupiec rejects). Both band offsets are widened by this multiplier
   # (smallest value on a 0.05 grid giving pre-stress coverage >= 90% at every backtest horizon, chosen
   # in-sample on synthetic data: forecast/band_calibration.py). Logged in docs/model_inventory.md (MI-06),
-  # docs/issues_log.md (ISS-04 / IC-01), the reviewer sign-off data and the audit log (ASSUMPTION_CHANGE).
+  # docs/findings_and_limitations.md (ISS-04 / IC-01), the reviewer sign-off data and the audit log (ASSUMPTION_CHANGE).
   band_inflation: 1.25
   band_parameterization_version: "BL-2026.12-v2-conservative"   # v1 = empirical 5-95% quantiles, no inflation
   extreme_q: 0.01             # extreme lower band (inflated the same way) for the EWI-09 / EWI-11 red rule

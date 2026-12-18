@@ -102,7 +102,7 @@ def test_inventory_csv_required_entries():
 
 def test_issues_csv_has_open_internal_finding_and_interim_control():
     """Proves that the issues log carries FND-01 as an OPEN HIGH internal finding and the IC-01 interim control."""
-    iss = pd.read_csv(DOCS / "issues_log.csv").set_index("issue_id")
+    iss = pd.read_csv(DOCS / "findings_and_limitations.csv").set_index("issue_id")
     fnd = iss.loc["FND-01"]
     assert fnd["status"] == "OPEN" and fnd["type"].startswith("Internal finding") and fnd["severity"] == "HIGH"
     assert "requires structural separation before production sign-off" in fnd["description"]
@@ -122,13 +122,13 @@ def test_entity_scope_finding_is_open_and_shown_everywhere():
     """Proves that the Q-001 policy position is a standing OPEN finding FND-02 in the issues log, the docs and the report-table disclaimers."""
     from liquidity_ews.report_tables import DISCLAIMERS
 
-    iss = pd.read_csv(DOCS / "issues_log.csv").set_index("issue_id")
+    iss = pd.read_csv(DOCS / "findings_and_limitations.csv").set_index("issue_id")
     f2 = iss.loc["FND-02"]
     assert f2["status"].startswith("OPEN") and f2["type"] == "Internal finding" and f2["severity"] == "HIGH"
     for cite in ("249.22(b)(3)", "249.109(a)", "249.22(b)(4)", "F-A-09", "not a filing", "treated as nil unless transferability"):
         assert cite in f2["description"], cite
     assert "option 3" in f2["remediation_plan"]
-    assert REG.ENTITY_FINDING_TEXT in (DOCS / "issues_log.md").read_text()
+    assert REG.ENTITY_FINDING_TEXT in (DOCS / "findings_and_limitations.md").read_text()
     assert any("FND-02" in d and "not an FR 2052a filing" in d for d in DISCLAIMERS)
     assert "FND-02" in REG.inventory().set_index("inventory_id").loc["MI-01", "linked_issues"]
 
@@ -138,16 +138,16 @@ def test_ai_caveat_finding_and_interim_control_text_present_in_docs():
     for f in ("model_inventory.md", "control_matrix.md"):
         t = (DOCS / f).read_text()
         assert REG.AI_SCOPE_CAVEAT in t, f
-    for f in ("model_inventory.md", "issues_log.md", "control_matrix.md", "methodology.md"):
+    for f in ("model_inventory.md", "findings_and_limitations.md", "control_matrix.md", "methodology.md"):
         t = (DOCS / f).read_text()
         assert BC.INTERIM_CONTROL_LABEL in t, f
-    for f in ("issues_log.md", "control_matrix.md", "methodology.md"):
+    for f in ("findings_and_limitations.md", "control_matrix.md", "methodology.md"):
         assert REG.FINDING_TEXT in (DOCS / f).read_text(), f
     readme = (ROOT / "README.md").read_text()
     assert REG.AI_SCOPE_CAVEAT in readme and REG.FINDING_TEXT in readme and "IC-01" in readme and BC.INTERIM_CONTROL_LABEL in readme
     assert "SR 10-6" in (DOCS / "model_inventory.md").read_text()
     # the CSVs are exactly what the registers produce
-    for name, df in (("model_inventory.csv", REG.inventory()), ("issues_log.csv", REG.issues())):
+    for name, df in (("model_inventory.csv", REG.inventory()), ("findings_and_limitations.csv", REG.issues())):
         disk = pd.read_csv(DOCS / name, keep_default_na=False)
         pd.testing.assert_frame_equal(disk.astype(str), df.astype(str), check_dtype=False)
 
@@ -167,3 +167,17 @@ def test_validation_report_shows_internal_finding_and_interim_control():
     assert "## 5a. Internal findings and interim compensating controls" in md
     assert "FND-01" in md and "MRI" not in md and "IC-01" in md and BC.INTERIM_CONTROL_LABEL in md and "footnote 3" in md
     assert any("generative AI" in r[2] for r in VR.INVENTORY)
+
+
+def test_every_register_item_has_a_category_and_closes_when():
+    """Proves that every item in the findings and limitations register is labeled with its category and what closes it (D-188)."""
+    iss = pd.read_csv(DOCS / "findings_and_limitations.csv", keep_default_na=False).set_index("issue_id")
+    assert list(iss.columns[:2]) == ["category", "closes_when"]
+    assert set(iss.index) == set(REG.CATEGORY) and set(iss["category"]) <= set(REG.CATEGORY_ORDER)
+    for iid, r in iss.iterrows():
+        assert r["closes_when"] == REG.CLOSES_WHEN[r["category"]], iid
+    assert iss.loc["ISS-02", "category"] == REG.CAT_SYNTHETIC and iss.loc["FND-01", "category"] == REG.CAT_GAP
+    # severity and type are kept as they were (D-188 relabels, it does not soften)
+    assert iss.loc["ISS-02", "severity"] == "HIGH" and iss.loc["ISS-02", "type"] == "Validation finding"
+    md = (DOCS / "findings_and_limitations.md").read_text()
+    assert "## How to read this register (D-188)" in md and all(c in md for c in REG.CATEGORY_ORDER)

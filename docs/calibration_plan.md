@@ -19,7 +19,7 @@ recorded in spec 04 A.4.1. No other source is cited here.
 
 How it fits: the open items this plan serves are ISS-02 (ILST parameters), ISS-04 with IC-01
 and IC-02 (deposit baseline bands), ISS-08 (synthetic data) and ISS-09 (EWS thresholds) in
-`docs/issues_log.md`. Roles: Model Risk Management (second line) validates the models and
+`docs/findings_and_limitations.md`. Roles: Model Risk Management (second line) validates the models and
 Internal Audit (third line) is the independent 252.34(d) reviewer (owner decision 3a, D-174).
 No people are named. Everything below waits for firm data: on synthetic data a calibration
 would only describe the generator (ISS-08).

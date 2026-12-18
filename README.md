@@ -52,7 +52,7 @@ Step 4 (method: `docs/methodology.md` §13-§15; judgment calls D-98..D-108; tab
 | `daily` | Gated daily run: input -> reconciliation -> ratios -> forecast -> ILST -> indicators -> attribution -> explanations -> review queue. |
 | `report_tables` | `build_report_tables(as_of) -> dict[str, DataFrame]`: the logged tables the Excel workbook shows. |
 | `workbook` | Excel workbook (EUC front end) with live LCR / NSFR / wSTWF formulas, reconciliation tab, LibreOffice recalculation and live-formula proof (`docs/workbook_guide.md`). |
-| `controls.registers` | Model inventory, issues log and interim controls (`docs/model_inventory.*`, `docs/issues_log.*`, `docs/interim_controls.csv`). |
+| `controls.registers` | Model inventory, issues log and interim controls (`docs/model_inventory.*`, `docs/findings_and_limitations.*`, `docs/interim_controls.csv`). |
 
 Governance statements (identical in the docs, the validation report and the workbook tables):
 - **AI scope:** Footnote 3 of SR 26-2 carves generative AI and agentic AI out of its scope (the guidance applies to "traditional statistical and quantitative models and non-generative, non-agentic AI models"; spec 04 A.4.1). The AI explanation layer (liquidity_ews.explain) is therefore governed under the firm's internal AI / end-user-computing (EUC) risk controls rather than SR 26-2. Controls implemented here: (1) no write path - the drafter receives a JSON string and returns text that is stored only in an explanation text field; no code path leads from a draft to any number, status, threshold or assumption; (2) automated C3 checks on every draft (numbers match the payload within rounding, status words equal the stored status, only listed drivers are named, mandatory label, no CFP / approval recommendation); (3) human approval of every output - each draft is labeled "AI-drafted; not reviewed" until a reviewer acknowledges or edits it, and RED / BREACH items also need 2nd-line approval; (4) logging - model id, prompt template version, payload hash, output hash and check results go to the hash-chained audit log; (5) template fallback - a failed draft is marked "explanation unavailable" and the deterministic template / manual path is used; (6) input minimization - an allow-listed payload with no record-level or counterparty-level data.
@@ -153,7 +153,7 @@ Products not generated, with the reasons, are in `synth.NOT_GENERATED` and in th
 - `docs/methodology.md`: plain-language, cited description of the LCR, NSFR, wSTWF and forecast methods, with the as-of figures.
 - `docs/control_matrix.md` / `.csv`: BCBS 239 and SR 26-2 (with SR 11-7 correspondence) mapped to controls, tests and log events, with the gaps (the mapping is the project's interpretation).
 - `docs/step3_status.md`: step-3 progress log and known issues.
-- `docs/model_inventory.md` / `.csv`, `docs/issues_log.md` / `.csv`, `docs/interim_controls.csv`: model inventory (SR 26-2 / SR 10-6 mapping), risk issue register with the open internal finding FND-01, interim compensating controls.
+- `docs/model_inventory.md` / `.csv`, `docs/findings_and_limitations.md` / `.csv`, `docs/interim_controls.csv`: model inventory (SR 26-2 / SR 10-6 mapping), risk issue register with the open internal finding FND-01, interim compensating controls.
 - `docs/report_tables.md`: the tables `build_report_tables` returns for the workbook.
 - `docs/workbook_guide.md`: how to read, trace and what-if the Excel workbook; EUC controls; limitations.
 - `docs/step4_status.md`: step-4 progress log.

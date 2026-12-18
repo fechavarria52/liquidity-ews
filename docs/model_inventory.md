@@ -36,7 +36,7 @@ Footnote 3 of SR 26-2 carves generative AI and agentic AI out of its scope (the 
 
 IC-01: Deposit-baseline band widening (forecast.yaml baseline.band_inflation = 1.25, parameterization BL-2026.12-v2-conservative): Interim control: deposit forecast ranges widened until we can test them on real deposit data. Logged in the audit log as an `ASSUMPTION_CHANGE` record (details.control_id
 `IC-01`) and in the reviewer sign-off data (a `REVIEW_DECISION` / `REVIEW_APPROVAL` pair referring to that record). Linked issue: ISS-04
-(docs/issues_log.md). Basis in SR 26-2 (spec 04 A.4.1): where a model is used before validation is complete, "placing limits on
+(docs/findings_and_limitations.md). Basis in SR 26-2 (spec 04 A.4.1): where a model is used before validation is complete, "placing limits on
 model use or more closely monitoring its performance".
 
 ## 4. Inventory

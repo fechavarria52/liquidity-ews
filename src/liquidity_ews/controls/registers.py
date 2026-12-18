@@ -13,7 +13,7 @@ How it fits:
     output; ``write_csvs`` produces the CSV copies in ``docs/``.
 
 Background: model inventory, risk issue register (incl. the open internal findings) and interim
-compensating controls - one source for docs/model_inventory.{md,csv}, docs/issues_log.{md,csv}, the
+compensating controls - one source for docs/model_inventory.{md,csv}, docs/findings_and_limitations.{md,csv} (D-188), the
 validation report and the workbook tables, so the statements are worded identically everywhere.
 
 Regulatory statements are limited to what spec 04 (A.2.1 SR 10-6, A.4.1 SR 26-2) records; anything else is
@@ -158,7 +158,7 @@ for _r in INVENTORY:
     _r.setdefault("owner", OWNER)
     _r.setdefault("validator", VALIDATOR if _r["classification"] == "model" else "-")
 
-ISSUE_COLUMNS = ["issue_id", "type", "severity", "title", "description", "source", "status", "owner", "remediation_plan", "target_date", "compensating_controls",
+ISSUE_COLUMNS = ["issue_id", "category", "closes_when", "type", "severity", "title", "description", "source", "status", "owner", "remediation_plan", "target_date", "compensating_controls",
                  "linked_inventory"]
 
 ISSUES: list[dict[str, str]] = [
@@ -295,6 +295,39 @@ for _r in ISSUES:
         _r["description"] = f'{_r["description"]} {WHY_OPEN[_r["issue_id"]]}'
 
 
+# Decision D-188 (Felix, 2026-12-18: "I agree with all three suggestions and I would like you label these 13
+# items according to your split"): most items are not defects in the build but cautions that the model runs on
+# synthetic data before go-live. Each item now carries a category (what kind of item it is and so what closes
+# it) and a closes_when line, placed first so the register reads as a work list. The "type" column is kept: it
+# says who raised the item (internal finding, validation finding, control gap). Severity is unchanged on
+# purpose: it describes the impact if the bank went live as it stands.
+CAT_SYNTHETIC = "Pre-production limitation (synthetic data)"
+CAT_MIXED = "Pre-production limitation, action needed"
+CAT_GAP = "Build or governance gap"
+CAT_CONFIRM = "Open confirmation"
+CAT_ACCEPTED = "Accepted limitation"
+CATEGORY_ORDER = (CAT_GAP, CAT_MIXED, CAT_CONFIRM, CAT_SYNTHETIC, CAT_ACCEPTED)
+CLOSES_WHEN = {
+    CAT_SYNTHETIC: "At go-live: real bank data loaded and the approvals obtained. Not a defect in the build.",
+    CAT_MIXED: "Partly at go-live (real data), partly by a decision that can be taken now; see why it is still open.",
+    CAT_GAP: "Work on the build or its governance before production; real data alone does not close it.",
+    CAT_CONFIRM: "When the named party confirms the treatment; no effect on today's figures.",
+    CAT_ACCEPTED: "Nothing to close: accepted by design.",
+}
+CATEGORY = {
+    "FND-01": CAT_GAP, "ISS-05": CAT_GAP, "ISS-06": CAT_GAP,
+    "ISS-03": CAT_MIXED, "ISS-04": CAT_MIXED,
+    "FND-02": CAT_SYNTHETIC, "ISS-02": CAT_SYNTHETIC, "ISS-08": CAT_SYNTHETIC, "ISS-09": CAT_SYNTHETIC, "ISS-10": CAT_SYNTHETIC,
+    "ISS-11": CAT_CONFIRM, "ISS-12": CAT_CONFIRM,
+    "ISS-07": CAT_ACCEPTED,
+}
+for _r in ISSUES:
+    # Reading tip: ``d[key]`` (not ``d.get(key)``) on purpose, so an issue added later without a
+    # category stops the import with a KeyError instead of slipping through unlabeled.
+    _r["category"] = CATEGORY[_r["issue_id"]]
+    _r["closes_when"] = CLOSES_WHEN[_r["category"]]
+
+
 INTERIM_CONTROLS = pd.DataFrame([{
     "control_id": INTERIM_CONTROL_ID, "label": INTERIM_CONTROL_LABEL, "description": INTERIM_CONTROL_TEXT, "linked_issue": "ISS-04", "linked_inventory": "MI-06",
     "parameter": "baseline.band_inflation = 1.25 (extreme_q 0.01)", "evidence": "results/backtest/band_comparison.csv; audit ASSUMPTION_CHANGE (control_id IC-01) and reviewer sign-off: both to be recorded (D-129)",
@@ -314,7 +347,7 @@ def inventory() -> pd.DataFrame:
 
 
 def issues() -> pd.DataFrame:
-    """The issues log as a table (``docs/issues_log.*``)."""
+    """The findings and limitations register as a table (``docs/findings_and_limitations.*``, D-188)."""
     return pd.DataFrame(ISSUES, columns=ISSUE_COLUMNS)
 
 
@@ -322,7 +355,7 @@ def write_csvs(docs_dir: str | Path) -> list[Path]:
     """Write the register CSVs into ``docs_dir``; returns the paths written."""
     d = Path(docs_dir)
     out = []
-    for name, df in (("model_inventory.csv", inventory()), ("issues_log.csv", issues()), ("interim_controls.csv", INTERIM_CONTROLS)):
+    for name, df in (("model_inventory.csv", inventory()), ("findings_and_limitations.csv", issues()), ("interim_controls.csv", INTERIM_CONTROLS)):
         p = d / name
         df.to_csv(p, index=False)
         out.append(p)

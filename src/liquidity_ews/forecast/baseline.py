@@ -24,7 +24,7 @@ Plain-English summary:
 Regulatory basis:
     Spec 04 B.2.4. Decision D-76 (method), D-104 and interim compensating
     control IC-01 (band inflation), recorded in ``docs/model_inventory.md``
-    (MI-06) and ``docs/issues_log.md``. The deposit baseline is a model under
+    (MI-06) and ``docs/findings_and_limitations.md``. The deposit baseline is a model under
     SR 26-2 (``docs/model_inventory.md``).
 
 How it fits:
@@ -59,7 +59,7 @@ EXP and one recursive EWMA column):
   point forecast, lo' = lo - (m - 1)|lo|, hi' = hi + (m - 1)|hi| (in log
   space), so the band can only get wider. A conservative parameterization
   pending empirical backtesting against actual deposit outflow data; see
-  ``docs/model_inventory.md`` and ``docs/issues_log.md``.
+  ``docs/model_inventory.md`` and ``docs/findings_and_limitations.md``.
 * optional extreme lower band (``extreme_q``, e.g. 1%), inflated the same way:
   column ``lower_extreme`` and monitor flag ``breach_extreme`` (EWI-09 / 11 red rule).
 

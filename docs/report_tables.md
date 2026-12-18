@@ -48,7 +48,7 @@ Shapes below are for as-of 2026-12-10 on the shipped synthetic data (250 dates).
 | `limits_ewi_map` | indicator x limit | 12 x 5 | Which early-warning indicator monitors which 252.34(g) limit (config/limits.yaml, D-157) | config/limits.yaml |
 | `audit_summary` | event type | 11 x 3 | Audit-log record counts by event type and the hash-chain verification result | audit log |
 | `model_inventory` | component | 16 x 12 | Model inventory (docs/model_inventory.csv): classification, SR 26-2 mapping, owner / validator placeholders, limitations, compensating controls | docs/model_inventory.csv |
-| `issues_log` | issue | 11 x 12 | Risk issue register (docs/issues_log.csv) incl. the open internal findings and interim compensating controls | docs/issues_log.csv |
+| `issues_log` | issue | 13 x 14 | Findings and limitations register (docs/findings_and_limitations.csv, D-188) incl. the open internal findings and interim compensating controls | docs/findings_and_limitations.csv |
 | `interim_controls` | control | 1 x 10 | Interim compensating controls (docs/interim_controls.csv): IC-01 deposit-baseline band widening | docs/interim_controls.csv |
 | `control_matrix` | control | 30 x 9 | Control matrix (docs/control_matrix.csv) | docs/control_matrix.csv |
 
@@ -83,6 +83,6 @@ Shapes below are for as-of 2026-12-10 on the shipped synthetic data (250 dates).
 - `limits_ewi_map`: `indicator_id`, `limit_id`, `limit_label`, `dimension`, `metric`
 - `audit_summary`: `event_type`, `n_records`, `chain_verification`
 - `model_inventory`: `inventory_id`, `component`, `module`, `classification`, `sr26_2_mapping`, `sr10_6_anchor`, `owner`, `validator`, `status`, `limitations`, `compensating_controls`, `linked_issues`
-- `issues_log`: `issue_id`, `type`, `severity`, `title`, `description`, `source`, `status`, `owner`, `remediation_plan`, `target_date`, `compensating_controls`, `linked_inventory`
+- `issues_log`: `issue_id`, `category`, `closes_when`, `type`, `severity`, `title`, `description`, `source`, `status`, `owner`, `remediation_plan`, `target_date`, `compensating_controls`, `linked_inventory`
 - `interim_controls`: `control_id`, `label`, `description`, `linked_issue`, `linked_inventory`, `parameter`, `evidence`, `sr26_2_basis`, `exit_criterion`, `status`
 - `control_matrix`: `framework`, `reference`, `element`, `control_implemented`, `module`, `tests`, `log_events`, `status`, `gap`

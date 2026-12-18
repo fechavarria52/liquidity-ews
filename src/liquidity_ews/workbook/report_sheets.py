@@ -83,7 +83,7 @@ SHEET_GUIDE = [
     ("Review", "Review queue, status detail (breach type, status before the use limit, CFP trigger, override note), explanations (AI-drafted / template label state, "
                "checks), decisions, overrides, approvals, IC-01 sign-off, blank sign-off block."),
     ("Model_Inventory", "Model inventory: SR 26-2 / SR 10-6 mapping, AI scope (footnote 3), interim compensating control IC-01."),
-    ("Issues", "Risk issue register incl. the open internal findings FND-01 and FND-02 (banners), validation findings, interim controls."),
+    ("Issues", "Findings and limitations register (D-188): each item labeled by category and what closes it, the open internal findings FND-01 and FND-02 (banners), validation findings, interim controls."),
     ("Validation", "Model Validation Summary: checks, sensitivities, outcomes, findings, limitations."),
     ("Reconciliation", "Every Excel calculation line vs the Python engine at $0.01; record counts and completeness; overall PASS / FAIL."),
     ("Audit", "Audit-log extract, hash-chain verification and head hash."),
@@ -1233,13 +1233,13 @@ def sheet_model_inventory(ctx: Ctx) -> None:
 
 
 def sheet_issues(ctx: Ctx) -> None:
-    """Write the Issues tab: issues log, the open internal finding FND-01 and the interim compensating controls."""
+    """Write the Issues tab (shown as "30 Findings and limitations", D-188): the register, the open internal findings and the interim controls."""
     inp = ctx.inp
     il = inp.tables["issues_log"]
     ws = ctx.wb.create_sheet("Issues")
     w = Writer(ws)
-    w.title("Issues - risk issue register, validation findings and interim controls",
-            "Source: docs/issues_log.csv, the Model Validation Summary Report and docs/interim_controls.csv.",
+    w.title("Findings and limitations - register, validation findings and interim controls",
+            "Source: docs/findings_and_limitations.csv, the Model Validation Summary Report and docs/interim_controls.csv.",
             f"Internal finding {FINDING_ID} is OPEN and blocks production sign-off until the validation code base is structurally separated; "
             f"{registers.ENTITY_FINDING_ID} (consolidated-only dataset) is a standing OPEN finding.")
     r = 5
@@ -1262,7 +1262,15 @@ def sheet_issues(ctx: Ctx) -> None:
     ws.row_dimensions[r].height = 64
     ctx.refs["issues_entity_finding"] = A("Issues", "A", r)
     r += 2
-    w.section(r, "1. Risk issue register", 12)
+    # Decision D-188: an at-a-glance summary first, so the tab reads as a work list. Most items are
+    # cautions about running on synthetic data before go-live, not defects in the build; the category
+    # says which, and what closes it. The categories needing work now come first (CATEGORY_ORDER).
+    w.section(r, "At a glance: what kind of item each one is, and what closes it", 8)
+    r += 1
+    summary = pd.DataFrame([{"category": c, "items": ", ".join(il.loc[il["category"] == c, "issue_id"]),
+                             "closes_when": registers.CLOSES_WHEN[c]} for c in registers.CATEGORY_ORDER])
+    r = df_table(w, r, 1, summary, wrap_cols=tuple(summary.columns)) + 2
+    w.section(r, "1. Findings and limitations register", 12)
     r += 1
     i0 = r + 1
     r = df_table(w, r, 1, il, wrap_cols=tuple(il.columns))
@@ -1278,7 +1286,8 @@ def sheet_issues(ctx: Ctx) -> None:
     w.section(r, "3. Interim compensating controls", 8)
     r += 1
     df_table(w, r, 1, ic, wrap_cols=tuple(ic.columns))
-    w.widths([12, 18, 12, 30, 60, 22, 18, 22, 40, 14, 40, 14])
+    # Column widths follow the register's columns (D-188 put category and closes_when second and third).
+    w.widths([12, 26, 40, 18, 10, 30, 60, 22, 18, 22, 40, 14, 40, 14])
     ws.freeze_panes = "A5"
     print_setup(ws)
     protect(ws)

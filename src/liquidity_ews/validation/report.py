@@ -393,9 +393,9 @@ def to_markdown(rep: dict[str, Any]) -> str:
         _md_table(sens, scols, "{:,.1f}"),
         "## 5. Findings", "", _md_table(rep["findings"], ["finding_id", "severity", "title", "detail", "reference", "status"]),
         "## 5a. Internal findings and interim compensating controls", "",
-        "Open internal findings (from docs/issues_log.csv):", "",
+        "Open internal findings (from docs/findings_and_limitations.csv):", "",
         _md_table(rep["internal_findings"], ["issue_id", "severity", "title", "description", "status", "owner", "remediation_plan", "target_date"]),
-        "Interim compensating controls (from docs/issues_log.md):", "",
+        "Interim compensating controls (from docs/findings_and_limitations.md):", "",
         _md_table(rep["interim_controls"], ["control_id", "description", "linked_issue", "parameter", "sr26_2_basis", "exit_criterion", "status"]),
         "Before / after band widening (recomputed by the validator; validation criteria unchanged):", "",
         _md_table(rep["band_comparison"], ["parameterization", "sample", "horizon", "coverage", "exceed_rate", "kupiec_pvalue", "median_rel_band_width_pre_stress"])
